@@ -16,7 +16,7 @@
                 kept or moved to another Utrymme: its saved components still
                 show, so they can be removed -->
                 <p t-if="!sourceId" class="text-muted">
-                    Objektet saknar id i OneCore, så rum och komponenter kan inte hämtas.
+                    Ärendet saknar ett objekt med id i OneCore, så rum och komponenter kan inte hämtas.
                 </p>
                 <p t-elif="!state.ok" class="text-muted">
                     Kunde inte hämta rum och komponenter för objektet.

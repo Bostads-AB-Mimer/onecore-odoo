@@ -76,6 +76,10 @@ export class RoomComponents extends Component {
                 // rows ticked there take it as their space_name
                 const source = JSON.stringify([sourceKind, sourceId, sourceName || false]);
                 if (this.state.loadedFor === source) {
+                    // Back before another source answered: rooms are still
+                    // this source's, and that answer must not replace them
+                    this.requestCount++;
+                    this.state.loading = false;
                     return;
                 }
                 const request = ++this.requestCount;

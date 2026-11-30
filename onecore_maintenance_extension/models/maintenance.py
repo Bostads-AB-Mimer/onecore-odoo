@@ -447,28 +447,34 @@ class OneCoreMaintenanceRequest(
         # room_components widget.
         for record in self:
             kind = record._component_source_kind_for(record.space_caption)
-            # A saved ärende shows its stored object, also while the form is
-            # edited: write() never stores a search hit, and picking one
-            # empties the stored link in the form (FormFieldService assigns
-            # the hit's name to the many2one). A new ärende shows its object,
-            # else the selected search hit, which create() stores.
-            new = not record._origin.id
-            stored = record if new else record._origin
+            # The form's own link first: one picked there is stored on save.
+            # Without one, a saved ärende shows its stored object and a new
+            # one the selected search hit, which only create() stores. On a
+            # saved ärende a hit empties the form's link (FormFieldService
+            # assigns the hit's name to the many2one). That looks the same as
+            # a link the user cleared, so both show the stored object until
+            # the ärende is saved.
+            stored = record._origin
+            hits = record.browse() if stored else record
             source_id = source_name = False
             if kind == "rental":
-                source_id = stored.rental_property_id.rental_property_id
-                if new and not source_id:
-                    source_id = record.rental_property_option_id.name
+                rental = record.rental_property_id or stored.rental_property_id
+                source_id = (
+                    rental.rental_property_id or hits.rental_property_option_id.name
+                )
             elif kind == "unit":
-                unit = stored.maintenance_unit_id
-                if new and not unit:
-                    unit = record.maintenance_unit_option_id
+                # One unit for both, so the id and the name always match
+                unit = (
+                    record.maintenance_unit_id
+                    or stored.maintenance_unit_id
+                    or hits.maintenance_unit_option_id
+                )
                 source_id = unit.property_object_id
                 source_name = unit.name
             elif kind == "facility":
-                facility = stored.facility_id
-                if new and not facility:
-                    facility = record.facility_option_id
+                facility = (
+                    record.facility_id or stored.facility_id or hits.facility_option_id
+                )
                 source_id = facility.facility_id
             record.component_source_kind = kind
             record.component_source_id = source_id or False
@@ -1370,8 +1376,7 @@ class OneCoreMaintenanceRequest(
         """On a new ärende, drop the chosen components that don't belong to
         the selected object, or all of them when the Utrymme has no room
         grid. A new search for the same object keeps them. A saved ärende
-        keeps its components, and its grid shows its stored object: write()
-        never stores a search hit."""
+        keeps its components: write() never stores a search hit."""
         for record in self:
             if record._origin:
                 continue

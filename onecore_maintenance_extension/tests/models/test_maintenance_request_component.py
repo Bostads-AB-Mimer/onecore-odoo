@@ -419,6 +419,50 @@ class TestComponentSource(TransactionCase):
         self.assertFalse(record.maintenance_unit_id)
         self.assertEqual(self._source(record), ("unit", UNIT_ID, "TVÄTTSTUGA"))
 
+    def test_nor_does_one_on_a_saved_apartment_or_facility(self):
+        apartment = self.env["maintenance.request"].new(
+            {}, origin=_apartment_request(self.env)
+        )
+        apartment.rental_property_option_id = create_rental_property_option(
+            self.env, name="406-096-04-0102"
+        )
+        apartment._onchange_rental_property_option_id()
+        facility = self.env["maintenance.request"].new(
+            {}, origin=_facility_request(self.env)
+        )
+        facility.facility_option_id = create_facility_option(
+            self.env, facility_id="_4270KIHDS2OTHER"
+        )
+        facility._onchange_facility_option_id()
+
+        self.assertFalse(apartment.rental_property_id)
+        self.assertEqual(self._source(apartment), ("rental", RENTAL_ID, False))
+        self.assertFalse(facility.facility_id)
+        self.assertEqual(self._source(facility), ("facility", FACILITY_ID, False))
+
+    def test_another_unit_picked_on_a_saved_request_is_its_source(self):
+        # The form's own unit field, unlike a search hit, is stored on save
+        unit = create_maintenance_unit(
+            self.env, name="Tvättstuga 2", property_object_id="_0RZ0Y1G50"
+        )
+        record = self.env["maintenance.request"].new({}, origin=_unit_request(self.env))
+        self.assertEqual(self._source(record), ("unit", UNIT_ID, "TVÄTTSTUGA"))
+
+        record.maintenance_unit_id = unit
+
+        self.assertEqual(self._source(record), ("unit", "_0RZ0Y1G50", "Tvättstuga 2"))
+
+    def test_a_picked_unit_without_property_object_id_gives_an_empty_id(self):
+        # Never the stored unit's id with the picked unit's name
+        unit = create_maintenance_unit(
+            self.env, name="Tvättstuga 2", property_object_id=False
+        )
+        record = self.env["maintenance.request"].new({}, origin=_unit_request(self.env))
+
+        record.maintenance_unit_id = unit
+
+        self.assertEqual(self._source(record), ("unit", False, "Tvättstuga 2"))
+
     def test_saved_apartment_changed_to_tvattstuga_has_no_unit_id(self):
         request = _apartment_request(self.env)
         option = create_maintenance_unit_option(self.env, property_object_id=UNIT_ID)
