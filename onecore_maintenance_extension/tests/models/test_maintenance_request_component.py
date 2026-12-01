@@ -380,11 +380,18 @@ class TestComponentSource(TransactionCase):
         self.assertEqual(self._source(record), ("rental", RENTAL_ID, False))
 
     def test_maintenance_unit_is_its_property_object_id_and_name(self):
-        for space_caption in ("Tvättstuga", "Miljöbod", "Lekplats"):
+        for space_caption in ("Tvättstuga", "Miljöbod", "Lekplats", "Skyddsrum"):
             with self.subTest(space_caption=space_caption):
                 request = _unit_request(self.env, space_caption=space_caption)
 
                 self.assertEqual(self._source(request), ("unit", UNIT_ID, "TVÄTTSTUGA"))
+
+    def test_skyddsrum_has_the_unit_component_source_and_picker(self):
+        Request = self.env["maintenance.request"]
+        request = _unit_request(self.env, space_caption="Skyddsrum")
+
+        self.assertEqual(Request._component_source_kind_for("Skyddsrum"), "unit")
+        self.assertTrue(request._has_component_picker())
 
     def test_new_unit_request_takes_the_selected_search_hit(self):
         option = create_maintenance_unit_option(
@@ -490,7 +497,7 @@ class TestComponentSource(TransactionCase):
         self.assertEqual(self._source(record), ("facility", FACILITY_ID, False))
 
     def test_other_spaces_have_no_room_grid(self):
-        with_grid = {"Lägenhet", "Tvättstuga", "Miljöbod", "Lekplats", "Lokal"}
+        with_grid = {"Lägenhet", "Tvättstuga", "Miljöbod", "Lekplats", "Skyddsrum", "Lokal"}
         rental_property = create_rental_property(self.env, rental_property_id=RENTAL_ID)
         for space_caption in [key for key, _label in SPACES if key not in with_grid]:
             with self.subTest(space_caption=space_caption):
@@ -505,7 +512,7 @@ class TestComponentSource(TransactionCase):
                 self.assertFalse(record._has_component_picker())
 
     def test_a_caption_that_falls_back_to_the_apartment_form_gets_no_apartment_grid(self):
-        # E.g. Skyddsrum, which has no form state of its own
+        # A caption outside the selection, e.g. Sopskåp, has no form state of its own
         rental_property = create_rental_property(self.env, rental_property_id=RENTAL_ID)
         record = self.env["maintenance.request"].new(
             {"space_caption": False, "rental_property_id": rental_property.id}
@@ -514,7 +521,7 @@ class TestComponentSource(TransactionCase):
         self.assertEqual(record.form_state, "rental-property")
         self.assertEqual(self._source(record), (False, False, False))
         Request = self.env["maintenance.request"]
-        self.assertFalse(Request._component_source_kind_for("Skyddsrum"))
+        self.assertFalse(Request._component_source_kind_for("Sopskåp"))
         self.assertEqual(Request._component_source_kind_for("Lägenhet"), "rental")
 
 
@@ -871,6 +878,24 @@ class TestRequestComponentFormView(TransactionCase):
         for node in notes + grid_section:
             self.assertEqual(node.get("invisible"), "not component_source_kind")
         self.assertEqual(len(arch.xpath('//field[@name="component_source_kind"]')), 1)
+
+    def test_form_has_a_unit_field_pair_for_every_maintenance_unit_type(self):
+        from odoo.addons.onecore_api import core_api
+
+        view = self.env.ref(
+            "onecore_maintenance_extension.hr_equipment_request_view_form_extension"
+        )
+        arch = etree.fromstring(view.arch_db)
+        captions = ("Tvättstuga", "Miljöbod", "Lekplats", "Skyddsrum")
+
+        self.assertEqual(captions, tuple(core_api.MAINTENANCE_UNIT_TYPES))
+        for caption in captions:
+            for name in ("maintenance_unit_option_id", "maintenance_unit_id"):
+                with self.subTest(caption=caption, field=name):
+                    nodes = arch.xpath(
+                        f'//field[@name="{name}"][@string="{caption}"]'
+                    )
+                    self.assertEqual(len(nodes), 1)
 
     def test_form_view_still_renders(self):
         arch = etree.fromstring(

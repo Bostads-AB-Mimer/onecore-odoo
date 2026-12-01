@@ -14,6 +14,8 @@ _PARALLEL_GET_MAX_WORKERS = 8
 # (connect, read) timeout for each parallel call — without it a single hung
 # OneCore call would block its worker thread and stall the whole wave.
 _PARALLEL_GET_TIMEOUT = (5, 30)
+# Utrymmen that are maintenance units in OneCore.
+MAINTENANCE_UNIT_TYPES = ("Tvättstuga", "Miljöbod", "Lekplats", "Skyddsrum")
 
 
 class CoreApi:
@@ -240,11 +242,10 @@ class CoreApi:
         building = self._get_json(
             f"/buildings/by-building-code/{urllib.parse.quote(str(id), safe='')}"
         )
-        maintenance_unit_types = ["Tvättstuga", "Miljöbod", "Lekplats"]
         if building:
             maintenance_units = (
                 self.fetch_maintenance_units_for_building(building["code"])
-                if location_type in maintenance_unit_types
+                if location_type in MAINTENANCE_UNIT_TYPES
                 else []
             )
             # Fetch staircases if location_type is 'Uppgång'
@@ -276,7 +277,6 @@ class CoreApi:
         properties = self._get_json(f"/properties/search", params={"q": name})
         data = []
 
-        maintenance_unit_types = ["Tvättstuga", "Miljöbod", "Lekplats"]
         building_types = ["Byggnad", "Övrigt"]
 
         for property in properties:
@@ -287,7 +287,7 @@ class CoreApi:
             )
             maintenance_units = (
                 self.fetch_maintenance_units(property["code"], location_type)
-                if location_type in maintenance_unit_types
+                if location_type in MAINTENANCE_UNIT_TYPES
                 else []
             )
 
@@ -575,7 +575,6 @@ class CoreApi:
             "Lokalkontrakt",
         ]
 
-        maintenance_unit_types = ["Tvättstuga", "Miljöbod", "Lekplats"]
         try:
             leases = self.fetch_leases(identifier, value, location_type)
 
@@ -622,7 +621,7 @@ class CoreApi:
                                 fetched_data["property"]["code"], location_type
                             )
                             if lease_type in lease_types_with_maintenance_units
-                            and location_type in maintenance_unit_types
+                            and location_type in MAINTENANCE_UNIT_TYPES
                             else []
                         )
 
@@ -666,7 +665,7 @@ class CoreApi:
                                 self.fetch_maintenance_units(
                                     facility["property"]["code"], location_type
                                 )
-                                if location_type in maintenance_unit_types
+                                if location_type in MAINTENANCE_UNIT_TYPES
                                 else []
                             )
 
@@ -688,7 +687,7 @@ class CoreApi:
                                 self.fetch_maintenance_units(
                                     rental_property["property"]["code"], location_type
                                 )
-                                if location_type in maintenance_unit_types
+                                if location_type in MAINTENANCE_UNIT_TYPES
                                 else []
                             )
 

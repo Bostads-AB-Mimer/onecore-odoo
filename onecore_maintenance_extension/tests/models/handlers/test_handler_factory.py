@@ -37,6 +37,23 @@ class TestHandlerFactory(TransactionCase):
         )
         self.assertIsInstance(handler, PropertyHandler)
 
+    def test_get_handler_for_skyddsrum_in_every_search_type(self):
+        """Test that Skyddsrum is handled like the other maintenance units."""
+        expected = {
+            "propertyName": PropertyHandler,
+            "buildingCode": BuildingHandler,
+            "pnr": RentalPropertyHandler,
+            "contactCode": RentalPropertyHandler,
+            "leaseId": RentalPropertyHandler,
+            "rentalObjectId": RentalPropertyHandler,
+        }
+        for search_type, handler_class in expected.items():
+            with self.subTest(search_type=search_type):
+                handler = HandlerFactory.get_handler(
+                    self.maintenance_request, self.core_api, search_type, "Skyddsrum"
+                )
+                self.assertIsInstance(handler, handler_class)
+
     def test_get_handler_building_handler_with_building_code(self):
         """Test that BuildingHandler is returned for buildingCode search types."""
         handler = HandlerFactory.get_handler(
@@ -229,6 +246,7 @@ class TestHandlerFactory(TransactionCase):
             "Tvättstuga",
             "Miljöbod",
             "Lekplats",
+            "Skyddsrum",
         }
 
         matrix_search_types = {key[0] for key in matrix.keys()}

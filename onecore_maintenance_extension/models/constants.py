@@ -2,6 +2,8 @@
 
 from datetime import timedelta
 
+from ...onecore_api.core_api import MAINTENANCE_UNIT_TYPES
+
 # How long a component outcome may wait for its send to OneCore before the
 # ärende shows "Komponent ej synkad", counted from the row's last write. The
 # sync cron runs every 15 minutes.
@@ -25,6 +27,7 @@ SPACES = [
     ("Uppgång", "Uppgång"),  # saknas typ i maintenance_unit
     ("Miljöbod", "Miljöbod"),
     ("Lekplats", "Lekplats"),
+    ("Skyddsrum", "Skyddsrum"),
     ("Lokal", "Lokal"),
     ("Bilplats", "Bilplats"),
     ("Vind", "Vind"),  # saknas typ i maintenance_unit
@@ -93,9 +96,7 @@ FORM_STATE_BY_SPACE = {
     "Bilplats": "parking-space",
     "Fastighet": "property",
     **dict.fromkeys(BUILDING_SPACE_TYPES, "building"),
-    "Tvättstuga": "maintenance-unit",
-    "Miljöbod": "maintenance-unit",
-    "Lekplats": "maintenance-unit",
+    **dict.fromkeys(MAINTENANCE_UNIT_TYPES, "maintenance-unit"),
     "Lokal": "facility",
     "Lägenhet": "rental-property",
 }
