@@ -124,3 +124,17 @@ CLOSE_REQUEST_DECLINED_MESSAGE_TYPE = "close_request_declined"
 # already_pending, closed or hidden. onecore's work-order service matches on it
 # to answer 409, so it is part of the cross-repo contract — never reword it.
 CLOSE_REQUEST_CONFLICT_PREFIX = "close_request_conflict:"
+
+# Stored on a snapshot when OneCore sends no name (search handlers, tenants).
+MISSING_NAME_PLACEHOLDER = "Namn saknas"
+
+# The ärende's links to its location snapshots.
+LOCATION_LINK_FIELDS = (
+    "rental_property_id",
+    "parking_space_id",
+    "staircase_id",
+    "maintenance_unit_id",
+    "facility_id",
+    "building_id",
+    "property_id",
+)

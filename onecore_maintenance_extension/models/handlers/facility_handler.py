@@ -1,4 +1,5 @@
 from .rental_object_base_handler import RentalObjectBaseHandler
+from ..constants import MISSING_NAME_PLACEHOLDER
 
 
 class FacilityHandler(RentalObjectBaseHandler):
@@ -26,7 +27,7 @@ class FacilityHandler(RentalObjectBaseHandler):
                 facility_option = self.env["maintenance.facility.option"].create(
                     {
                         "user_id": self.env.user.id,
-                        "name": facility.get("name", "Namn saknas"),
+                        "name": facility.get("name", MISSING_NAME_PLACEHOLDER),
                         "rental_id": rental_id,
                         "code": facility.get("code"),
                         "type_name": facility.get("type", {}).get("name"),

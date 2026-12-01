@@ -1,4 +1,5 @@
 from .rental_object_base_handler import RentalObjectBaseHandler
+from ..constants import MISSING_NAME_PLACEHOLDER
 
 
 class ParkingSpaceHandler(RentalObjectBaseHandler):
@@ -30,7 +31,7 @@ class ParkingSpaceHandler(RentalObjectBaseHandler):
                 ].create(
                     {
                         "user_id": self.env.user.id,
-                        "name": parking_space_info.get("name", "Namn saknas"),
+                        "name": parking_space_info.get("name", MISSING_NAME_PLACEHOLDER),
                         "rental_id": rental_id,
                         "code": parking_space_info.get("code"),
                         "type_name": parking_space_info.get(

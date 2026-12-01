@@ -255,6 +255,12 @@ class FieldChangeTracker:
         # tracking message instead (maintenance.request._message_track), so a
         # stage change gives one message showing "Status: gammal → ny"
         "stage_id",
+        # Location address/estate: stored computes and their form-side
+        # related copies, never a user change of their own
+        "address",
+        "estate",
+        "rental_property_address",
+        "rental_property_estate",
     }
 
     def __init__(self, env):

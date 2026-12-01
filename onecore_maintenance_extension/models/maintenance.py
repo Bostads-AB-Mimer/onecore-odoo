@@ -37,6 +37,8 @@ from .constants import (
     RECEIPT_TO_TENANT_MESSAGE_TYPE,
     CLOSE_REQUEST_FROM_TENANT_MESSAGE_TYPE,
     CLOSE_REQUEST_CONFLICT_PREFIX,
+    LOCATION_LINK_FIELDS,
+    MISSING_NAME_PLACEHOLDER,
 )
 from .mixins import (
     SearchFieldsMixin,
@@ -52,6 +54,18 @@ from .mixins import (
 )
 
 _logger = logging.getLogger(__name__)
+
+
+def _first_location_value(*values):
+    """The first value that names a place, or False.
+
+    Empty strings, whitespace and the "Namn saknas" placeholder the search
+    handlers store for a missing name are skipped.
+    """
+    for value in values:
+        if value and value.strip() and value.strip() != MISSING_NAME_PLACEHOLDER:
+            return value.strip()
+    return False
 
 
 class OneCoreMaintenanceRequest(
@@ -405,12 +419,65 @@ class OneCoreMaintenanceRequest(
         compute="_compute_user_is_external_contractor",
     )
 
+    # Adress and Fastighet for every Utrymme, from the most exact location
+    # snapshot on the ärende. Stored so the list can search, sort and group on
+    # them. Kept out of the create form: there the onchange puts search-option
+    # ids in the location links (FormFieldService), so the form shows
+    # rental_property_address / rental_property_estate instead.
+    address = fields.Char(
+        "Adress",
+        compute="_compute_location_address",
+        store=True,
+        index="trigram",
+    )
+    estate = fields.Char(
+        "Fastighet",
+        compute="_compute_location_estate",
+        store=True,
+    )
+
     # ============================================================================
     # HELPER METHODS
     # ============================================================================
 
     def get_core_api(self):
         return core_api.CoreApi(self.env)
+
+    @api.depends(
+        "rental_property_id.address",
+        "parking_space_id.address",
+        "staircase_id.name",
+        "facility_id.name",
+        "building_id.name",
+        "property_id.designation",
+    )
+    def _compute_location_address(self):
+        for record in self:
+            record.address = _first_location_value(
+                record.rental_property_id.address,
+                record.parking_space_id.address,
+                record.staircase_id.name,
+                record.facility_id.name,
+                record.building_id.name,
+                record.property_id.designation,
+            )
+
+    @api.depends(
+        "rental_property_id.estate",
+        "property_id.designation",
+        "building_id.property_name",
+        "facility_id.property_name",
+        "parking_space_id.property_name",
+    )
+    def _compute_location_estate(self):
+        for record in self:
+            record.estate = _first_location_value(
+                record.rental_property_id.estate,
+                record.property_id.designation,
+                record.building_id.property_name,
+                record.facility_id.property_name,
+                record.parking_space_id.property_name,
+            )
 
     @api.depends("kvv_area_code", "kvv_area_name")
     def _compute_kvv_area_display(self):
@@ -1476,6 +1543,13 @@ class OneCoreMaintenanceRequest(
         }
         option_vals_list = []
         for vals in vals_list:
+            # OneCore sends Many2one ids as strings. create() stores them but
+            # the stored address/estate computes read the link as empty, so
+            # the ids are made ints here.
+            for link_field in LOCATION_LINK_FIELDS:
+                value = vals.get(link_field)
+                if isinstance(value, str) and value.isdigit():
+                    vals[link_field] = int(value)
             option_vals = {f: vals.pop(f, False) for f in _option_fields}
             for option_field, link_field in _link_for_option.items():
                 if option_vals[option_field]:
