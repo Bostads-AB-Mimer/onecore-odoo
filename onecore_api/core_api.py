@@ -14,8 +14,8 @@ _PARALLEL_GET_MAX_WORKERS = 8
 # (connect, read) timeout for each parallel call — without it a single hung
 # OneCore call would block its worker thread and stall the whole wave.
 _PARALLEL_GET_TIMEOUT = (5, 30)
-# Utrymmen that are maintenance units in OneCore.
-MAINTENANCE_UNIT_TYPES = ("Tvättstuga", "Miljöbod", "Lekplats", "Skyddsrum")
+# Space captions that ARE maintenance units (what the user picked as utrymme).
+MAINTENANCE_UNIT_TYPES = ["Tvättstuga", "Miljöbod", "Lekplats", "Skyddsrum"]
 
 
 class CoreApi:
