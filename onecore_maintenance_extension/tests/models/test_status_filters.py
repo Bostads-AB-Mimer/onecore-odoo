@@ -260,7 +260,7 @@ class TestStatusFilters(TransactionCase):
     # Förfallna and the date filters
     # ------------------------------------------------------------------
     def test_overdue_is_past_due_and_still_active(self):
-        # In the test user's timezone, the one 'today' in the domain uses.
+        # In the test user's timezone, the one fields.Date.context_today uses.
         today = fields.Date.context_today(self.requests)
         for request in self.requests:
             request.due_date = today - timedelta(days=1)
