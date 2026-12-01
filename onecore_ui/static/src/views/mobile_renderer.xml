@@ -2,7 +2,7 @@
   <t t-name="onecore_ui.MobileRenderer">
     <div t-ref="root">
       <div class="container">
-        <t t-if="!this.state.selectedGroup">
+        <t t-if="!selectedGroup">
           <t t-foreach="getGroupsOrRecords()" t-as="groupOrRecord" t-key="groupOrRecord.key">
             <t t-if="groupOrRecord.group">
               <t t-set="group" t-value="groupOrRecord.group" />
@@ -19,8 +19,8 @@
               <t t-esc="groupName"></t>
             </h2>
           </div>
-          <t t-foreach="this.state.selectedGroup.records" t-as="record" t-key="record.id">
-            <MobileRecord record="record" list="props.list" openRecord="props.openRecord" selectedGroup="this.state.selectedGroup"/>
+          <t t-foreach="selectedGroup.records" t-as="record" t-key="record.id">
+            <MobileRecord record="record" list="props.list" openRecord="props.openRecord"/>
           </t>
         </t>
       </div>
