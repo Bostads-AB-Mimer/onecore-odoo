@@ -68,6 +68,15 @@ class SearchFieldsMixin(models.AbstractModel):
         help="Ärenden som varken är utförda eller avslutade. Väntar på "
         "handläggning och Återsänd räknas som aktiva.",
     )
+    # Past due and still active: the Förfallna filter and the resource group
+    # card's Förfallna numbers. Requests without a due date never count.
+    is_overdue = fields.Boolean(
+        "Förfallen",
+        store=False,
+        search="_search_is_overdue",
+        help="Ärenden vars förfallodatum har passerat och som inte är utförda "
+        "eller avslutade.",
+    )
     # The domain behind the resource group card's "Bevakning" numbers
     # (maintenance.team._ordered_domain). Not in the search view: nobody
     # types a team id.
@@ -179,11 +188,23 @@ class SearchFieldsMixin(models.AbstractModel):
         domain = Domain("stage_id", "=", stage.id) if stage else Domain(False)
         return self._boolean_search_domain(operator, value, domain)
 
-    def _search_is_active_status(self, operator, value):
+    def _active_status_domain(self):
         domain = Domain("stage_id.done", "=", False)
         stage = self.env.ref("maintenance.stage_5", raise_if_not_found=False)
         if stage:
             domain &= Domain("stage_id", "!=", stage.id)
+        return domain
+
+    def _search_is_active_status(self, operator, value):
+        return self._boolean_search_domain(
+            operator, value, self._active_status_domain()
+        )
+
+    def _search_is_overdue(self, operator, value):
+        domain = (
+            Domain("due_date", "<", fields.Date.context_today(self))
+            & self._active_status_domain()
+        )
         return self._boolean_search_domain(operator, value, domain)
 
     def _search_card_bucket(self, operator, value):

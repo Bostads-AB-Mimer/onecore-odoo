@@ -35,6 +35,9 @@ ORDERED_BUCKETS = {
     "performed": ("maintenance.stage_5",),
     "new_info": None,
 }
+# Förfallna is not a set of stages: it is the is_overdue search field, so it
+# has no entry in the stage-set bucket dicts above and is handled explicitly.
+OVERDUE_BUCKET = "overdue"
 CARD_BLOCKS = {"queue": QUEUE_BUCKETS, "ordered": ORDERED_BUCKETS}
 BUCKET_LABELS = {
     "waiting": "Väntar på handläggning",
@@ -42,6 +45,7 @@ BUCKET_LABELS = {
     "performed": "Utförda",
     "returned": "Återsända",
     "new_info": "Ny kundinfo",
+    OVERDUE_BUCKET: "Förfallna",
 }
 
 
@@ -65,6 +69,9 @@ class MaintenanceTeam(models.Model):
     new_info_request_count = fields.Integer(
         "Ny kundinfo", compute="_compute_queue_request_counts"
     )
+    overdue_request_count = fields.Integer(
+        "Förfallna", compute="_compute_queue_request_counts"
+    )
     ordered_active_count = fields.Integer(
         "Beställda, aktiva", compute="_compute_ordered_request_counts"
     )
@@ -73,6 +80,9 @@ class MaintenanceTeam(models.Model):
     )
     ordered_new_info_count = fields.Integer(
         "Beställda, ny kundinfo", compute="_compute_ordered_request_counts"
+    )
+    ordered_overdue_count = fields.Integer(
+        "Beställda, förfallna", compute="_compute_ordered_request_counts"
     )
     # OneCore cost center (= distrikt) this team is responsible for, e.g.
     # "61140" for Distrikt Väst. "Tilldela resursgrupp" on a request pairs
@@ -137,6 +147,8 @@ class MaintenanceTeam(models.Model):
         """
         block, _sep, bucket = (key or "").partition(":")
         buckets = CARD_BLOCKS.get(block, {})
+        if block in CARD_BLOCKS and bucket == OVERDUE_BUCKET:
+            return Domain("is_overdue", "=", True)
         if bucket not in buckets:
             raise ValueError(f"Unknown card bucket: {key!r}")
         return self._bucket_domain(buckets, bucket)
@@ -167,14 +179,37 @@ class MaintenanceTeam(models.Model):
                 counts[key][bucket] += count
         return counts
 
+    def _count_overdue_requests(self, domain, groupby):
+        """Count active requests past their due date matching ``domain``.
+
+        One query. Returns {group key: count}, keyed like
+        ``_count_requests_by_bucket``.
+        """
+        rows = self.env["maintenance.request"]._read_group(
+            Domain(domain)
+            & Domain("archive", "=", False)
+            & Domain("is_overdue", "=", True),
+            groupby,
+            ["__count"],
+        )
+        counts = defaultdict(int)
+        for *keys, count in rows:
+            key = tuple(k.id if isinstance(k, models.BaseModel) else k for k in keys)
+            counts[key] += count
+        return counts
+
     def _compute_queue_request_counts(self):
         counts = self._count_requests_by_bucket(
             [("maintenance_team_id", "in", self.ids)],
             ["maintenance_team_id"],
             QUEUE_BUCKETS,
         )
+        overdue = self._count_overdue_requests(
+            [("maintenance_team_id", "in", self.ids)], ["maintenance_team_id"]
+        )
         for team in self:
             team_counts = counts[(team.id,)]
+            team.overdue_request_count = overdue[(team.id,)]
             team.first_column_request_count = team_counts["waiting"]
             team.active_request_count = team_counts["active"]
             team.performed_request_count = team_counts["performed"]
@@ -188,8 +223,17 @@ class MaintenanceTeam(models.Model):
             ["ordering_department", "maintenance_team_id"],
             ORDERED_BUCKETS,
         )
+        overdue = self._count_overdue_requests(
+            [("ordering_department", "in", sorted(set().union(*departments.values())))],
+            ["ordering_department", "maintenance_team_id"],
+        )
         for team in self:
             totals = dict.fromkeys(ORDERED_BUCKETS, 0)
+            team.ordered_overdue_count = sum(
+                count
+                for (department, at_team_id), count in overdue.items()
+                if department in departments[team.id] and at_team_id != team.id
+            )
             for (department, at_team_id), bucket_counts in counts.items():
                 # Ordered by the team's people and sitting with someone else;
                 # what sits with the team is already in its own queue.
@@ -211,7 +255,7 @@ class MaintenanceTeam(models.Model):
     def _open_requests(self, block, heading):
         self.ensure_one()
         bucket = self.env.context.get("request_bucket")
-        if bucket not in CARD_BLOCKS[block]:
+        if bucket not in CARD_BLOCKS[block] and bucket != OVERDUE_BUCKET:
             raise ValueError(f"Unknown request bucket: {bucket!r}")
         action = self.env["ir.actions.act_window"]._for_xml_id(
             f"onecore_maintenance_extension.action_team_{block}_{bucket}"

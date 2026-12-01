@@ -280,6 +280,43 @@ class TestStatusFilters(TransactionCase):
 
         self.assertFalse(self._search("overdue"))
 
+    def test_is_overdue_field_is_past_due_and_active_status(self):
+        today = fields.Date.context_today(self.requests)
+        for request in self.requests:
+            request.due_date = today - timedelta(days=1)
+        due_today = self.by_stage["maintenance.stage_0"]
+        due_today.due_date = today
+        Request = self.env["maintenance.request"].with_user(self.user)
+        found = Request.search(
+            [("id", "in", self.requests.ids), ("is_overdue", "=", True)]
+        )
+        expected = (self._with_status("status_active") - due_today) | self.archived
+        self.assertEqual(found, expected)
+        # Väntar, Återsänd included; Utförd and Avslutad left out. Archived
+        # is not part of the field: the card counts add archive = False.
+        self.assertIn(self.by_stage["maintenance.stage_1"], found)
+        self.assertIn(
+            self.by_stage["onecore_maintenance_extension.stage_atersand"], found
+        )
+        self.assertNotIn(self.by_stage["maintenance.stage_5"], found)
+        self.assertNotIn(self.by_stage["maintenance.stage_6"], found)
+
+    def test_is_overdue_false_and_without_due_date(self):
+        today = fields.Date.context_today(self.requests)
+        for request in self.requests:
+            request.due_date = False
+        Request = self.env["maintenance.request"].with_user(self.user)
+        self.assertFalse(
+            Request.search([("id", "in", self.requests.ids), ("is_overdue", "=", True)])
+        )
+        late = self.by_stage["maintenance.stage_3"]
+        late.due_date = today - timedelta(days=1)
+        not_overdue = Request.search(
+            [("id", "in", self.requests.ids), ("is_overdue", "=", False)]
+        )
+        self.assertNotIn(late, not_overdue)
+        self.assertIn(self.by_stage["maintenance.stage_1"], not_overdue)
+
     def test_date_filters_are_on_stored_date_fields(self):
         """A date filter on a field that is not stored breaks the dropdown.
         No label of their own: the filter shows the field's label, the same
