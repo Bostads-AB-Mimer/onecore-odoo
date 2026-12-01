@@ -1,5 +1,5 @@
 /** @odoo-module **/
-import { Component, useState, onWillStart, useRef } from "@odoo/owl";
+import { Component, useState, onMounted, onWillStart, useRef } from "@odoo/owl";
 import { Layout } from "@web/search/layout";
 import { useModelWithSampleData } from "@web/model/model";
 import { CogMenu } from "@web/search/cog_menu/cog_menu";
@@ -10,10 +10,11 @@ import { extractFieldsFromArchInfo } from "@web/model/relational_model/utils";
 import { session } from "@web/session";
 import { useBus, useService } from "@web/core/utils/hooks";
 import { useSearchBarToggler } from "@web/search/search_bar/search_bar_toggler";
-import { useSetupAction } from "@web/search/action_hook";
+import { scrollSymbol, useSetupAction } from "@web/search/action_hook";
 import { rpc } from "@web/core/network/rpc";
 import { MobileRenderer } from "./mobile_renderer";
 import { standardViewProps } from "@web/views/standard_view_props";
+import { readMobileState, writeMobileState } from "./mobile_view_state";
 
 export class MobileController extends Component {
   static components = {
@@ -56,6 +57,18 @@ export class MobileController extends Component {
       getOrderBy: () => {
         return this.model.root.orderBy;
       },
+      getLocalState: () => {
+        writeMobileState(this.env.config.actionId, {
+          scrollTop: this.rootRef.el?.scrollTop || 0,
+        });
+        return {};
+      },
+    });
+    onMounted(() => {
+      const el = this.rootRef.el;
+      if (el && this.env.isSmall && !this.props.state?.[scrollSymbol]) {
+        el.scrollTop = readMobileState(this.env.config.actionId).scrollTop;
+      }
     });
     onWillStart(async () => {
       const isExternalContractor = await rpc("/web/dataset/call_kw", {

@@ -1,5 +1,5 @@
 /** @odoo-module **/
-import { Component, useState, onMounted } from "@odoo/owl";
+import { Component, useState } from "@odoo/owl";
 import { _t } from "@web/core/l10n/translation";
 import { View } from "@web/views/view";
 import { Field } from "@web/views/fields/field";
@@ -9,22 +9,18 @@ import { isRelational } from "@web/model/relational_model/utils";
 import { ViewScaleSelector } from "@web/views/view_components/view_scale_selector";
 import { MobileGroup } from "./mobile_group";
 import { MobileRecord } from "./mobile_record";
+import {
+  clearMobileState,
+  groupKey,
+  readMobileState,
+  writeMobileState,
+} from "./mobile_view_state";
 export class MobileRenderer extends Component {
   static props = ["archInfo", "list", "openRecord"];
   setup() {
+    this.actionId = this.env.config.actionId;
     this.state = useState({
-      selectedGroup: false,
-    });
-
-    onMounted(() => {
-      const storedSelectedGroupName =
-        sessionStorage.getItem("selectedGroupName");
-      if (storedSelectedGroupName) {
-        this.state.selectedGroup =
-          this.props.list.groups.find(
-            (group) => group.displayName === storedSelectedGroupName
-          ) || false;
-      }
+      selectedGroupKey: readMobileState(this.actionId).groupKey || false,
     });
   }
 
@@ -48,12 +44,14 @@ export class MobileRenderer extends Component {
   }
 
   onGroupClick(group) {
-    this.state.selectedGroup = group;
+    const key = groupKey(group);
+    this.state.selectedGroupKey = key;
+    writeMobileState(this.actionId, { groupKey: key, scrollTop: 0 });
   }
 
   onBackClick() {
-    sessionStorage.removeItem("selectedGroupName");
-    this.state.selectedGroup = false;
+    clearMobileState(this.actionId);
+    this.state.selectedGroupKey = false;
   }
 
   // ------------------------------------------------------------------------
@@ -64,8 +62,19 @@ export class MobileRenderer extends Component {
     return _t("None");
   }
 
+  get selectedGroup() {
+    if (!this.state.selectedGroupKey || !this.props.list.isGrouped) {
+      return false;
+    }
+    return (
+      this.props.list.groups.find(
+        (group) => groupKey(group) === this.state.selectedGroupKey
+      ) || false
+    );
+  }
+
   get groupName() {
-    const { groupByField, displayName } = this.state.selectedGroup;
+    const { groupByField, displayName } = this.selectedGroup;
     let name = displayName;
     if (groupByField.type === "boolean") {
       name = name ? _t("Yes") : _t("No");

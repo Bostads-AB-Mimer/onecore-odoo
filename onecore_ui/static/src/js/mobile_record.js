@@ -85,8 +85,7 @@ export class MobileRecord extends Component {
    * @param {MouseEvent} ev
    */
   onRecordClick(props) {
-    const { openRecord, record, selectedGroup } = props;
-    sessionStorage.setItem("selectedGroupName", selectedGroup.displayName);
+    const { openRecord, record } = props;
     openRecord(record);
   }
 }
