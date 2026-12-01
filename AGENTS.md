@@ -27,7 +27,7 @@ Odoo 19 addons that Bostads AB Mimer uses for ärenden (maintenance requests). O
 
 - **Ärende** = `maintenance.request`. OneCore calls it a work order, with code `od-<id>`.
 - **Utrymme** = `space_caption` (Lägenhet, Bilplats, Lokal, Tvättstuga, …). Users can change it.
-- **Adress / Fastighet** = `address` / `estate` on `maintenance.request`: stored computes from the most exact location snapshot (lägenhet, bilplats, uppgång, lokal, byggnad, then the fastighetsbeteckning; Fastighet from lägenhet, fastighet, byggnad, lokal, bilplats). Empty names and "Namn saknas" are skipped. The create form shows `rental_property_address` / `rental_property_estate` instead.
+- **Adress / Fastighet** = `address` / `estate` on `maintenance.request`: one stored compute, `_compute_location`. Fastighet comes from lägenhet, fastighet, byggnad, lokal, bilplats; Adress from the most exact place (lägenhet, bilplats, uppgång, lokal, the lokal's byggnad, byggnad), then the Fastighet. The maintenance unit is left out: its name is its caption ("Tvättstuga"). Empty names and "Namn saknas" are skipped. The create form shows `rental_property_address` / `rental_property_estate` instead.
 - An ärende can lack an object, a contract or a tenant.
 - **Option vs snapshot records**: a search creates throwaway `maintenance.*.option` rows for the current user, rebuilt on every search. On save they are copied into per-ärende snapshot records (`maintenance.lease`, `maintenance.tenant`, …). One object often has a current and an upcoming lease.
 - **Resursgrupp** = `maintenance.team`, seeded from `data/maintenance.team.csv` (rewritten on every upgrade). Kundcenter is xml-id `onecore_maintenance_extension.7`. Teams and users of ended contracts are archived, not deleted.

@@ -426,13 +426,13 @@ class OneCoreMaintenanceRequest(
     # rental_property_address / rental_property_estate instead.
     address = fields.Char(
         "Adress",
-        compute="_compute_location_address",
+        compute="_compute_location",
         store=True,
         index="trigram",
     )
     estate = fields.Char(
         "Fastighet",
-        compute="_compute_location_estate",
+        compute="_compute_location",
         store=True,
     )
 
@@ -445,38 +445,39 @@ class OneCoreMaintenanceRequest(
 
     @api.depends(
         "rental_property_id.address",
+        "rental_property_id.estate",
         "parking_space_id.address",
+        "parking_space_id.property_name",
         "staircase_id.name",
         "facility_id.name",
-        "building_id.name",
-        "property_id.designation",
-    )
-    def _compute_location_address(self):
-        for record in self:
-            record.address = _first_location_value(
-                record.rental_property_id.address,
-                record.parking_space_id.address,
-                record.staircase_id.name,
-                record.facility_id.name,
-                record.building_id.name,
-                record.property_id.designation,
-            )
-
-    @api.depends(
-        "rental_property_id.estate",
-        "property_id.designation",
-        "building_id.property_name",
+        "facility_id.building_name",
         "facility_id.property_name",
-        "parking_space_id.property_name",
+        "building_id.name",
+        "building_id.property_name",
+        "property_id.designation",
     )
-    def _compute_location_estate(self):
+    def _compute_location(self):
+        # Fastighet: lägenhet, fastighet, byggnad, lokal, bilplats.
+        # Adress: the most exact place, then the Fastighet, so an ärende with
+        # only a fastighet, or a lokal or bilplats without a name or address,
+        # still shows where it is.
         for record in self:
-            record.estate = _first_location_value(
+            estate = _first_location_value(
                 record.rental_property_id.estate,
                 record.property_id.designation,
                 record.building_id.property_name,
                 record.facility_id.property_name,
                 record.parking_space_id.property_name,
+            )
+            record.estate = estate
+            record.address = _first_location_value(
+                record.rental_property_id.address,
+                record.parking_space_id.address,
+                record.staircase_id.name,
+                record.facility_id.name,
+                record.facility_id.building_name,
+                record.building_id.name,
+                estate,
             )
 
     @api.depends("kvv_area_code", "kvv_area_name")
@@ -1948,10 +1949,11 @@ class OneCoreMaintenanceRequest(
 
     def open_google_maps(self):
         self.ensure_one()
-        if not self.address:
+        # The form's button shows on the same field.
+        if not self.rental_property_address:
             return
 
-        formatted_address = urllib.parse.quote(self.address)
+        formatted_address = urllib.parse.quote(self.rental_property_address)
         url = f"https://maps.google.com/?q={formatted_address}"
 
         return {
