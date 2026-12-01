@@ -107,6 +107,7 @@ Odoo 19 addons that Bostads AB Mimer uses for ärenden (maintenance requests). O
 - `env.ref()` and `browse()` ignore `active`, while `search()` and dropdowns hide archived records. Use `active_test=False` when archived teams or users must be found.
 - An automatic pick (a refetch, a cron, a backfill, a default saved without a user) chooses among the candidates that qualify, and picks nothing when none does. The best of the rest is not a fallback: an unsigned lease never puts its applicant on an ärende.
 - The form search, the add/change wizard, the empty-tenant refetch and OneCore's create build the same lease, tenant and object snapshot. Make the same choice of lease, tenant and object in each, with shared helpers.
+- A stored compute on `maintenance.request` that reads the location links (`rental_property_id`, `parking_space_id`, `staircase_id`, `maintenance_unit_id`, `facility_id`, `building_id`, `property_id`) stays out of the create form: the onchange fills the links with search-option ids, so the compute would read another record. The form shows a related field on the lägenhet instead.
 
 ### Transactions and performance
 
