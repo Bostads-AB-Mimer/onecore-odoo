@@ -80,11 +80,11 @@
                         <filter string="Ej schemalagt" name="unscheduled"
                             domain="[('is_active_status', '=', True), ('schedule_date', '=', False)]" />
                         <separator />
-                        <!-- Past due and still active. 'today' is resolved
-                             by the ORM in the user's timezone, so a saved
-                             favorite stays relative. -->
+                        <!-- Past due and still active; the definition lives
+                             in is_overdue (search_fields_mixin.py), shared
+                             with the resource group card. -->
                         <filter string="Förfallna" name="overdue"
-                            domain="[('due_date', '&lt;', 'today'), ('is_active_status', '=', True)]" />
+                            domain="[('is_overdue', '=', True)]" />
                         <separator />
                         <filter name="filter_request_date" date="request_date" />
                         <!-- Planned and due dates look ahead, so these two

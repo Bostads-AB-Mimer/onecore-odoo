@@ -49,7 +49,7 @@ Odoo 19 addons that Bostads AB Mimer uses for ärenden (maintenance requests). O
 | `onecore_maintenance_extension.stage_atersand` | Återsänd | False | Clears `user_id` and hands the ärende back to the orderer's team. |
 
 - Identify stages by xml-id, never by name: names differ between languages and databases. Resolve a stage the same way in every path of a feature, through one helper. A missing xml-id makes computes treat the stage as absent and actions refuse with a `UserError`. The existing name lookups are legacy: move their owner to xml-ids rather than copying them.
-- "Open" (`stage_id.done = False`) includes Utförd; "active" means not done and not Utförd. Use the search fields on `SearchFieldsMixin` (`is_active_status`, `is_performed`) instead of copying status domains, say which one a filter, favorite or count uses, and when you change what a status means, align every place that uses it.
+- "Open" (`stage_id.done = False`) includes Utförd; "active" means not done and not Utförd. Use the search fields on `SearchFieldsMixin` (`is_active_status`, `is_performed`, `is_overdue`) instead of copying status domains, say which one a filter, favorite or count uses, and when you change what a status means, align every place that uses it.
 - Date stamps can be empty on old rows (`closed_date` on legacy Avslutad ärenden). Decide state by stage, and check prod coverage before you build on a stamp.
 
 ## OneCore integration

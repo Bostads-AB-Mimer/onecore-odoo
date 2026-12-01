@@ -1,3 +1,6 @@
+from datetime import timedelta
+
+from odoo import fields
 from odoo.tests.common import TransactionCase
 from odoo.tests import tagged
 from odoo.tools.safe_eval import safe_eval
@@ -304,3 +307,156 @@ class TestMaintenanceTeamCard(TransactionCase):
         few = self.vast | self.ost | self.contractor
         queries(few)  # warm the ormcaches (xml-ids, stages)
         self.assertEqual(queries(few), queries(few | more))
+
+
+@tagged("onecore")
+class TestMaintenanceTeamOverdue(TransactionCase):
+    """Förfallna on the resource group card: Att göra and Bevakning."""
+
+    def setUp(self):
+        super().setUp()
+        self.vast_user = create_internal_user(
+            self.env, ad_office_location="Testavdelning Förfallen Väst"
+        )
+        self.ost_user = create_internal_user(
+            self.env, ad_office_location="Testavdelning Förfallen Öst"
+        )
+        self.vast = create_maintenance_team(
+            self.env, name="Väst förfallna (test)", member_ids=[(4, self.vast_user.id)]
+        )
+        self.ost = create_maintenance_team(
+            self.env, name="Öst förfallna (test)", member_ids=[(4, self.ost_user.id)]
+        )
+        self.empty = create_maintenance_team(self.env, name="Tom förfallna (test)")
+        self.viewer = create_internal_user(self.env)
+        self.today = fields.Date.context_today(self.env["maintenance.request"])
+        self.yesterday = self.today - timedelta(days=1)
+
+    def _request(self, orderer, team, stage_xml_id, due=None):
+        if "." not in stage_xml_id:
+            stage_xml_id = f"maintenance.{stage_xml_id}"
+        request = create_maintenance_request(
+            self.env(user=orderer), maintenance_team_id=team.id
+        )
+        request = self.env["maintenance.request"].browse(request.id)
+        if stage_xml_id != "maintenance.stage_0":
+            request.with_user(self.viewer).write({"user_id": self.viewer.id})
+            request.with_user(self.viewer).write(
+                {"stage_id": self.env.ref(stage_xml_id).id}
+            )
+        request.due_date = self.yesterday if due is None else due
+        return request
+
+    def _search(self, domain, team):
+        return self.env["maintenance.request"].with_user(self.viewer).search(
+            safe_eval(domain, {"active_id": team.id})
+        )
+
+    def _opened(self, team, method):
+        action = getattr(
+            team.with_user(self.viewer).with_context(request_bucket="overdue"), method
+        )()
+        return self._search(action["domain"], team)
+
+    def test_queue_counts_active_overdue_only(self):
+        counted = self._request(self.vast_user, self.vast, "stage_3")
+        waiting = self._request(self.vast_user, self.vast, "stage_0")
+        returned = self._request(
+            self.vast_user, self.ost, "onecore_maintenance_extension.stage_atersand"
+        )
+        self.assertEqual(returned.maintenance_team_id, self.vast)
+        self._request(self.vast_user, self.vast, "stage_5")
+        self._request(self.vast_user, self.vast, "stage_6")
+        self._request(self.vast_user, self.vast, "stage_3", due=self.today)
+        self._request(self.vast_user, self.vast, "stage_3", due=False)
+        archived = self._request(self.vast_user, self.vast, "stage_3")
+        archived.archive = True
+        self._request(self.vast_user, self.ost, "stage_3")
+        self.env.invalidate_all()
+
+        team = self.vast.with_user(self.viewer)
+        self.assertEqual(team.overdue_request_count, 3)
+        self.assertEqual(
+            self._opened(self.vast, "action_open_queue_requests"),
+            counted | waiting | returned,
+        )
+
+    def test_zero_overdue_counts_zero(self):
+        self._request(self.vast_user, self.vast, "stage_3", due=self.today)
+        self.env.invalidate_all()
+        for team in self.vast | self.empty:
+            team = team.with_user(self.viewer)
+            self.assertEqual(team.overdue_request_count, 0)
+            self.assertEqual(team.ordered_overdue_count, 0)
+
+    def test_ordered_overdue_is_what_sits_with_another_team(self):
+        at_ost = self._request(self.vast_user, self.ost, "stage_3")
+        at_ost_waiting = self._request(self.vast_user, self.ost, "stage_0")
+        self._request(self.vast_user, self.vast, "stage_3")  # own queue
+        self._request(self.vast_user, self.ost, "stage_5")
+        self._request(self.vast_user, self.ost, "stage_6")
+        self._request(self.vast_user, self.ost, "stage_3", due=self.today)
+        archived = self._request(self.vast_user, self.ost, "stage_3")
+        archived.archive = True
+        at_vast = self._request(self.ost_user, self.vast, "stage_3")
+        self.env.invalidate_all()
+
+        self.assertEqual(self.vast.with_user(self.viewer).ordered_overdue_count, 2)
+        self.assertEqual(self.ost.with_user(self.viewer).ordered_overdue_count, 1)
+        self.assertEqual(self.empty.with_user(self.viewer).ordered_overdue_count, 0)
+        self.assertEqual(
+            self._opened(self.vast, "action_open_ordered_requests"),
+            at_ost | at_ost_waiting,
+        )
+        self.assertEqual(
+            self._opened(self.ost, "action_open_ordered_requests"), at_vast
+        )
+
+    def test_actions_are_records_whose_domain_finds_the_counted(self):
+        self._request(self.vast_user, self.ost, "stage_3")
+        self._request(self.ost_user, self.vast, "stage_3")
+        self._request(self.vast_user, self.vast, "stage_1")
+        self.env.invalidate_all()
+        for block, field in (
+            ("queue", "overdue_request_count"),
+            ("ordered", "ordered_overdue_count"),
+        ):
+            action = self.env.ref(
+                f"onecore_maintenance_extension.action_team_{block}_overdue"
+            )
+            for team in self.vast | self.ost | self.empty:
+                with self.subTest(block=block, team=team.name):
+                    self.assertEqual(
+                        len(self._search(action.domain, team)),
+                        team.with_user(self.viewer)[field],
+                    )
+            opened = getattr(
+                self.vast.with_context(request_bucket="overdue"),
+                f"action_open_{block}_requests",
+            )()
+            self.assertEqual(opened["id"], action.id)
+
+    def test_card_bucket_overdue(self):
+        queue = self._request(self.vast_user, self.vast, "stage_3")
+        ordered = self._request(self.vast_user, self.ost, "stage_3")
+        self._request(self.vast_user, self.ost, "stage_5")
+        self.env.invalidate_all()
+        Request = self.env["maintenance.request"].with_user(self.viewer)
+        self.assertEqual(
+            Request.search(
+                [
+                    ("maintenance_team_id", "=", self.vast.id),
+                    ("card_bucket", "=", "queue:overdue"),
+                ]
+            ),
+            queue,
+        )
+        self.assertEqual(
+            Request.search(
+                [
+                    ("maintenance_team_id", "=", self.ost.id),
+                    ("card_bucket", "=", "ordered:overdue"),
+                ]
+            ),
+            ordered,
+        )
