@@ -69,7 +69,7 @@ Odoo 19 addons that Bostads AB Mimer uses for ärenden (maintenance requests). O
 
 ### OneCore → Odoo (XML-RPC, `odoo-adapter/index.ts` in OneCore's work-order service)
 
-- One integration account creates Mina sidor and inspection ärenden, closes ärenden, posts tenant messages (`from_tenant`) and reads ärenden and messages with fixed field lists. Recognise its writes by `message_type` or `creation_origin`, never by login.
+- One integration account creates Mina sidor and inspection ärenden, closes ärenden, posts tenant messages (`from_tenant`; with images through `maintenance.request.post_message_from_tenant`, which takes files as base64 strings) and reads ärenden and messages with fixed field lists. Recognise its writes by `message_type` or `creation_origin`, never by login.
 - Its writes skip the form: no onchanges, no option records. Many2one ids arrive as strings; in `create()` Odoo 19 stores them but reads them back empty until `invalidate_recordset()`, and in `write()` they clear the field. Test with the exact payload core sends.
 - Core sends no `lang`, so it runs in en_US and finds Kundcenter, Avslutad and categories by name. Never rename those in en_US; category "Besiktning" must exist in every environment. Text rendered during its writes comes out in English unless hardcoded.
 - Odoo 19 rejects unknown Selection values and fields. Removing or renaming a value or field core uses breaks Mina sidor.

@@ -55,6 +55,7 @@ from .models import test_priority
 from .migrations import test_priority_migration
 from .migrations import test_performed_date_migration
 from .models import test_close_request
+from .models import test_post_message_from_tenant
 from .models import test_my_filters
 from .models import test_status_filters
 from .models import test_create_location_links
