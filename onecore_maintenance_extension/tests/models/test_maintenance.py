@@ -331,7 +331,7 @@ class TestMaintenanceRequestFormPropertyCode(TransactionCase):
 
     def test_rental_property_shows_estate_code_after_estate(self):
         self._assert_code_follows_name(
-            "rental-property", "estate", "estate_code", "not estate_code"
+            "rental-property", "rental_property_estate", "estate_code", "not estate_code"
         )
 
     def test_maintenance_unit_shows_property_code_after_designation(self):
@@ -349,7 +349,7 @@ class TestMaintenanceRequestFormPropertyCode(TransactionCase):
 
     def test_building_shows_estate_code_after_estate(self):
         self._assert_code_follows_name(
-            "building", "estate", "estate_code", "not estate_code"
+            "building", "rental_property_estate", "estate_code", "not estate_code"
         )
 
     def test_building_shows_building_property_code_after_property_name(self):
@@ -357,7 +357,7 @@ class TestMaintenanceRequestFormPropertyCode(TransactionCase):
             "building",
             "building_property_name",
             "building_property_code",
-            "estate or not building_property_code",
+            "rental_property_estate or not building_property_code",
         )
 
     def test_parking_space_shows_property_code_after_property_name(self):

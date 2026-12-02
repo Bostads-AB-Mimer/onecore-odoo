@@ -53,7 +53,7 @@ class FormFieldService:
             return
 
         record.rental_property_id = record.rental_property_option_id.name
-        record.address = record.rental_property_option_id.address
+        record.rental_property_address = record.rental_property_option_id.address
         record.property_type = record.rental_property_option_id.property_type
         record.code = record.rental_property_option_id.code
         record.type = record.rental_property_option_id.type
@@ -62,7 +62,7 @@ class FormFieldService:
         record.floor = record.rental_property_option_id.floor
         record.has_elevator = record.rental_property_option_id.has_elevator
         record.estate_code = record.rental_property_option_id.estate_code
-        record.estate = record.rental_property_option_id.estate
+        record.rental_property_estate = record.rental_property_option_id.estate
         record.building_code = record.rental_property_option_id.building_code
         record.building = record.rental_property_option_id.building
 

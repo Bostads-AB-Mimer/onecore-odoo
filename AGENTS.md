@@ -27,6 +27,7 @@ Odoo 19 addons that Bostads AB Mimer uses for ärenden (maintenance requests). O
 
 - **Ärende** = `maintenance.request`. OneCore calls it a work order, with code `od-<id>`.
 - **Utrymme** = `space_caption` (Lägenhet, Bilplats, Lokal, Tvättstuga, …). Users can change it.
+- **Adress / Fastighet** = `address` / `estate` on `maintenance.request`: one stored compute, `_compute_location`. Fastighet comes from lägenhet, fastighet, byggnad, lokal, bilplats; Adress from the most exact place (lägenhet, bilplats, uppgång, lokal, the lokal's byggnad, byggnad), then the Fastighet. The maintenance unit is left out: its name is its caption ("Tvättstuga"). Empty names and "Namn saknas" are skipped. The create form shows `rental_property_address` / `rental_property_estate` instead.
 - An ärende can lack an object, a contract or a tenant.
 - **Option vs snapshot records**: a search creates throwaway `maintenance.*.option` rows for the current user, rebuilt on every search. On save they are copied into per-ärende snapshot records (`maintenance.lease`, `maintenance.tenant`, …). One object often has a current and an upcoming lease.
 - **Resursgrupp** = `maintenance.team`, seeded from `data/maintenance.team.csv` (rewritten on every upgrade). Kundcenter is xml-id `onecore_maintenance_extension.7`. Teams and users of ended contracts are archived, not deleted.
@@ -107,6 +108,7 @@ Odoo 19 addons that Bostads AB Mimer uses for ärenden (maintenance requests). O
 - `env.ref()` and `browse()` ignore `active`, while `search()` and dropdowns hide archived records. Use `active_test=False` when archived teams or users must be found.
 - An automatic pick (a refetch, a cron, a backfill, a default saved without a user) chooses among the candidates that qualify, and picks nothing when none does. The best of the rest is not a fallback: an unsigned lease never puts its applicant on an ärende.
 - The form search, the add/change wizard, the empty-tenant refetch and OneCore's create build the same lease, tenant and object snapshot. Make the same choice of lease, tenant and object in each, with shared helpers.
+- A stored compute on `maintenance.request` that reads the location links (`rental_property_id`, `parking_space_id`, `staircase_id`, `maintenance_unit_id`, `facility_id`, `building_id`, `property_id`) stays out of the create form. Before save, the links don't point at the ärende's own snapshots: the onchange (`FormFieldService`) puts a search option's id in `building_id`, `property_id` and `staircase_id`, so a read there finds another record or none, and the option's name string in `rental_property_id`, `parking_space_id` and `facility_id`, which the Many2one caches as empty. The form shows its own fields instead, which the onchange fills from the option and which read the snapshot after save.
 
 ### Transactions and performance
 

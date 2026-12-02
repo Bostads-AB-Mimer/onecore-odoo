@@ -6,6 +6,7 @@ import os
 from markupsafe import Markup
 
 from ....onecore_api.core_api import ONECORE_LEASE_STATUSES
+from ..constants import MISSING_NAME_PLACEHOLDER
 
 _logger = logging.getLogger(__name__)
 
@@ -78,7 +79,7 @@ def get_tenant_name(tenant):
         return tenant["fullName"]
     if tenant.get("protectedIdentity"):
         return "Skyddad identitet"
-    return "Namn saknas"
+    return MISSING_NAME_PLACEHOLDER
 
 
 def get_main_phone_number(tenant):
