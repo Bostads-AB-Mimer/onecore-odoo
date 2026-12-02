@@ -2,8 +2,9 @@
 
 A saved outcome only marks the row pending and triggers the sync cron, so no
 HTTP call runs in the user's transaction. The cron sends each row with one
-call, the event POST, and commits after each row. Core is idempotent on
-(sourceType, sourceId, componentId, eventType), so sending a row again is safe.
+call, the event POST (the renewal POST for Förnyad), and commits after each
+row. Core is idempotent on (sourceType, sourceId, componentId, eventType), so
+sending a row again is safe.
 """
 
 import logging
@@ -22,12 +23,15 @@ from .management_area_service import ManagementAreaService
 _logger = logging.getLogger(__name__)
 
 # The component event each outcome is sent as, keyed by the Odoo outcome.
-# REPLACED and RENEWED are not sent from here, so they are not listed.
+# REPLACED is not sent from here, so it is not listed. RENEWED goes to core's
+# renewal route, which records it as REPLACED.
 OUTCOME_EVENT_TYPES = {
     "REPAIRED": "REPAIRED",
     "REMEDIED": "REPAIRED",
+    "RENEWED": "REPLACED",
     "NO_ACTION": "NO_ACTION",
 }
+RENEWED = "RENEWED"
 SOURCE_TYPE = "WORK_ORDER"
 OCCURRED_AT_TZ = pytz.timezone("Europe/Stockholm")
 
@@ -153,6 +157,13 @@ class ComponentEventSyncService:
         if error:
             values = {"sync_state": "rejected", "sync_error": error}
             status = "rejected before sending"
+        elif component.outcome == RENEWED:
+            del payload["eventType"]
+            payload["ncsCode"] = component.renewal_ncs_code or None
+            payload["subtypeId"] = component.renewal_subtype_id or None
+            values, status = self._send(
+                component, payload, work_order, self._core_renew, _renewal_event_id
+            )
         else:
             values, status = self._send(component, payload, work_order)
         values["sync_attempted_at"] = fields.Datetime.now()
@@ -201,12 +212,21 @@ class ComponentEventSyncService:
             "note": component.outcome_note or None,
         }, None
 
-    def _send(self, component, payload, work_order):
-        """POST the event. Returns (values to store, status for the log)."""
+    def _core_create_event(self, component_id, payload):
+        return self._core().create_component_event(
+            component_id, payload, timeout=SEND_TIMEOUT
+        )
+
+    def _core_renew(self, component_id, payload):
+        return self._core().renew_component(component_id, payload, timeout=SEND_TIMEOUT)
+
+    def _send(self, component, payload, work_order, post=None, event_id_of=None):
+        """POST the event, or the renewal for Förnyad. Returns (values to
+        store, status for the log)."""
+        post = post or self._core_create_event
+        event_id_of = event_id_of or _event_id
         try:
-            response = self._core().create_component_event(
-                component.onecore_component_id, payload, timeout=SEND_TIMEOUT
-            )
+            response = post(component.onecore_component_id, payload)
         except requests.RequestException as err:
             return {
                 "sync_state": "failed",
@@ -216,9 +236,8 @@ class ComponentEventSyncService:
         status_code = response.status_code
         body = self._json(response)
         if status_code in (200, 201):
-            content = body.get("content") if isinstance(body, dict) else None
-            event_id = content.get("id") if isinstance(content, dict) else None
-            if event_id and isinstance(event_id, str):
+            event_id = event_id_of(body)
+            if event_id:
                 return {
                     "sync_state": "synced",
                     "core_event_id": event_id,
@@ -291,6 +310,19 @@ class ComponentEventSyncService:
             return
         log = _logger.warning if values["sync_state"] in ("failed", "rejected") else _logger.info
         log("Component event sync: row %s (%s) %s", component.id, work_order, status)
+
+
+def _event_id(body):
+    """content.id of an event answer, or None."""
+    content = body.get("content") if isinstance(body, dict) else None
+    event_id = content.get("id") if isinstance(content, dict) else None
+    return event_id if event_id and isinstance(event_id, str) else None
+
+
+def _renewal_event_id(body):
+    """content.event.id of a renewal answer, or None."""
+    content = body.get("content") if isinstance(body, dict) else None
+    return _event_id({"content": content.get("event")}) if isinstance(content, dict) else None
 
 
 def _issue_text(issue):

@@ -22,6 +22,7 @@ SYNC_STATES = [
     ("failed", "Misslyckad"),
     ("rejected", "Nekad"),
 ]
+RENEWAL_FIELDS = ("renewal_ncs_code", "renewal_subtype_id", "renewal_subtype_name")
 SYNC_CRON = "onecore_maintenance_extension.ir_cron_sync_component_events"
 # Set by the server: write() drops a non-superuser's values, create()
 # overwrites them after the rows exist
@@ -86,6 +87,10 @@ class MaintenanceRequestComponent(models.Model):
     outcome_note = fields.Text("Vad som gjordes")
     outcome_user_id = fields.Many2one("res.users", string="Utfall registrerat av")
     outcome_recorded_at = fields.Datetime("Utfall registrerat", readonly=True)
+    # Only with Förnyad: what the surface got instead, empty when unchanged
+    renewal_ncs_code = fields.Char("Ny färg (NCS)", size=15)
+    renewal_subtype_id = fields.Char("Nytt material, id (OneCore)")
+    renewal_subtype_name = fields.Char("Nytt material")
 
     # The outcome as a component event in OneCore, sent by the sync cron
     sync_state = fields.Selection(
@@ -112,6 +117,18 @@ class MaintenanceRequestComponent(models.Model):
         keys = SURFACE_OUTCOMES if self.category_type == "SURFACE" else EQUIPMENT_OUTCOMES
         labels = dict(self._fields["outcome"]._description_selection(self.env))
         return [(key, labels[key]) for key in keys]
+
+    def _outcome_text(self):
+        """The outcome's label, with a new colour and material after Förnyad,
+        e.g. 'Förnyad, ny färg S 1002-Y, nytt material Parkett'."""
+        self.ensure_one()
+        text = dict(self._outcome_options())[self.outcome]
+        if self.outcome == "RENEWED":
+            if self.renewal_ncs_code:
+                text = f"{text}, ny färg {self.renewal_ncs_code}"
+            if self.renewal_subtype_name:
+                text = f"{text}, nytt material {self.renewal_subtype_name}"
+        return text
 
     def _summary_name(self):
         """Name, subtype and space, e.g. 'Spis – Elspis (Kök)'."""
@@ -266,7 +283,7 @@ class MaintenanceRequestComponent(models.Model):
         self.ensure_one()
         return any(
             field in vals and (self[field] or False) != (vals[field] or False)
-            for field in ("outcome", "outcome_note")
+            for field in ("outcome", "outcome_note", *RENEWAL_FIELDS)
         )
 
     def unlink(self):

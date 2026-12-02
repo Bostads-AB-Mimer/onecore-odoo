@@ -1,12 +1,17 @@
 """Markera som utförd: an outcome for every component, a summary in the
 chatter and the move to Utförd in one call."""
 
+from unittest.mock import patch
+
+import requests
 from lxml import etree
 
 from odoo import Command
 from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tests import new_test_user, tagged
 from odoo.tests.common import TransactionCase
+
+from odoo.addons.onecore_api import core_api
 
 from ..utils.test_utils import (
     create_external_contractor_user,
@@ -493,6 +498,9 @@ class TestCheckCanMarkDone(MarkDoneCase):
                     ],
                     "outcome": False,
                     "outcome_note": "",
+                    "renewal_ncs_code": "",
+                    "renewal_subtype_id": "",
+                    "renewal_subtype_name": "",
                 },
                 {
                     "id": fridge.id,
@@ -507,6 +515,9 @@ class TestCheckCanMarkDone(MarkDoneCase):
                     ],
                     "outcome": False,
                     "outcome_note": "",
+                    "renewal_ncs_code": "",
+                    "renewal_subtype_id": "",
+                    "renewal_subtype_name": "",
                 },
             ],
         )
@@ -807,3 +818,293 @@ class TestMarkDoneFormView(TransactionCase):
             self.env["maintenance.request"].get_view(view_type="form")["arch"]
         )
         self.assertEqual(len(full_arch.xpath('//header/widget[@name="mark_done_button"]')), 1)
+
+
+SUBTYPE_PARKETT = "7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+SUBTYPE_MALAD = "1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9"
+SUBTYPE_KAKEL = "2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d"
+SUBTYPE_VATRUM = "3b4c5d6e-7f8a-4b9c-8d1e-2f3a4b5c6d7e"
+TYPE_ID = "4c5d6e7f-8a9b-4c0d-9e2f-3a4b5c6d7e8f"
+
+
+def _renewal(ncs_code="", subtype_id=False, subtype_name=""):
+    return {"ncs_code": ncs_code, "subtype_id": subtype_id, "subtype_name": subtype_name}
+
+
+@tagged("onecore")
+class TestRegisterRenewal(MarkDoneCase):
+    """Förnyad may carry a new colour and a new material."""
+
+    def _renewed(self, request, renewal, note=""):
+        [answer] = self._answers(request, "RENEWED", note)
+        answer["renewal"] = renewal
+        return [answer]
+
+    def _summary(self, request, messages_before):
+        new_messages = self._messages(request) - messages_before
+        return new_messages.filtered(lambda m: "Utfall registrerat" in (m.body or ""))
+
+    def test_renewed_stores_the_new_colour_and_material(self):
+        request = self._request(_surface_vals())
+        floor = request.component_ids
+        messages_before = self._messages(request)
+
+        self._register(
+            request,
+            self._renewed(
+                request, _renewal(" S 1002-Y ", SUBTYPE_PARKETT, "Parkett"), "Slipat"
+            ),
+        )
+
+        self.assertEqual(request.stage_id, self.done_stage)
+        self.assertEqual(floor.renewal_ncs_code, "S 1002-Y")
+        self.assertEqual(floor.renewal_subtype_id, SUBTYPE_PARKETT)
+        self.assertEqual(floor.renewal_subtype_name, "Parkett")
+        self.assertIn(
+            "Golv – Linoleum (Kök):</strong> Förnyad, ny färg S 1002-Y, "
+            "nytt material Parkett – Slipat",
+            self._summary(request, messages_before).body,
+        )
+
+    def test_renewed_without_a_renewal_keeps_colour_and_material(self):
+        request = self._request(_surface_vals())
+        floor = request.component_ids
+        messages_before = self._messages(request)
+
+        self._register(request, self._answers(request, "RENEWED"))
+
+        self.assertFalse(floor.renewal_ncs_code)
+        self.assertFalse(floor.renewal_subtype_id)
+        self.assertFalse(floor.renewal_subtype_name)
+        body = self._summary(request, messages_before).body
+        self.assertIn("Golv – Linoleum (Kök):</strong> Förnyad</li>", body)
+
+    def test_only_the_colour_is_named_when_only_the_colour_changed(self):
+        request = self._request(_surface_vals())
+        messages_before = self._messages(request)
+
+        self._register(request, self._renewed(request, _renewal("S 1002-Y")))
+
+        self.assertIn(
+            "Förnyad, ny färg S 1002-Y</li>",
+            self._summary(request, messages_before).body,
+        )
+        self.assertFalse(request.component_ids.renewal_subtype_id)
+
+    def test_another_outcome_clears_the_renewal(self):
+        request = self._request(_surface_vals())
+        floor = request.component_ids
+        floor.write(
+            {
+                "renewal_ncs_code": "S 1002-Y",
+                "renewal_subtype_id": SUBTYPE_PARKETT,
+                "renewal_subtype_name": "Parkett",
+            }
+        )
+        [answer] = self._answers(request, "REMEDIED")
+        answer["renewal"] = _renewal("S 2030-Y", SUBTYPE_KAKEL, "Kakel")
+
+        self._register(request, [answer])
+
+        self.assertEqual(floor.outcome, "REMEDIED")
+        self.assertFalse(floor.renewal_ncs_code)
+        self.assertFalse(floor.renewal_subtype_id)
+        self.assertFalse(floor.renewal_subtype_name)
+
+    def test_each_surface_keeps_its_own_renewal(self):
+        request = self._request(_surface_vals(), _surface_vals("comp-vagg", "Vägg"))
+        floor = request.component_ids.filtered(lambda c: c.component_name == "Golv")
+        wall = request.component_ids - floor
+
+        self._register(
+            request,
+            [
+                {
+                    "id": floor.id,
+                    "outcome": "RENEWED",
+                    "note": "",
+                    "renewal": _renewal("S 1002-Y"),
+                },
+                {
+                    "id": wall.id,
+                    "outcome": "RENEWED",
+                    "note": "",
+                    "renewal": _renewal("S 0502-G", SUBTYPE_VATRUM, "Våtrumsfärg"),
+                },
+            ],
+        )
+
+        self.assertEqual(floor.renewal_ncs_code, "S 1002-Y")
+        self.assertFalse(floor.renewal_subtype_id)
+        self.assertEqual(wall.renewal_ncs_code, "S 0502-G")
+        self.assertEqual(wall.renewal_subtype_id, SUBTYPE_VATRUM)
+        self.assertEqual(wall.renewal_subtype_name, "Våtrumsfärg")
+
+    def test_a_colour_longer_than_15_characters_is_refused(self):
+        request = self._request(_surface_vals())
+        stage_before = request.stage_id
+
+        with self.assertRaisesRegex(
+            UserError, "Färgkoden för Golv – Linoleum \\(Kök\\) får vara högst 15 tecken."
+        ):
+            self._register(request, self._renewed(request, _renewal("S 1002-Y" * 2)))
+
+        self.assertEqual(request.stage_id, stage_before)
+        self.assertFalse(request.component_ids.outcome)
+        self.assertFalse(request.component_ids.renewal_ncs_code)
+
+    def test_a_malformed_renewal_is_read_as_no_change(self):
+        for renewal in (
+            "S 1002-Y",
+            None,
+            {"ncs_code": 1002, "subtype_id": 7, "subtype_name": ["Parkett"]},
+        ):
+            with self.subTest(renewal=renewal):
+                request = self._request(_surface_vals())
+
+                self._register(request, self._renewed(request, renewal))
+
+                component = request.component_ids
+                self.assertEqual(component.outcome, "RENEWED")
+                self.assertFalse(component.renewal_ncs_code)
+                self.assertFalse(component.renewal_subtype_id)
+                self.assertFalse(component.renewal_subtype_name)
+
+    def test_check_can_mark_done_returns_the_stored_renewal(self):
+        request = self._request(_surface_vals())
+        self._register(
+            request,
+            self._renewed(request, _renewal("S 1002-Y", SUBTYPE_PARKETT, "Parkett")),
+        )
+        self._move(request, "maintenance.stage_3")
+
+        [component] = request.with_user(self.internal_user).check_can_mark_done()[
+            "components"
+        ]
+
+        self.assertEqual(component["outcome"], "RENEWED")
+        self.assertEqual(component["renewal_ncs_code"], "S 1002-Y")
+        self.assertEqual(component["renewal_subtype_id"], SUBTYPE_PARKETT)
+        self.assertEqual(component["renewal_subtype_name"], "Parkett")
+
+
+@tagged("onecore")
+class TestRenewalOptions(MarkDoneCase):
+    """The colours and materials the Nytt ytskikt step offers, read from
+    OneCore. Core is faked; nothing is written."""
+
+    def setUp(self):
+        super().setUp()
+        params = self.env["ir.config_parameter"].sudo()
+        params.set_param("onecore_base_url", "https://core.test")
+        params.set_param("onecore_api_token", "test-token")
+        self.component = {
+            "id": "comp-golv",
+            "ncsCode": "S 0502-Y",
+            "subtype": {
+                "id": SUBTYPE_MALAD,
+                "subTypeName": "Målad gips",
+                "typeId": TYPE_ID,
+            },
+        }
+        self.subtypes = [
+            {"id": SUBTYPE_MALAD, "subTypeName": "Målad gips", "typeId": TYPE_ID},
+            {"id": SUBTYPE_VATRUM, "subTypeName": "Våtrumsfärg", "typeId": TYPE_ID},
+            {"id": SUBTYPE_KAKEL, "subTypeName": "kakel", "typeId": TYPE_ID},
+        ]
+        self.fetch_component = self.startPatcher(
+            patch.object(
+                core_api.CoreApi,
+                "fetch_component",
+                autospec=True,
+                side_effect=lambda api, component_id, **kwargs: self.component,
+            )
+        )
+        self.fetch_subtypes = self.startPatcher(
+            patch.object(
+                core_api.CoreApi,
+                "fetch_component_subtypes",
+                autospec=True,
+                side_effect=lambda api, type_id, **kwargs: self.subtypes,
+            )
+        )
+
+    def _options(self, request, row, user=None):
+        return request.with_user(user or self.internal_user).get_renewal_options(row.id)
+
+    def test_returns_the_colour_and_the_other_materials_of_the_type(self):
+        request = self._request(_surface_vals())
+
+        result = self._options(request, request.component_ids)
+
+        self.assertEqual(
+            result,
+            {
+                "ok": True,
+                "ncs_code": "S 0502-Y",
+                "current_subtype": {"id": SUBTYPE_MALAD, "name": "Målad gips"},
+                "subtypes": [
+                    {"id": SUBTYPE_KAKEL, "name": "kakel"},
+                    {"id": SUBTYPE_VATRUM, "name": "Våtrumsfärg"},
+                ],
+            },
+        )
+        [fetch] = self.fetch_component.call_args_list
+        self.assertEqual(fetch.args[1], "comp-golv")
+        [subtypes] = self.fetch_subtypes.call_args_list
+        self.assertEqual(subtypes.args[1], TYPE_ID)
+
+    def test_a_component_without_a_colour_gives_an_empty_one(self):
+        self.component["ncsCode"] = None
+        request = self._request(_surface_vals())
+
+        result = self._options(request, request.component_ids)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["ncs_code"], "")
+
+    def test_core_down_gives_not_ok_without_an_exception(self):
+        for error in (
+            requests.ConnectionError("down"),
+            requests.HTTPError("500 Server Error"),
+        ):
+            with self.subTest(error=type(error).__name__):
+                self.fetch_component.side_effect = error
+                request = self._request(_surface_vals())
+
+                self.assertEqual(
+                    self._options(request, request.component_ids), {"ok": False}
+                )
+
+    def test_subtypes_that_cannot_be_read_give_not_ok(self):
+        self.fetch_subtypes.side_effect = requests.ConnectionError("down")
+        request = self._request(_surface_vals())
+
+        self.assertEqual(self._options(request, request.component_ids), {"ok": False})
+
+    def test_an_unexpected_answer_gives_not_ok(self):
+        for component in (None, [], {"ncsCode": "S 0502-Y"}, {"subtype": "x"}):
+            with self.subTest(component=component):
+                self.component = component
+                request = self._request(_surface_vals())
+
+                self.assertEqual(
+                    self._options(request, request.component_ids), {"ok": False}
+                )
+
+    def test_without_onecore_configured_nothing_is_called(self):
+        self.env["ir.config_parameter"].sudo().set_param("onecore_base_url", False)
+        request = self._request(_surface_vals())
+
+        self.assertEqual(self._options(request, request.component_ids), {"ok": False})
+        self.assertFalse(self.fetch_component.called)
+
+    def test_a_row_of_another_request_or_equipment_is_refused(self):
+        request = self._request(_surface_vals(), _link_vals())
+        other = self._request(_surface_vals())
+        fridge = request.component_ids.filtered(lambda c: c.category_type == "EQUIPMENT")
+
+        for row in (other.component_ids, fridge):
+            with self.subTest(row=row.component_name), self.assertRaises(UserError):
+                self._options(request, row)
+        self.assertFalse(self.fetch_component.called)
