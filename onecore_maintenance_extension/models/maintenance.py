@@ -421,8 +421,8 @@ class OneCoreMaintenanceRequest(
 
     # Adress and Fastighet for every Utrymme, from the most exact location
     # snapshot on the ärende. Stored so the list can search, sort and group on
-    # them. Kept out of the create form: there the onchange puts search-option
-    # ids in the location links (FormFieldService), so the form shows
+    # them. Kept out of the create form, where the location links don't point
+    # at the ärende's snapshots yet (FormFieldService); the form shows
     # rental_property_address / rental_property_estate instead.
     address = fields.Char(
         "Adress",

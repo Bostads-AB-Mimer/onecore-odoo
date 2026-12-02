@@ -9,6 +9,9 @@ from unittest.mock import patch
 from odoo.tests import Form, tagged
 from odoo.tests.common import TransactionCase
 
+from ...models.services import management_area_service as mas_module
+from ...models.services import onecore_flag_sync_service as sync_module
+from ...models.services.management_area_service import LOOKUP_TIMEOUT
 from ...models.services.record_management_service import RecordManagementService
 from ..utils.test_utils import (
     create_building,
@@ -309,24 +312,6 @@ class TestLocationAddress(TransactionCase):
 
     # OneCore and the form --------------------------------------------------
 
-    def test_onecore_create_with_string_ids_gets_an_address(self):
-        """OneCore's Mina sidor create sends the snapshot ids as strings."""
-        rental = create_rental_property(
-            self.env, address="Coregatan 4", estate="COREN 4"
-        )
-        unit = self.env["maintenance.maintenance.unit"].create(
-            {"name": "Tvättstuga", "caption": "Tvättstuga", "code": "TV01"}
-        )
-        request = self._request(
-            space_caption="Tvättstuga",
-            rental_property_id=str(rental.id),
-            maintenance_unit_id=str(unit.id),
-        )
-        self.assertEqual(request.rental_property_id, rental)
-        self.assertEqual(request.maintenance_unit_id, unit)
-        self.assertEqual(request.address, "Coregatan 4")
-        self.assertEqual(request.estate, "COREN 4")
-
     def test_form_shows_the_flats_address_and_saves_the_stored_one(self):
         option = create_rental_property_option(
             self.user_env, address="Formgatan 6", estate="FORMEN 6"
@@ -418,3 +403,177 @@ class TestLocationAddressSkipsSnapshotNames(TransactionCase):
         request.write({"parking_space_id": parking.id})
         self.assertEqual(request.address, "PARKEN 11")
         self.assertEqual(request.estate, "PARKEN 11")
+
+
+CORE_API_PATH = "odoo.addons.onecore_api.core_api.CoreApi"
+
+
+@tagged("onecore")
+class TestOneCoreCreatePayload(TransactionCase):
+    """OneCore's creates, with the vals its odoo-adapter sends (work-order
+    service, adapters/odoo-adapter/index.ts): createWorkOrderRecord for Mina
+    sidor and createInspectionWorkOrders for besiktning. Every Many2one id
+    arrives as a string, and the integration account creates the snapshots
+    before the ärende."""
+
+    RENTAL_ID = "705-022-04-0201"
+
+    def setUp(self):
+        super().setUp()
+        self.integration_user = create_internal_user(
+            self.env, name="Integration Testsson"
+        )
+        self.core_env = self.env(user=self.integration_user)
+        self.team = self.env.ref("onecore_maintenance_extension.7")
+        mas_module._district_cache.clear()
+        sync_module._pest_set_cache.clear()
+        self.addCleanup(mas_module._district_cache.clear)
+        self.addCleanup(sync_module._pest_set_cache.clear)
+        # The lease and tenant ids read back empty inside create(), so reading
+        # the ärende would ask OneCore for a lease; that is not what is tested.
+        patcher = patch.object(
+            RecordManagementService, "_create_missing_lease_and_tenant"
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _rental_property(self):
+        """createRentalPropertyRecord."""
+        return self.core_env["maintenance.rental.property"].create(
+            {
+                "name": self.RENTAL_ID,
+                "rental_property_id": self.RENTAL_ID,
+                "property_type": "Lägenhet",
+                "address": "Coregatan 4",
+                "code": "0201",
+                "area": "61",
+                "entrance": "A",
+                "floor": "2",
+                "has_elevator": "Nej",
+                "estate_code": "2201",
+                "estate": "COREN 4",
+                "building_code": "220",
+                "building": "COREN",
+            }
+        )
+
+    def _mina_sidor_vals(self):
+        """createWorkOrderRecord, for a tvättstuga fault."""
+        rental = self._rental_property()
+        lease = self.core_env["maintenance.lease"].create(
+            {
+                "name": f"{self.RENTAL_ID}/01",
+                "lease_id": f"{self.RENTAL_ID}/01",
+                "lease_number": "01",
+                "lease_type": "Bostadskontrakt",
+                "lease_start_date": "2020-01-01",
+                "lease_end_date": False,
+                "contract_date": False,
+                "approval_date": False,
+            }
+        )
+        tenant = self.core_env["maintenance.tenant"].create(
+            {
+                "name": "Testa Testsson",
+                "contact_code": "P123456",
+                "contact_key": "_ABC123",
+                "national_registration_number": "195001011234",
+                "email_address": "testa@example.com",
+                "phone_number": "",
+                "is_tenant": True,
+            }
+        )
+        unit = self.core_env["maintenance.maintenance.unit"].create(
+            {
+                "name": "Tvättstuga",
+                "caption": "Tvättstuga",
+                "type": "Tvättstuga",
+                "code": "TV01",
+            }
+        )
+        vals = {
+            "rental_property_id": str(rental.id),
+            "lease_id": str(lease.id),
+            "tenant_id": str(tenant.id),
+            "maintenance_unit_id": str(unit.id),
+            "hearing_impaired": False,
+            "call_between": "08:00 - 17:00",
+            "pet": "Nej",
+            "space_code": "TV",
+            "equipment_code": "TM",
+            "description": "Tvättmaskinen startar inte",
+            "images": [],
+            "name": "Felanmäld Tvättstuga - Tvättmaskin",
+            "master_key": False,
+            "space_caption": "Tvättstuga",
+            "maintenance_team_id": self.team.id,
+            "maintenance_request_category_id": self.env.ref(
+                "onecore_maintenance_extension.category_2"
+            ).id,
+            "creation_origin": "mimer-nu",
+        }
+        return vals, rental, unit
+
+    def _besiktning_vals(self):
+        """createInspectionWorkOrders, one group."""
+        category = self.env["maintenance.request.category"].create(
+            {"name": "Besiktning"}
+        )
+        rental = self._rental_property()
+        vals = {
+            "name": f"Besiktning INS-1 – {self.team.name}",
+            "space_caption": "Lägenhet",
+            "description": "<p>Byt tätningslist</p>",
+            "rental_property_id": str(rental.id),
+            "maintenance_team_id": self.team.id,
+            "maintenance_request_category_id": category.id,
+            "priority_expanded": "7",
+            "search_type": "rentalObjectId",
+            "search_value": self.RENTAL_ID,
+        }
+        return vals, rental
+
+    def test_mina_sidor_create_gets_the_flats_address(self):
+        vals, rental, unit = self._mina_sidor_vals()
+
+        request = self.core_env["maintenance.request"].create(vals)
+
+        self.assertEqual(request.rental_property_id, rental)
+        self.assertEqual(request.maintenance_unit_id, unit)
+        self.assertEqual(request.address, "Coregatan 4")
+        self.assertEqual(request.estate, "COREN 4")
+
+    def test_besiktning_create_gets_the_flats_address(self):
+        vals, rental = self._besiktning_vals()
+
+        request = self.core_env["maintenance.request"].create(vals)
+        # Core's back-ref, written after the create.
+        rental.write({"maintenance_request_id": request.id})
+
+        self.assertEqual(request.rental_property_id, rental)
+        self.assertEqual(request.address, "Coregatan 4")
+        self.assertEqual(request.estate, "COREN 4")
+
+    def test_mina_sidor_create_looks_up_the_district_during_create(self):
+        """The location link is readable inside create(), so the district
+        is looked up and stamped there, not left for the backfill cron."""
+        self.env["ir.config_parameter"].sudo().set_param(
+            "onecore_base_url", "https://core.test"
+        )
+        vals, _rental, _unit = self._mina_sidor_vals()
+
+        with patch(CORE_API_PATH) as MockApi:
+            MockApi.return_value.fetch_kvv_area_for_location.return_value = {
+                "kvvArea": {"id": 41, "code": "61141", "name": "Distrikt Väst: BÄCKBY"},
+                "costCenter": {"id": 4, "code": "61140", "name": "Distrikt Väst"},
+                "responsible": None,
+            }
+            MockApi.return_value.fetch_pest_blocked_rental_ids.return_value = []
+            request = self.core_env["maintenance.request"].create(vals)
+
+        MockApi.return_value.fetch_kvv_area_for_location.assert_called_once_with(
+            rental_id=self.RENTAL_ID, timeout=LOOKUP_TIMEOUT
+        )
+        self.assertEqual(request.cost_center_code, "61140")
+        self.assertEqual(request.kvv_area_code, "61141")
+        self.assertTrue(request.management_area_lookup_at)
