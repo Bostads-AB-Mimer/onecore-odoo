@@ -107,3 +107,20 @@ COMPONENT_SOURCE_KINDS = [
     ("unit", "Underhållsenhet"),
     ("facility", "Lokal"),
 ]
+
+# The OneCore component types (componentType.typeName) that a Mina sidor
+# equipment code ticks on an apartment. A fridge or freezer code also ticks a
+# combined unit. SD and DJUR stand for no component.
+EQUIPMENT_CODE_COMPONENT_TYPES = {
+    "DM": ("Diskmaskin",),
+    "SP": ("Spis", "Ugn"),
+    "KY": ("Kyl", "Kombiskåp"),
+    "FR": ("Frys", "Kombiskåp"),
+    "KF": ("Kyl", "Frys", "Kombiskåp"),
+    "MU": ("Mikro",),
+    "TM": ("Tvättmaskin", "Kombinerad Tvätt/Tork"),
+    "TT": ("Torktumlare", "Kombinerad Tvätt/Tork"),
+    "TS": ("Torkskåp",),
+    "TÅ": ("Torkskåp",),
+    "MA": ("Mangel",),
+}

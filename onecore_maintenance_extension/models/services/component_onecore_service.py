@@ -8,11 +8,12 @@ import urllib.parse
 from datetime import datetime
 
 import psycopg2
+import requests
 
 from odoo import fields
 
 from ....onecore_api import core_api
-from ..constants import COMPONENT_SOURCE_KINDS
+from ..constants import COMPONENT_SOURCE_KINDS, EQUIPMENT_CODE_COMPONENT_TYPES
 
 _logger = logging.getLogger(__name__)
 
@@ -27,6 +28,15 @@ PROPERTY_OBJECT_SPACE_TYPE = 'PropertyObject'
 ROOM_COMPONENTS_CACHE_TTL = 300  # seconds
 # (dbname, source_kind, source_id, unit name) -> (expires_at_monotonic, result)
 _room_components_cache = {}
+
+# Per-worker cache of OneCore's component type names, for the check of the
+# equipment code table. Only successful loads are cached.
+COMPONENT_TYPE_NAMES_CACHE_TTL = 3600  # seconds
+# OneCore caps a page at 100; stop after this many pages
+COMPONENT_TYPES_PAGE_SIZE = 100
+COMPONENT_TYPES_MAX_PAGES = 20
+# dbname -> (expires_at_monotonic, set of casefolded type names)
+_component_type_names_cache = {}
 
 
 def _component_subtype(comp):
@@ -101,6 +111,8 @@ def _component_options(components):
             'subtype_xpand_code': subtype.get('xpandCode'),
             'category_type': category.get('type'),
             'installation_id': installations[0].get('id') if installations else None,
+            # What an equipment code matches on; the label may be the subtype
+            'type_name': component_type.get('typeName') or None,
             'installation_date': (
                 installations[0].get('installationDate') if installations else None
             ),
@@ -314,7 +326,8 @@ class ComponentOneCoreService:
         Returns:
             dict: {'ok': bool, 'rooms': [{'id', 'name', 'sequence', 'loaded',
             'components': [{'id', 'label', 'number', 'subtype_name',
-            'subtype_xpand_code', 'category_type', 'installation_id'}]}]}.
+            'subtype_xpand_code', 'category_type', 'installation_id',
+            'type_name'}]}]}.
             'ok' is False when the rooms can't be fetched. Core answers 500,
             not 404, for an unknown rental id, so this is shown as "no rooms"
             rather than as an error. A room whose components can't be fetched
@@ -432,6 +445,102 @@ class ComponentOneCoreService:
                 'category_type': component.get('category_type') or False,
             })
         return vals_list, missing_ids
+
+    @staticmethod
+    def equipment_type_names(equipment_code):
+        """The casefolded OneCore component type names that a Mina sidor
+        equipment code ticks, e.g. 'DM, SP' -> {'diskmaskin', 'spis', 'ugn'}.
+        Unknown and empty codes give nothing."""
+        if not isinstance(equipment_code, str):
+            return set()
+        names = set()
+        for code in equipment_code.split(','):
+            for type_name in EQUIPMENT_CODE_COMPONENT_TYPES.get(code.strip().upper(), ()):
+                names.add(type_name.casefold())
+        return names
+
+    def match_values(self, result, type_names, source_id):
+        """Values for maintenance.request.component rows, one per component
+        in a loaded room whose type is one of type_names (casefolded), in
+        room then grid order. Built by link_values.
+
+        Args:
+            result: Output of load_room_components for source_id
+            type_names: Casefolded component type names, from
+                equipment_type_names
+            source_id: The OneCore id of the object the rooms were loaded for
+        """
+        matched_ids = []
+        for room in result.get('rooms') or []:
+            if not room.get('loaded'):
+                continue
+            for component in room.get('components') or []:
+                type_name = component.get('type_name')
+                component_id = component.get('id')
+                if (
+                    type_name
+                    and type_name.casefold() in type_names
+                    and component_id
+                    and component_id not in matched_ids
+                ):
+                    matched_ids.append(component_id)
+        vals_list, _missing_ids = self.link_values(result, matched_ids, source_id)
+        return vals_list
+
+    def warn_missing_equipment_types(self, type_names):
+        """Log a warning for each name in type_names (casefolded) that is no
+        component type in OneCore, e.g. after a type was renamed there. Never
+        raises: when OneCore can't be asked, logs that the check didn't run.
+        """
+        known = self._component_type_names()
+        if known is None:
+            return
+        for type_name in sorted(type_names - known):
+            _logger.warning(
+                "Equipment code component type %r is not a component type in OneCore",
+                type_name,
+            )
+
+    def _component_type_names(self):
+        """Casefolded typeName of every OneCore component type, cached per
+        database, or None when they can't be fetched."""
+        dbname = self.env.cr.dbname
+        cached = _component_type_names_cache.get(dbname)
+        if cached and time.monotonic() < cached[0]:
+            return cached[1]
+
+        names = set()
+        try:
+            for page in range(1, COMPONENT_TYPES_MAX_PAGES + 1):
+                types = self.api.fetch_component_types(
+                    None, page=page, limit=COMPONENT_TYPES_PAGE_SIZE
+                )
+                if not isinstance(types, list):
+                    _logger.warning(
+                        "Could not check the equipment code component types: "
+                        "OneCore answered %r for the component types",
+                        type(types).__name__,
+                    )
+                    return None
+                for component_type in types:
+                    type_name = (
+                        component_type.get('typeName')
+                        if isinstance(component_type, dict) else None
+                    )
+                    if isinstance(type_name, str) and type_name:
+                        names.add(type_name.casefold())
+                if len(types) < COMPONENT_TYPES_PAGE_SIZE:
+                    break
+        except requests.RequestException as e:
+            _logger.warning(
+                "Could not check the equipment code component types: %s", e
+            )
+            return None
+
+        _component_type_names_cache[dbname] = (
+            time.monotonic() + COMPONENT_TYPE_NAMES_CACHE_TTL, names
+        )
+        return names
 
     def _transform_component_data(self, comp, room_name, room_id):
         """Transform OneCore component data to wizard format.

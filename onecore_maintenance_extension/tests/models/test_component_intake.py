@@ -21,9 +21,11 @@ from ..utils.test_utils import (
     create_external_contractor_user,
     create_facility,
     create_internal_user,
+    create_lease,
     create_maintenance_team,
     create_maintenance_unit,
     create_rental_property,
+    create_tenant,
 )
 from .services.test_component_onecore_service import _component, _room
 from .test_maintenance_request_component import FACILITY_ID, UNIT_ID
@@ -133,6 +135,8 @@ class TestComponentIntake(TransactionCase):
             ],
         )
         self.assertFalse(self._notes(request))
+        # Only rows matched from a Mina sidor equipment code are auto-matched
+        self.assertEqual(request.component_ids.mapped("auto_matched"), [False, False])
 
     def test_resubmit_adds_only_the_new_components(self):
         request = self._create(["comp-frys", "comp-spis"])
@@ -543,3 +547,299 @@ class TestComponentIntake(TransactionCase):
         # The guard on the component rows, not a record rule
         self.assertIn("Entreprenörer kan inte ändra komponenter", str(error.exception))
         self.assertFalse(request.component_ids)
+
+    # auto_matched: set by the server only
+
+    def test_client_value_for_auto_matched_on_create_is_dropped(self):
+        request = self._create()
+
+        request.write(
+            {
+                "component_ids": [
+                    Command.create(
+                        {
+                            "onecore_component_id": "comp-frys",
+                            "component_name": "Frys",
+                            "rental_id": RENTAL_ID,
+                            "auto_matched": True,
+                        }
+                    )
+                ]
+            }
+        )
+
+        self.assertEqual(request.component_ids.mapped("auto_matched"), [False])
+
+    def test_client_value_for_auto_matched_on_write_is_dropped(self):
+        request = self._create(["comp-frys"])
+        row = request.component_ids
+
+        row.write({"auto_matched": True})
+
+        row.invalidate_recordset(["auto_matched"])
+        self.assertFalse(row.auto_matched)
+
+    def test_the_server_can_set_auto_matched(self):
+        request = self._create(["comp-frys"])
+        row = request.component_ids
+
+        row.sudo().write({"auto_matched": True})
+
+        row.invalidate_recordset(["auto_matched"])
+        self.assertTrue(row.auto_matched)
+
+    # A Mina sidor fault report: the equipment code ticks the flat's components
+
+    def _mina_sidor_vals(self, equipment_code, **kwargs):
+        """Values the way core creates a Mina sidor ärende (odoo-adapter
+        createWorkOrderRecord), with a tenant without a phone so no creation
+        SMS is sent."""
+        lease = create_lease(self.env)
+        tenant = create_tenant(self.env)
+        vals = {
+            # String ids, as core sends them
+            "rental_property_id": str(self.rental_property.id),
+            "lease_id": str(lease.id),
+            "tenant_id": str(tenant.id),
+            "maintenance_unit_id": False,
+            "hearing_impaired": False,
+            "call_between": "08:00 - 17:00",
+            "pet": "Nej",
+            "space_code": "KÖ",
+            "equipment_code": equipment_code,
+            "description": "Den läcker vatten",
+            "images": [],
+            "name": "Felanmäld Lägenhet - Diskmaskin",
+            "master_key": True,
+            "space_caption": "Lägenhet",
+            "maintenance_team_id": self.env.ref("onecore_maintenance_extension.1").id,
+            "maintenance_request_category_id": self.env.ref(
+                "onecore_maintenance_extension.category_1"
+            ).id,
+            "creation_origin": "mimer-nu",
+        }
+        vals.update(kwargs)
+        return vals
+
+    def _create_mina_sidor(self, equipment_code, **kwargs):
+        created = self.env["maintenance.request"].with_user(self.manager).create(
+            self._mina_sidor_vals(equipment_code, **kwargs)
+        )
+        return self.env["maintenance.request"].with_user(self.manager).browse(created.id)
+
+    def _component_notes(self, request):
+        """Every intake note: unlinked ids and components not pre-ticked."""
+        return self.env["mail.message"].search(
+            [
+                ("model", "=", "maintenance.request"),
+                ("res_id", "=", request.id),
+                ("body", "ilike", "Rum och komponenter"),
+            ]
+        )
+
+    def _kitchen(self, *components):
+        self.api.fetch_rooms.return_value = [_room("room-kok", "KÖK", 1)]
+        self.api.parallel_get_json.return_value = [list(components)]
+
+    def _rows(self, request):
+        return [
+            (row.onecore_component_id, row.component_name, row.space_name, row.auto_matched)
+            for row in request.component_ids.sorted(lambda r: (r.space_sequence, r.id))
+        ]
+
+    def test_dishwasher_report_ticks_the_flats_dishwasher(self):
+        self._kitchen(
+            _component("comp-disk", "Diskmaskin", "Diskmaskin 60 cm"),
+            _component("comp-spis", "Spis", "Elspis"),
+        )
+
+        request = self._create_mina_sidor("DM")
+
+        self.assertEqual(self._rows(request), [("comp-disk", "Diskmaskin", "Kök", True)])
+        row = request.component_ids
+        self.assertEqual(
+            (row.rental_id, row.space_id, row.space_sequence, row.installation_id),
+            (RENTAL_ID, "room-kok", 0, "inst-comp-disk"),
+        )
+        self.assertFalse(self._component_notes(request))
+
+    def test_several_codes_tick_each_their_component(self):
+        self._kitchen(
+            _component("comp-disk", "Diskmaskin", "Diskmaskin 60 cm"),
+            _component("comp-spis", "Spis", "Elspis"),
+            _component("comp-frys", "Frys", "Frysskåp"),
+        )
+
+        request = self._create_mina_sidor("DM, SP")
+
+        self.assertEqual(
+            sorted(self._rows(request)),
+            [
+                ("comp-disk", "Diskmaskin", "Kök", True),
+                ("comp-spis", "Spis", "Kök", True),
+            ],
+        )
+
+    def test_dishwashers_in_two_rooms_are_both_ticked(self):
+        self.api.parallel_get_json.return_value = [
+            [_component("comp-disk-kok", "Diskmaskin", "Diskmaskin 60 cm")],
+            [_component("comp-disk-bad", "Diskmaskin", "Diskmaskin 45 cm")],
+        ]
+
+        request = self._create_mina_sidor("DM")
+
+        self.assertEqual(
+            self._rows(request),
+            [
+                ("comp-disk-kok", "Diskmaskin", "Kök", True),
+                ("comp-disk-bad", "Diskmaskin", "Badrum", True),
+            ],
+        )
+
+    def test_onecore_down_still_creates_the_report_with_a_note(self):
+        self.api.fetch_rooms.side_effect = Exception("503 Service Unavailable")
+
+        with self.assertLogs(MAINTENANCE_LOGGER, "WARNING"):
+            request = self._create_mina_sidor("DM")
+
+        self.assertTrue(request.exists())
+        self.assertFalse(request.component_ids)
+        note = self._component_notes(request)
+        self.assertEqual(len(note), 1)
+        self.assertIn(
+            "Felanmälans komponenter kunde inte förbockas eftersom OneCore inte svarade. "
+            "Välj dem under Rum och komponenter.",
+            note.body,
+        )
+
+    def test_no_match_while_a_room_failed_to_load_gets_a_note(self):
+        self.api.parallel_get_json.return_value = [
+            [_component("comp-frys", "Frys", "Frysskåp")],
+            # Badrum failed to load
+            None,
+        ]
+
+        request = self._create_mina_sidor("DM")
+
+        self.assertFalse(request.component_ids)
+        note = self._component_notes(request)
+        self.assertEqual(len(note), 1)
+        self.assertIn(
+            "Felanmälans komponenter kunde inte förbockas eftersom alla rum inte kunde "
+            "hämtas från OneCore. Välj dem under Rum och komponenter.",
+            note.body,
+        )
+
+    def test_a_match_in_a_loaded_room_is_enough(self):
+        self.api.parallel_get_json.return_value = [
+            [_component("comp-disk", "Diskmaskin", "Diskmaskin 60 cm")],
+            None,
+        ]
+
+        request = self._create_mina_sidor("DM")
+
+        self.assertEqual(self._rows(request), [("comp-disk", "Diskmaskin", "Kök", True)])
+        self.assertFalse(self._component_notes(request))
+
+    def test_component_ids_from_core_win_over_the_equipment_code(self):
+        self._kitchen(
+            _component("comp-frys", "Frys", "Frysskåp"),
+            _component("comp-disk", "Diskmaskin", "Diskmaskin 60 cm"),
+        )
+
+        request = self._create_mina_sidor("DM", onecore_component_ids=["comp-frys"])
+
+        self.assertEqual(self._rows(request), [("comp-frys", "Frys", "Kök", False)])
+
+    def test_empty_component_ids_still_tick_by_equipment_code(self):
+        self._kitchen(_component("comp-disk", "Diskmaskin", "Diskmaskin 60 cm"))
+
+        request = self._create_mina_sidor("DM", onecore_component_ids=[])
+
+        self.assertEqual(self._rows(request), [("comp-disk", "Diskmaskin", "Kök", True)])
+
+    def test_unmapped_code_asks_onecore_nothing(self):
+        self._kitchen(_component("comp-disk", "Diskmaskin", "Diskmaskin 60 cm"))
+
+        request = self._create_mina_sidor("SD", name="Felanmäld Skadedjur - Lägenhet")
+
+        self.assertFalse(request.component_ids)
+        self.assertFalse(self._component_notes(request))
+        self.api.fetch_rooms.assert_not_called()
+        # The same flat with a mapped code is ticked
+        control = self._create_mina_sidor("DM")
+        self.assertEqual(self._rows(control), [("comp-disk", "Diskmaskin", "Kök", True)])
+
+    def test_no_dishwasher_in_the_flat_ticks_nothing_without_a_note(self):
+        self._kitchen(_component("comp-spis", "Spis", "Elspis"))
+
+        with patch.object(ComponentOneCoreService, "warn_missing_equipment_types") as warn:
+            request = self._create_mina_sidor("DM")
+
+        self.assertFalse(request.component_ids)
+        self.assertFalse(self._component_notes(request))
+        # The rooms were asked: the code was mapped, not skipped
+        self.api.fetch_rooms.assert_called_once_with(RENTAL_ID)
+        warn.assert_called_once()
+        args, kwargs = warn.call_args
+        self.assertEqual(args[-1] if args else kwargs["type_names"], {"diskmaskin"})
+
+    def test_a_match_checks_no_type_names(self):
+        self._kitchen(_component("comp-disk", "Diskmaskin", "Diskmaskin 60 cm"))
+
+        with patch.object(ComponentOneCoreService, "warn_missing_equipment_types") as warn:
+            request = self._create_mina_sidor("DM")
+
+        self.assertEqual(len(request.component_ids), 1)
+        warn.assert_not_called()
+
+    def test_internal_request_with_an_equipment_code_ticks_nothing(self):
+        self._kitchen(_component("comp-disk", "Diskmaskin", "Diskmaskin 60 cm"))
+
+        request = self._create_mina_sidor("DM", creation_origin="internal")
+
+        self.assertFalse(request.component_ids)
+        self.api.fetch_rooms.assert_not_called()
+        # The same values from Mina sidor are ticked
+        control = self._create_mina_sidor("DM")
+        self.assertEqual(self._rows(control), [("comp-disk", "Diskmaskin", "Kök", True)])
+
+    def test_laundry_room_report_ticks_nothing(self):
+        self.api.fetch_components_by_room.return_value = [
+            _component("comp-tvatt", "Tvättmaskin", "Tvättmaskin 8 kg"),
+        ]
+
+        request = self._create_mina_sidor(
+            "TM",
+            space_code="TV",
+            name="Felanmäld Tvättstuga - Tvättmaskin",
+            **self._unit_vals(),
+        )
+
+        self.assertFalse(request.component_ids)
+        self.assertFalse(self._component_notes(request))
+        self.api.fetch_components_by_room.assert_not_called()
+        # A washer in the flat is ticked by the same code
+        self._kitchen(_component("comp-tvatt-lgh", "Tvättmaskin", "Tvättmaskin 6 kg"))
+        control = self._create_mina_sidor("TM")
+        self.assertEqual(
+            self._rows(control), [("comp-tvatt-lgh", "Tvättmaskin", "Kök", True)]
+        )
+
+    def test_batch_create_ticks_each_reports_own_component(self):
+        self._kitchen(
+            _component("comp-disk", "Diskmaskin", "Diskmaskin 60 cm"),
+            _component("comp-spis", "Spis", "Elspis"),
+        )
+
+        created = self.env["maintenance.request"].with_user(self.manager).create(
+            [self._mina_sidor_vals("DM"), self._mina_sidor_vals("SP")]
+        )
+
+        self.assertEqual(
+            [
+                [(row.onecore_component_id, row.auto_matched) for row in request.component_ids]
+                for request in created
+            ],
+            [[("comp-disk", True)], [("comp-spis", True)]],
+        )
