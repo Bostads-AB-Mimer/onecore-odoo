@@ -1,3 +1,5 @@
+import base64
+import binascii
 import urllib.parse
 import uuid
 import logging
@@ -993,6 +995,103 @@ class OneCoreMaintenanceRequest(
             "target": "new",
             "context": {"default_request_id": self.id},
         }
+
+    def post_message_from_tenant(self, body, files):
+        """Post a tenant message with images from Mina sidor.
+
+        Called over XML-RPC by onecore's work-order service with body as an
+        HTML string and files as dicts of name, base64 datas and mimetype.
+        Every file is checked before anything is created, so one bad file
+        saves nothing. Returns the id of the new message.
+        """
+        self.ensure_one()
+        self.check_access("write")
+        if not isinstance(body, str):
+            raise UserError(
+                _(
+                    "Meddelandet till od-%(id)s saknar text i rätt format. "
+                    "Skicka meddelandet igen med text som en sträng.",
+                    id=self.id,
+                )
+            )
+        decoded_files = self._decode_tenant_files(files)
+        if is_html_empty(body) and not decoded_files:
+            raise UserError(
+                _(
+                    "Meddelandet till od-%(id)s är tomt. "
+                    "Skicka meddelandet igen med text eller en bild.",
+                    id=self.id,
+                )
+            )
+        attachments = self.env["ir.attachment"].create(
+            [
+                {
+                    "name": name,
+                    "raw": raw,
+                    "mimetype": mimetype,
+                    "res_model": "maintenance.request",
+                    "res_id": self.id,
+                }
+                for name, raw, mimetype in decoded_files
+            ]
+        )
+        message = self.message_post(
+            body=body,
+            message_type=CUSTOMER_MESSAGE_TYPE,
+            body_is_html=True,
+            attachment_ids=attachments.ids,
+        )
+        return message.id
+
+    def _decode_tenant_files(self, files):
+        """Check the shape of the tenant's files and decode their base64.
+
+        Returns (name, raw bytes, mimetype) per file and creates nothing.
+        """
+        if not isinstance(files, (list, tuple)):
+            raise UserError(
+                _(
+                    "Filerna till od-%(id)s har fel format. "
+                    "Skicka meddelandet igen med filerna som en lista.",
+                    id=self.id,
+                )
+            )
+        decoded = []
+        for item in files:
+            if not isinstance(item, dict) or not all(
+                isinstance(item.get(key), str) and item.get(key)
+                for key in ("name", "datas", "mimetype")
+            ):
+                raise UserError(
+                    _(
+                        "En fil till od-%(id)s saknar namn, innehåll eller filtyp. "
+                        "Skicka meddelandet igen med kompletta filer.",
+                        id=self.id,
+                    )
+                )
+            name = item["name"]
+            try:
+                raw = base64.b64decode(item["datas"], validate=True)
+            except (binascii.Error, ValueError):
+                raise UserError(
+                    _(
+                        "Filen '%(name)s' till od-%(id)s är inte giltig base64. "
+                        "Skicka meddelandet igen med en giltig fil.",
+                        name=name,
+                        id=self.id,
+                    )
+                ) from None
+            if not raw:
+                raise UserError(
+                    _(
+                        "Filen '%(name)s' till od-%(id)s är tom. "
+                        "Skicka meddelandet igen med en giltig fil.",
+                        name=name,
+                        id=self.id,
+                    )
+                )
+            decoded.append((name, raw, item["mimetype"]))
+        return decoded
 
     def _send_creation_sms(self):
         """Send SMS notification when maintenance request is created."""
