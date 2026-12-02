@@ -84,6 +84,21 @@ UNLINKED_COMPONENT_REASONS = {
     ),
 }
 
+# Why a Mina sidor fault report's equipment code ticked no components: the
+# text for the log and the chatter note
+UNMATCHED_EQUIPMENT_REASONS = {
+    "onecore_down": (
+        "OneCore didn't return the rooms",
+        "Felanmälans komponenter kunde inte förbockas eftersom OneCore inte svarade. "
+        "Välj dem under Rum och komponenter.",
+    ),
+    "rooms_not_loaded": (
+        "no match in the rooms that loaded; some rooms failed to load",
+        "Felanmälans komponenter kunde inte förbockas eftersom alla rum inte kunde "
+        "hämtas från OneCore. Välj dem under Rum och komponenter.",
+    ),
+}
+
 # Where a saved ärende holds the OneCore id of each component source kind
 COMPONENT_SOURCE_ID_PATHS = {
     "rental": "rental_property_id.rental_property_id",
@@ -996,6 +1011,33 @@ class OneCoreMaintenanceRequest(
         if not new_ids:
             return
 
+        _source_kind, source_id, result, failure_reason = self._component_source_rooms()
+        if failure_reason:
+            self._log_unlinked_components(new_ids, failure_reason)
+            return
+
+        service = ComponentOneCoreService(self.env)
+        vals_list, missing_ids = service.link_values(result, new_ids, source_id)
+        if vals_list:
+            self._create_component_rows(
+                [{"maintenance_request_id": self.id, **vals} for vals in vals_list]
+            )
+        if missing_ids:
+            # A missing id may be in a room that failed to load
+            all_loaded = all(room.get("loaded") for room in result.get("rooms") or [])
+            self._log_unlinked_components(
+                missing_ids, "not_found" if all_loaded else "rooms_not_loaded"
+            )
+
+    def _component_source_rooms(self):
+        """The ärende's component source and its rooms from OneCore.
+
+        Returns:
+            tuple: (source_kind, source_id, result, failure_reason). result is
+            load_room_components' output, or None with failure_reason set:
+            'no_room_grid', 'no_source_object' or 'onecore_down'.
+        """
+        self.ensure_one()
         # Read the source object from the database: a many2one given as a
         # string id (core sends one) is cached as empty on create
         self.invalidate_recordset(
@@ -1011,53 +1053,98 @@ class OneCoreMaintenanceRequest(
         source_kind = self.component_source_kind
         source_id = self.component_source_id
         if not source_kind:
-            self._log_unlinked_components(new_ids, "no_room_grid")
-            return
+            return source_kind, source_id, None, "no_room_grid"
         if not source_id:
-            self._log_unlinked_components(new_ids, "no_source_object")
-            return
+            return source_kind, source_id, None, "no_source_object"
 
-        service = ComponentOneCoreService(self.env)
-        result = service.load_room_components(
+        result = ComponentOneCoreService(self.env).load_room_components(
             source_kind, source_id, self.component_source_name
         )
         if not result.get("ok"):
-            self._log_unlinked_components(new_ids, "onecore_down")
+            return source_kind, source_id, None, "onecore_down"
+        return source_kind, source_id, result, None
+
+    def _match_equipment_components(self):
+        """Tick the components of the apartment that a Mina sidor fault
+        report's equipment code stands for, as auto-matched rows.
+
+        Only apartments: other sources never pre-tick. Nothing matched in
+        rooms that all loaded is silent. Never raises because of OneCore.
+        """
+        self.ensure_one()
+        type_names = ComponentOneCoreService.equipment_type_names(self.equipment_code)
+        if not type_names:
+            return
+        source_kind = self._component_source_kind_for(self.space_caption)
+        if source_kind and source_kind != "rental":
             return
 
-        vals_list, missing_ids = service.link_values(result, new_ids, source_id)
+        _source_kind, source_id, result, failure_reason = self._component_source_rooms()
+        if failure_reason == "onecore_down":
+            self._log_unmatched_equipment(failure_reason)
+            return
+        if failure_reason:
+            _logger.warning(
+                "Could not match equipment code %r on maintenance request %s: %s",
+                self.equipment_code,
+                self.id,
+                UNLINKED_COMPONENT_REASONS[failure_reason][0],
+            )
+            return
+
+        service = ComponentOneCoreService(self.env)
+        vals_list = service.match_values(result, type_names, source_id)
         if vals_list:
-            self._create_component_rows(
+            rows = self._create_component_rows(
                 [{"maintenance_request_id": self.id, **vals} for vals in vals_list]
             )
-        if missing_ids:
-            # A missing id may be in a room that failed to load
-            all_loaded = all(room.get("loaded") for room in result.get("rooms") or [])
-            self._log_unlinked_components(
-                missing_ids, "not_found" if all_loaded else "rooms_not_loaded"
-            )
+            # Server-set: the calling user's values for it are dropped
+            rows.sudo().write({"auto_matched": True})
+            return
+        if not all(room.get("loaded") for room in result.get("rooms") or []):
+            # The component may be in a room that failed to load
+            self._log_unmatched_equipment("rooms_not_loaded")
+            return
+        service.warn_missing_equipment_types(type_names)
+
+    def _log_unmatched_equipment(self, reason):
+        """Log that the equipment code's components could not be ticked, with
+        a note in the chatter. reason is a key of
+        UNMATCHED_EQUIPMENT_REASONS."""
+        log_text, note = UNMATCHED_EQUIPMENT_REASONS[reason]
+        _logger.warning(
+            "Could not match equipment code %r on maintenance request %s: %s",
+            self.equipment_code,
+            self.id,
+            log_text,
+        )
+        # Without notifications, like the intake's other notes
+        self._message_log(body=note)
 
     def _create_component_rows(self, vals_list):
         """Create component rows, skipping any a concurrent transaction has
-        just created for the same component (the unique constraint)."""
+        just created for the same component (the unique constraint).
+
+        Returns the rows created."""
         Component = self.env["maintenance.request.component"]
         try:
             with mute_logger("odoo.sql_db"), self.env.cr.savepoint():
-                Component.create(vals_list)
-            return
+                return Component.create(vals_list)
         except UniqueViolation:
             pass
         # One at a time, so the rows not created elsewhere still are
+        created = Component
         for vals in vals_list:
             try:
                 with mute_logger("odoo.sql_db"), self.env.cr.savepoint():
-                    Component.create(vals)
+                    created |= Component.create(vals)
             except UniqueViolation:
                 _logger.info(
                     "OneCore component %s was already linked to maintenance request %s",
                     vals["onecore_component_id"],
                     self.id,
                 )
+        return created
 
     def _log_unlinked_components(self, component_ids, reason):
         """Log component ids that got no row, with a note in the chatter.
@@ -1718,8 +1805,23 @@ class OneCoreMaintenanceRequest(
                     }
                 )
 
-            if onecore_component_ids[idx] is not None:
-                request._link_onecore_components(onecore_component_ids[idx])
+            component_ids = onecore_component_ids[idx]
+            if component_ids is not None:
+                request._link_onecore_components(component_ids)
+
+            # A Mina sidor fault report without component ids: tick the
+            # components its equipment code stands for
+            ids_came = isinstance(component_ids, (list, tuple)) and any(
+                isinstance(component_id, str) and component_id
+                for component_id in component_ids
+            )
+            if (
+                request.creation_origin == "mimer-nu"
+                and request.equipment_code
+                and not ids_came
+                and not request.component_ids
+            ):
+                request._match_equipment_components()
 
         # Note: The parent's create() method calls activity_update(), which we've
         # overridden to suppress all automatic maintenance activity creation

@@ -33,6 +33,7 @@ SERVER_SET_FIELDS = frozenset(
         "sync_error",
         "core_event_id",
         "sync_attempted_at",
+        "auto_matched",
     }
 )
 
@@ -78,6 +79,8 @@ class MaintenanceRequestComponent(models.Model):
     subtype_xpand_code = fields.Char("Undertyp, Xpand-kod")
     category_type = fields.Char("Kategorityp")
     note = fields.Text("Anteckning")
+    # Ticked by the server from a Mina sidor fault report's equipment code
+    auto_matched = fields.Boolean("Automatiskt förbockad", readonly=True, copy=False)
 
     # Registered with "Markera som utförd". outcome_user_id and
     # outcome_recorded_at are set by the server to whoever changes the
@@ -230,6 +233,11 @@ class MaintenanceRequestComponent(models.Model):
         self._check_contractor_may_change(records.maintenance_request_id)
         if not self.env.su:
             records._stamp_outcome_user()
+            auto_matched = records.filtered("auto_matched")
+            if auto_matched:
+                super(MaintenanceRequestComponent, auto_matched).write(
+                    {"auto_matched": False}
+                )
         records._queue_events()
         return records
 
