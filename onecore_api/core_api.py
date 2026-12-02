@@ -446,11 +446,12 @@ class CoreApi:
             params={"categoryId": category_id, "page": page, "limit": limit},
         )
 
-    def fetch_component_subtypes(self, type_id, page=1, limit=100):
+    def fetch_component_subtypes(self, type_id, page=1, limit=100, **kwargs):
         """Fetch component subtypes for a type."""
         return self._get_json(
             "/component-subtypes",
             params={"typeId": type_id, "page": page, "limit": limit},
+            **kwargs,
         )
 
     def create_component(self, payload):
@@ -482,6 +483,22 @@ class CoreApi:
             f"/components/{urllib.parse.quote(str(component_id), safe='')}/events",
             json=payload,
             **kwargs,
+        )
+
+    def renew_component(self, component_id, payload, **kwargs):
+        """POST /components/{id}/renewals. Returns the response without
+        checking its status, as create_component_event does."""
+        return self.request(
+            "POST",
+            f"/components/{urllib.parse.quote(str(component_id), safe='')}/renewals",
+            json=payload,
+            **kwargs,
+        )
+
+    def fetch_component(self, component_id, **kwargs):
+        """GET /components/{id}: the component with its subtype."""
+        return self._get_json(
+            f"/components/{urllib.parse.quote(str(component_id), safe='')}", **kwargs
         )
 
     def upload_document(self, file_data, component_instance_id, file_name=None):

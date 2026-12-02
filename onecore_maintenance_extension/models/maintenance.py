@@ -4,6 +4,8 @@ import logging
 import json
 import time
 
+import requests
+
 from markupsafe import Markup
 from psycopg2.errors import UniqueViolation
 from odoo import api, fields, models, _
@@ -48,6 +50,10 @@ from .mixins import (
 )
 
 _logger = logging.getLogger(__name__)
+
+# components.ncsCode in OneCore is NVARCHAR(15)
+RENEWAL_NCS_MAX = 15
+RENEWAL_OPTIONS_TIMEOUT = (2, 5)
 
 # Per-worker cache so the pest control badge doesn't trigger a OneCore call on
 # every form read (web_save re-reads included). Worst-case staleness = TTL.
@@ -1240,6 +1246,9 @@ class OneCoreMaintenanceRequest(
                     "outcomes": component._outcome_options(),
                     "outcome": component.outcome or False,
                     "outcome_note": component.outcome_note or "",
+                    "renewal_ncs_code": component.renewal_ncs_code or "",
+                    "renewal_subtype_id": component.renewal_subtype_id or "",
+                    "renewal_subtype_name": component.renewal_subtype_name or "",
                 }
                 for component in components
             ],
@@ -1249,8 +1258,10 @@ class OneCoreMaintenanceRequest(
         """Store an outcome on every component, post a summary to the chatter
         and move the ärende to Utförd, all in one transaction.
 
-        :param outcomes: [{"id": component id, "outcome": key, "note": text}],
-            one per component on the ärende
+        :param outcomes: [{"id": component id, "outcome": key, "note": text,
+            "renewal": {"ncs_code", "subtype_id", "subtype_name"}}], one per
+            component on the ärende; renewal is optional and read only for
+            RENEWED
         """
         self.ensure_one()
         self.check_access("write")
@@ -1288,15 +1299,32 @@ class OneCoreMaintenanceRequest(
                     f"Utfallet går inte att välja för {component._summary_name()}."
                 )
             note = answer.get("note")
-            key = (outcome, (note.strip() if isinstance(note, str) else "") or False)
+            renewal = (
+                self._renewal_values(component, answer.get("renewal"))
+                if outcome == "RENEWED"
+                else (False, False, False)
+            )
+            key = (
+                outcome,
+                (note.strip() if isinstance(note, str) else "") or False,
+                *renewal,
+            )
             groups[key] = groups.get(key, components.browse()) | component
 
         # One unit: a refused move to Utförd also undoes the outcomes and the
         # note, for callers that catch the error too
         with self.env.cr.savepoint():
-            for (outcome, note), group in groups.items():
+            for (outcome, note, ncs_code, subtype_id, subtype_name), group in groups.items():
                 # outcome_user_id is set by the component model
-                group.write({"outcome": outcome, "outcome_note": note})
+                group.write(
+                    {
+                        "outcome": outcome,
+                        "outcome_note": note,
+                        "renewal_ncs_code": ncs_code,
+                        "renewal_subtype_id": subtype_id,
+                        "renewal_subtype_name": subtype_name,
+                    }
+                )
             self.message_post(
                 body=self._outcome_summary(components),
                 message_type="notification",
@@ -1305,12 +1333,74 @@ class OneCoreMaintenanceRequest(
             self.write({"stage_id": MaintenanceStageManager(self.env).done_stage().id})
         return True
 
+    @staticmethod
+    def _renewal_values(component, renewal):
+        """(ncs_code, subtype_id, subtype_name) from a RENEWED answer's
+        renewal, False where unchanged. A value of the wrong type counts as
+        unchanged."""
+        if not isinstance(renewal, dict):
+            return False, False, False
+
+        def text(key):
+            value = renewal.get(key)
+            return (value.strip() if isinstance(value, str) else "") or False
+
+        ncs_code = text("ncs_code")
+        if ncs_code and len(ncs_code) > RENEWAL_NCS_MAX:
+            raise UserError(
+                f"Färgkoden för {component._summary_name()} får vara högst "
+                f"{RENEWAL_NCS_MAX} tecken."
+            )
+        subtype_id = text("subtype_id")
+        return ncs_code, subtype_id, subtype_id and text("subtype_name")
+
+    def get_renewal_options(self, component_row_id):
+        """Run when the Nytt ytskikt step opens: the surface's colour and the
+        other materials of its type, read from OneCore. {"ok": False} when
+        OneCore can't answer; the step then keeps colour and material."""
+        self.ensure_one()
+        self.check_access("read")
+        row = self.component_ids.filtered(lambda c: c.id == component_row_id)
+        if not row or row.category_type != "SURFACE":
+            raise UserError("Komponenten är inte ett ytskikt på ärendet.")
+        if not ManagementAreaService(self.env).is_configured():
+            return {"ok": False}
+        try:
+            api = core_api.CoreApi(self.env)
+            component = api.fetch_component(
+                row.onecore_component_id, timeout=RENEWAL_OPTIONS_TIMEOUT
+            )
+            subtype = component.get("subtype") if isinstance(component, dict) else None
+            if not isinstance(subtype, dict) or not subtype.get("typeId"):
+                raise ValueError("component without a subtype")
+            subtypes = api.fetch_component_subtypes(
+                subtype["typeId"], timeout=RENEWAL_OPTIONS_TIMEOUT
+            )
+            if not isinstance(subtypes, list):
+                raise ValueError("subtypes are not a list")
+            others = [
+                {"id": other["id"], "name": other["subTypeName"]}
+                for other in subtypes
+                if isinstance(other, dict) and other.get("id") != subtype["id"]
+            ]
+        except (requests.RequestException, ValueError, KeyError, TypeError) as err:
+            _logger.warning(
+                "Renewal options for component row %s not read: %s", row.id, err
+            )
+            return {"ok": False}
+        return {
+            "ok": True,
+            "ncs_code": component.get("ncsCode") or "",
+            "current_subtype": {"id": subtype["id"], "name": subtype.get("subTypeName", "")},
+            "subtypes": sorted(others, key=lambda other: other["name"].casefold()),
+        }
+
     def _outcome_summary(self, components):
         """The chatter note for action_register_outcomes."""
         items = Markup().join(
             Markup("<li><strong>{}:</strong> {}{}</li>").format(
                 component._summary_name(),
-                dict(component._outcome_options())[component.outcome],
+                component._outcome_text(),
                 # Escaped, with the line breaks kept
                 Markup(" – ") + Markup("<br/>").join(component.outcome_note.splitlines())
                 if component.outcome_note

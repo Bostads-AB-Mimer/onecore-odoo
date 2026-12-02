@@ -80,6 +80,31 @@ def _event(status=201, event_id=EVENT_ID):
     )
 
 
+def _renewal(status=201, event_id=EVENT_ID):
+    """Core's answer to a renewal, created (201) or repeated (200)."""
+    return _response(
+        status,
+        {
+            "content": {
+                "event": {
+                    "id": event_id,
+                    "componentId": "0b9d8c1e-2f3a-4b5c-8d7e-6f5a4b3c2d1e",
+                    "eventType": "REPLACED",
+                    "occurredAt": "2026-11-25",
+                    "sourceType": "WORK_ORDER",
+                    "sourceId": "od-1",
+                    "relatedComponentId": None,
+                    "actor": "someone",
+                    "note": None,
+                    "createdAt": "2026-11-25T10:00:00.000Z",
+                },
+                "installationId": "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b",
+            },
+            "metadata": {},
+        },
+    )
+
+
 class ComponentEventCase(MarkDoneCase):
     def setUp(self):
         super().setUp()
@@ -104,6 +129,8 @@ class ComponentEventCase(MarkDoneCase):
     # -- fake OneCore -------------------------------------------------------
     def _fake_request(self, method, url, **kwargs):
         self.calls.append({"method": method, "url": url, **kwargs})
+        if url.endswith("/renewals"):
+            return self._answer(self.answers, _renewal)
         if not url.endswith("/events"):
             raise requests.ConnectionError(f"No fake OneCore route for {url}")
         return self._answer(self.answers, _event)
@@ -207,7 +234,7 @@ class TestComponentEventQueue(ComponentEventCase):
         self.assertEqual(request.component_ids.outcome_user_id, contractor)
         self.assertEqual(self._triggers(), triggers_before + 1)
 
-    def test_replaced_and_renewed_are_not_queued(self):
+    def test_replaced_is_not_queued_and_renewed_is(self):
         request = self._request(_link_vals(), _surface_vals())
         fridge = request.component_ids.filtered(lambda c: c.component_name == "Frys")
         floor = request.component_ids - fridge
@@ -221,8 +248,9 @@ class TestComponentEventQueue(ComponentEventCase):
             ],
         )
 
-        self.assertFalse(request.component_ids.filtered("sync_state"))
-        self.assertEqual(self._triggers(), triggers_before)
+        self.assertFalse(fridge.sync_state)
+        self.assertEqual(floor.sync_state, "pending")
+        self.assertEqual(self._triggers(), triggers_before + 1)
 
     def test_superuser_writes_are_queued_too(self):
         request = self._request(_link_vals())
@@ -1016,6 +1044,133 @@ class TestResendComponentOutcomes(ComponentEventCase):
                         "not component_sync_pending",
                     )
                     self.assertEqual(buttons[0].get("type"), "object")
+
+
+@tagged("onecore")
+class TestRenewalSync(ComponentEventCase):
+    """Förnyad goes to core's renewal route with the new colour and material."""
+
+    def _renewed(self, renewal=None, note=""):
+        request = self._request(_surface_vals())
+        [answer] = self._answers(request, "RENEWED", note)
+        if renewal is not None:
+            answer["renewal"] = renewal
+        self._register(request, [answer])
+        return self.env["maintenance.request"].browse(request.id)
+
+    def _renewal_calls(self):
+        return [call for call in self.calls if call["url"].endswith("/renewals")]
+
+    def test_sends_the_renewal_core_expects(self):
+        subtype_id = "7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+        request = self._renewed(
+            {"ncs_code": "S 1002-Y", "subtype_id": subtype_id, "subtype_name": "Parkett"},
+            note="Slipat och lackat",
+        )
+        request.write({"performed_date": datetime(2026, 11, 25, 23, 30)})
+        component = request.component_ids
+
+        self._sync()
+
+        [call] = self.calls
+        self.assertEqual(call["method"], "POST")
+        self.assertEqual(call["url"], f"{BASE_URL}/components/comp-golv/renewals")
+        self.assertEqual(call["timeout"], SEND_TIMEOUT)
+        self.assertEqual(
+            call["json"],
+            {
+                "occurredAt": "2026-11-26",
+                "sourceType": "WORK_ORDER",
+                "sourceId": f"od-{request.id}",
+                "actor": self.internal_user.login,
+                "note": "Slipat och lackat",
+                "ncsCode": "S 1002-Y",
+                "subtypeId": subtype_id,
+            },
+        )
+        self.assertEqual(component.sync_state, "synced")
+        self.assertEqual(component.core_event_id, EVENT_ID)
+        self.assertFalse(component.sync_error)
+
+    def test_without_a_renewal_colour_and_material_are_none(self):
+        self._renewed()
+
+        self._sync()
+
+        [call] = self._renewal_calls()
+        self.assertIsNone(call["json"]["ncsCode"])
+        self.assertIsNone(call["json"]["subtypeId"])
+        self.assertFalse(self._event_calls())
+
+    def test_a_repeated_renewal_is_synced_too(self):
+        request = self._renewed()
+        other_id = "1d2e3f40-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+
+        self._sync(_renewal(200, other_id))
+
+        self.assertEqual(request.component_ids.sync_state, "synced")
+        self.assertEqual(request.component_ids.core_event_id, other_id)
+
+    def test_a_renewal_without_an_event_id_fails(self):
+        request = self._renewed()
+
+        self._sync(_response(201, {"content": {"installationId": "x"}}))
+
+        self.assertEqual(request.component_ids.sync_state, "failed")
+
+    def test_core_down_fails_and_a_later_run_syncs(self):
+        request = self._renewed()
+        component = request.component_ids
+
+        self._sync(requests.ConnectionError("down"))
+
+        self.assertEqual(component.sync_state, "failed")
+        self.assertIn("OneCore svarade inte.", component.sync_error)
+
+        self._later(component)
+        self._sync()
+
+        self.assertEqual(component.sync_state, "synced")
+        self.assertEqual(len(self._renewal_calls()), 2)
+
+    def test_a_renewal_core_refuses_is_rejected_with_its_reason(self):
+        request = self._renewed()
+        component = request.component_ids
+
+        self._sync(
+            _response(
+                400,
+                {"error": "date-before-installation: occurredAt is before the installation"},
+            )
+        )
+
+        self.assertEqual(component.sync_state, "rejected")
+        self.assertIn("date-before-installation", component.sync_error)
+        self.assertIn("Kontakta en administratör.", component.sync_error)
+
+    def test_a_404_without_json_is_retried(self):
+        request = self._renewed()
+
+        self._sync(_response(404, text="Not Found"))
+
+        self.assertEqual(request.component_ids.sync_state, "failed")
+
+
+@tagged("onecore")
+class TestRenewComponentCall(ComponentEventCase):
+    def test_posts_to_the_quoted_component_and_returns_any_status(self):
+        self._configure_core()
+        self.answers = [_response(400, {"error": "subtype-other-type"})]
+
+        response = core_api.CoreApi(self.env).renew_component(
+            "a/b c", {"occurredAt": "2026-11-25"}, timeout=7
+        )
+
+        self.assertEqual(response.status_code, 400)
+        [call] = [call for call in self.calls if call["url"].endswith("/renewals")]
+        self.assertEqual(call["url"], f"{BASE_URL}/components/a%2Fb%20c/renewals")
+        self.assertEqual(call["json"], {"occurredAt": "2026-11-25"})
+        self.assertEqual(call["timeout"], 7)
 
 
 @tagged("onecore")

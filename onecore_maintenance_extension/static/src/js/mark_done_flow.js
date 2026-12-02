@@ -16,6 +16,9 @@ import { Component, status, useEffect, useRef, useState } from "@odoo/owl";
 
 const DRAFT_PREFIX = "onecore_mark_done:";
 const DRAFT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const RENEWED = "RENEWED";
+const NCS_MAX = 15;
+const NO_RENEWAL = { ncsCode: "", subtypeId: false, subtypeName: "" };
 
 /**
  * Removes stored answers older than a week, for every ärende and user on this
@@ -49,7 +52,8 @@ function removeOldDrafts() {
 }
 
 /**
- * "Markera som utförd": a step per component (outcome and note), then a
+ * "Markera som utförd": a step per component (outcome and note), a "Nytt
+ * ytskikt" step after each surface marked Förnyad (colour and material), then a
  * summary whose Spara registers the outcomes and moves the ärende to Utförd.
  */
 export class MarkDoneDialog extends Component {
@@ -59,7 +63,8 @@ export class MarkDoneDialog extends Component {
         close: Function,
         resId: Number,
         // [{id, name, subtype_name, space_name, note, outcomes: [[key, label]],
-        //   outcome, outcome_note}]
+        //   outcome, outcome_note, renewal_ncs_code, renewal_subtype_id,
+        //   renewal_subtype_name}]
         components: Array,
         contractor: Boolean,
         onSaved: Function,
@@ -79,6 +84,9 @@ export class MarkDoneDialog extends Component {
             index: 0,
             saving: false,
             error: "",
+            // {componentId: {status: "loading" | "ready" | "error", ncsCode,
+            //   current: {id, name}, subtypes: [{id, name}]}}, not in the draft
+            renewalOptions: {},
         });
         this.state.index = this.firstOpenStepIndex();
         this.writeDraftSoon = useDebounced(this.writeDraft, 300, { execBeforeUnmount: true });
@@ -90,15 +98,28 @@ export class MarkDoneDialog extends Component {
             },
             () => [this.state.index]
         );
+        useEffect(
+            (kind, component) => {
+                if (kind === "renewal") {
+                    this.loadRenewalOptions(component);
+                }
+            },
+            () => [this.step.kind, this.step.component]
+        );
     }
 
-    /** A step per component, then the summary, which has Spara. */
+    /**
+     * A step per component, a renewal step after each one answered Förnyad,
+     * then the summary, which has Spara.
+     */
     get steps() {
-        const steps = this.props.components.map((component, position) => ({
-            kind: "component",
-            component,
-            position,
-        }));
+        const steps = [];
+        this.props.components.forEach((component, position) => {
+            steps.push({ kind: "component", component, position });
+            if (this.answerFor(component).outcome === RENEWED) {
+                steps.push({ kind: "renewal", component, position });
+            }
+        });
         steps.push({ kind: "summary", final: true });
         return steps;
     }
@@ -130,7 +151,29 @@ export class MarkDoneDialog extends Component {
     }
 
     answerFor(component) {
-        return this.state.answers[component.id] || { outcome: false, note: "" };
+        return this.state.answers[component.id] || { outcome: false, note: "", ...NO_RENEWAL };
+    }
+
+    stepIndexOf(component) {
+        return this.steps.findIndex(
+            (step) => step.kind === "component" && step.component.id === component.id
+        );
+    }
+
+    /** "Ny färg S 1002-Y · Nytt material Parkett", with the parts that are set. */
+    renewalText(component) {
+        const answer = this.answerFor(component);
+        if (answer.outcome !== RENEWED) {
+            return "";
+        }
+        const parts = [];
+        if (answer.ncsCode) {
+            parts.push(`Ny färg ${answer.ncsCode}`);
+        }
+        if (answer.subtypeId) {
+            parts.push(`Nytt material ${answer.subtypeName}`);
+        }
+        return parts.join(" · ");
     }
 
     outcomeLabel(component) {
@@ -147,8 +190,61 @@ export class MarkDoneDialog extends Component {
     }
 
     selectOutcome(component, outcome) {
-        this.state.answers[component.id] = { ...this.answerFor(component), outcome };
+        const answer = { ...this.answerFor(component), outcome };
+        this.state.answers[component.id] =
+            outcome === RENEWED ? answer : { ...answer, ...NO_RENEWAL };
         this.writeDraft();
+    }
+
+    setNcs(component, ncsCode) {
+        this.state.answers[component.id] = {
+            ...this.answerFor(component),
+            ncsCode: ncsCode.slice(0, NCS_MAX),
+        };
+        this.writeDraftSoon();
+    }
+
+    selectSubtype(component, subtypeId, subtypeName) {
+        this.state.answers[component.id] = {
+            ...this.answerFor(component),
+            subtypeId,
+            subtypeName: subtypeId ? subtypeName : "",
+        };
+        this.writeDraft();
+    }
+
+    /** Reads the surface's colour and materials once per dialog. */
+    async loadRenewalOptions(component) {
+        if (this.state.renewalOptions[component.id]) {
+            return;
+        }
+        this.state.renewalOptions[component.id] = { status: "loading" };
+        let result = null;
+        try {
+            result = await this.orm.call("maintenance.request", "get_renewal_options", [
+                [this.props.resId],
+                component.id,
+            ]);
+        } catch {
+            result = null;
+        }
+        if (status(this) === "destroyed") {
+            return;
+        }
+        if (!result?.ok) {
+            this.state.renewalOptions[component.id] = { status: "error" };
+            return;
+        }
+        this.state.renewalOptions[component.id] = {
+            status: "ready",
+            ncsCode: result.ncs_code,
+            current: result.current_subtype,
+            subtypes: result.subtypes,
+        };
+        const answer = this.answerFor(component);
+        if (answer.subtypeId && !result.subtypes.some(({ id }) => id === answer.subtypeId)) {
+            this.selectSubtype(component, false, "");
+        }
     }
 
     setNote(component, note) {
@@ -179,11 +275,18 @@ export class MarkDoneDialog extends Component {
             return;
         }
         const { components, resId } = this.props;
-        const outcomes = components.map((component) => ({
-            id: component.id,
-            outcome: this.answerFor(component).outcome,
-            note: this.answerFor(component).note || "",
-        }));
+        const outcomes = components.map((component) => {
+            const answer = this.answerFor(component);
+            const outcome = { id: component.id, outcome: answer.outcome, note: answer.note || "" };
+            if (answer.outcome === RENEWED) {
+                outcome.renewal = {
+                    ncs_code: answer.ncsCode || "",
+                    subtype_id: answer.subtypeId || false,
+                    subtype_name: answer.subtypeName || "",
+                };
+            }
+            return outcome;
+        });
         this.state.saving = true;
         this.state.error = "";
         try {
@@ -234,7 +337,12 @@ export class MarkDoneDialog extends Component {
 
     /** A component's stored outcome, as kept in the draft. */
     storedOf(component) {
-        return JSON.stringify([component.outcome || false, component.outcome_note || ""]);
+        return JSON.stringify([
+            component.outcome || false,
+            component.outcome_note || "",
+            component.renewal_ncs_code || "",
+            component.renewal_subtype_id || "",
+        ]);
     }
 
     /** The answer for a component if it is still on the ärende and offered. */
@@ -243,9 +351,21 @@ export class MarkDoneDialog extends Component {
             return null;
         }
         const offered = component.outcomes.some(([key]) => key === saved.outcome);
+        const outcome = offered ? saved.outcome : false;
+        const renewal =
+            outcome === RENEWED
+                ? {
+                      ncsCode:
+                          typeof saved.ncsCode === "string" ? saved.ncsCode.slice(0, NCS_MAX) : "",
+                      subtypeId: typeof saved.subtypeId === "string" ? saved.subtypeId : false,
+                      subtypeName: typeof saved.subtypeName === "string" ? saved.subtypeName : "",
+                  }
+                : NO_RENEWAL;
         return {
-            outcome: offered ? saved.outcome : false,
+            outcome,
             note: typeof saved.note === "string" ? saved.note : "",
+            ...renewal,
+            subtypeName: renewal.subtypeId ? renewal.subtypeName : "",
         };
     }
 
@@ -256,6 +376,9 @@ export class MarkDoneDialog extends Component {
                 answers[component.id] = this.validAnswer(component, {
                     outcome: component.outcome,
                     note: component.outcome_note,
+                    ncsCode: component.renewal_ncs_code,
+                    subtypeId: component.renewal_subtype_id || false,
+                    subtypeName: component.renewal_subtype_name,
                 });
             }
         }
