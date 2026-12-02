@@ -8,11 +8,12 @@ from psycopg2 import IntegrityError
 
 from odoo import Command
 from odoo.exceptions import AccessError
-from odoo.tests import new_test_user, tagged
+from odoo.tests import Form, new_test_user, tagged
 from odoo.tests.common import TransactionCase
 from odoo.tools import mute_logger
 
 from ...models.constants import SPACES
+from ...models.services.management_area_service import ManagementAreaService
 from ..utils.test_utils import (
     create_external_contractor_user,
     create_facility,
@@ -896,6 +897,37 @@ class TestRequestComponentFormView(TransactionCase):
                         f'//field[@name="{name}"][@string="{caption}"]'
                     )
                     self.assertEqual(len(nodes), 1)
+
+    def test_searching_a_skyddsrum_in_the_form_gives_the_unit_component_source(self):
+        from odoo.addons.onecore_api.core_api import CoreApi
+
+        def get_json(url, **kwargs):
+            if url.startswith("/maintenance-units/by-property-code/"):
+                return [
+                    {
+                        "propertyObjectId": UNIT_ID,
+                        "caption": "SKYDDSRUM",
+                        "type": "Skyddsrum",
+                        "code": "SR01",
+                    }
+                ]
+            return [{"designation": "TEST 1:1", "code": "01001"}]
+
+        api = CoreApi.__new__(CoreApi)
+        api._get_json = get_json
+        user = create_internal_user(self.env)
+        requests = self.env["maintenance.request"].with_user(user)
+
+        with patch.object(
+            type(requests), "get_core_api", return_value=api
+        ), patch.object(ManagementAreaService, "preview"):
+            form = Form(requests)
+            form.space_caption = "Skyddsrum"
+            form.search_type = "propertyName"
+            form.search_value = "TEST"
+
+            self.assertEqual(form.maintenance_unit_option_id.type, "Skyddsrum")
+            self.assertEqual(form.component_source_kind, "unit")
 
     def test_form_view_still_renders(self):
         arch = etree.fromstring(
