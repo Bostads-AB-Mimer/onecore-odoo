@@ -55,7 +55,7 @@
                                         <t t-esc="item.label" />
                                         <span t-if="item.removed" class="small ms-1">(borttagen)</span>
                                         <span t-if="item.link and item.link.data.auto_matched"
-                                            class="small ms-1">Förbockad från felanmälan</span>
+                                            class="small fw-normal text-muted ms-1">Förbockad från felanmälan</span>
                                     </span>
                                     <span t-if="item.subtypeName"
                                         class="mimer-room-component-subtype"
