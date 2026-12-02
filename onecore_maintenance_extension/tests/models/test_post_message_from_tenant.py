@@ -83,7 +83,8 @@ class TestPostMessageFromTenant(CustomerMessageCase):
         self.assertEqual(message.message_type, "from_tenant")
         self.assertEqual(message.model, "maintenance.request")
         self.assertEqual(message.res_id, self.request.id)
-        self.assertIn("Kranen droppar", str(message.body))
+        self.assertIn("Kranen droppar<br>Se bild", str(message.body))
+        self.assertNotIn("&lt;br&gt;", str(message.body))
 
     def test_jpeg_becomes_one_attachment_on_the_message(self):
         message_id = self._call(
@@ -125,54 +126,71 @@ class TestPostMessageFromTenant(CustomerMessageCase):
 
     # Refusals: nothing is saved
 
+    def _assert_refused(self, body, files, expected_text):
+        # assertRaises(UserError) lets a TypeError/KeyError through as an
+        # error, so this fails on a non-UserError too.
+        with self.assertRaises(UserError) as caught:
+            self._call(body, files)
+        error = str(caught.exception)
+        self.assertIn(f"od-{self.request.id}", error)
+        self.assertIn(expected_text, error)
+        self._assert_nothing_saved()
+        return error
+
     def test_invalid_base64_in_second_file_saves_nothing(self):
         files = [
             _file("kran.jpg", JPEG_BYTES, "image/jpeg"),
             {"name": "trasig.png", "datas": "not*base64!", "mimetype": "image/png"},
         ]
-        with self.assertRaises(UserError) as caught:
-            self._call("Kranen droppar", files)
-        error = str(caught.exception)
-        self.assertIn(f"od-{self.request.id}", error)
+        error = self._assert_refused("Kranen droppar", files, "inte giltig base64")
         self.assertIn("trasig.png", error)
-        self._assert_nothing_saved()
 
-    def test_empty_datas_is_refused(self):
-        for datas in ("", "=="):
-            with self.subTest(datas=datas):
-                with self.assertRaises(UserError) as caught:
-                    self._call(
-                        "Bild",
-                        [{"name": "tom.jpg", "datas": datas, "mimetype": "image/jpeg"}],
-                    )
-                self.assertIn(f"od-{self.request.id}", str(caught.exception))
-                self._assert_nothing_saved()
+    def test_base64_that_only_decodes_leniently_is_refused(self):
+        # Each of these decodes to garbage bytes without validate=True.
+        for datas in ("==", "AAAA*", "data:image/jpeg;base64," + _b64(JPEG_BYTES)):
+            with self.subTest(datas=datas[:30]):
+                self._assert_refused(
+                    "Bild",
+                    [{"name": "kran.jpg", "datas": datas, "mimetype": "image/jpeg"}],
+                    "inte giltig base64",
+                )
 
     def test_bad_shapes_raise_user_error(self):
         valid_file = _file("kran.jpg", JPEG_BYTES, "image/jpeg")
+        incomplete = "saknar namn, innehåll eller filtyp"
         cases = {
-            "files is a str": ("Hej", "x"),
-            "file without datas": ("Hej", [{"name": "a.jpg"}]),
+            "files is a str": ("Hej", "x", "har fel format"),
+            "files is None": ("Hej", None, "har fel format"),
+            "file is not a dict": ("Hej", ["kran.jpg"], incomplete),
+            "file without datas": ("Hej", [{"name": "a.jpg"}], incomplete),
+            "empty datas": (
+                "Hej",
+                [{"name": "a.jpg", "datas": "", "mimetype": "image/jpeg"}],
+                incomplete,
+            ),
             "datas is an int": (
                 "Hej",
                 [{"name": "a.jpg", "datas": 123, "mimetype": "image/jpeg"}],
+                incomplete,
             ),
-            "body is None": (None, [valid_file]),
+            "file without name": (
+                "Hej",
+                [{"datas": valid_file["datas"], "mimetype": "image/jpeg"}],
+                incomplete,
+            ),
+            "file without mimetype": (
+                "Hej",
+                [{"name": "a.jpg", "datas": valid_file["datas"]}],
+                incomplete,
+            ),
+            "body is None": (None, [valid_file], "saknar text i rätt format"),
         }
-        for label, (body, files) in cases.items():
+        for label, (body, files, expected_text) in cases.items():
             with self.subTest(label):
-                # assertRaises(UserError) lets a TypeError/KeyError through
-                # as an error, so this fails on a non-UserError too.
-                with self.assertRaises(UserError) as caught:
-                    self._call(body, files)
-                self.assertIn(f"od-{self.request.id}", str(caught.exception))
-                self._assert_nothing_saved()
+                self._assert_refused(body, files, expected_text)
 
     def test_empty_body_and_no_files_is_refused(self):
-        with self.assertRaises(UserError) as caught:
-            self._call("", [])
-        self.assertIn(f"od-{self.request.id}", str(caught.exception))
-        self._assert_nothing_saved()
+        self._assert_refused("", [], "är tomt")
 
     def test_contractor_on_another_team_is_refused(self):
         outsider = create_external_contractor_user(self.env)
@@ -182,6 +200,12 @@ class TestPostMessageFromTenant(CustomerMessageCase):
                 "Hej", [_file("kran.jpg", JPEG_BYTES, "image/jpeg")], user=outsider
             )
         self._assert_nothing_saved()
+
+    def test_access_is_checked_before_the_payload(self):
+        outsider = create_external_contractor_user(self.env)
+        create_maintenance_team(self.env, member_ids=[(4, outsider.id)])
+        with self.assertRaises(AccessError):
+            self._call("Hej", "x", user=outsider)
 
     # Parity with the text-only message_post path
 

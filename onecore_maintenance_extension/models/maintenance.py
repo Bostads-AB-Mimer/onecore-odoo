@@ -1081,15 +1081,6 @@ class OneCoreMaintenanceRequest(
                         id=self.id,
                     )
                 ) from None
-            if not raw:
-                raise UserError(
-                    _(
-                        "Filen '%(name)s' till od-%(id)s är tom. "
-                        "Skicka meddelandet igen med en giltig fil.",
-                        name=name,
-                        id=self.id,
-                    )
-                )
             decoded.append((name, raw, item["mimetype"]))
         return decoded
 
