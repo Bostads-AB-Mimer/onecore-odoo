@@ -286,6 +286,20 @@ class TestComponentOutcomeGuard(MarkDoneCase):
                     self.assertIn("Saknar utfall: Tvättmaskin (Tvättstuga).", message)
                     self.assertEqual(request.stage_id, stage_before)
 
+    def test_skyddsrum_request_is_refused_without_outcomes(self):
+        request = self._request(
+            _link_vals("comp-dorr", "Dörr", space_name="Skyddsrum"),
+            make=_unit_request,
+            space_caption="Skyddsrum",
+        )
+        stage_before = request.stage_id
+
+        message = self._refusal(lambda: self._move(request, "maintenance.stage_5"))
+
+        self.assertIn('Använd knappen "Markera som utförd".', message)
+        self.assertIn("Saknar utfall:", message)
+        self.assertEqual(request.stage_id, stage_before)
+
     def test_apartment_saved_as_a_unit_still_needs_outcomes(self):
         # A deliberate choice: the new Utrymme has the room grid too, so the
         # components chosen on the apartment still count

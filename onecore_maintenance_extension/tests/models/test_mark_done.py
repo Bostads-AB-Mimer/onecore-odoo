@@ -382,6 +382,16 @@ class TestRegisterOutcomes(MarkDoneCase):
                 self.assertEqual(request.stage_id, self.done_stage)
                 self.assertEqual(request.component_ids.outcome, "REPLACED")
 
+    def test_skyddsrum_request_is_marked_done(self):
+        request = self._request(
+            _link_vals(), make=_unit_request, space_caption="Skyddsrum"
+        )
+
+        self._register(request, self._answers(request, "REPLACED"))
+
+        self.assertEqual(request.stage_id, self.done_stage)
+        self.assertEqual(request.component_ids.outcome, "REPLACED")
+
 
 @tagged("onecore")
 class TestOutcomeFields(MarkDoneCase):

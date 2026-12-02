@@ -460,6 +460,21 @@ class TestFetchBuilding:
         assert "maintenance_units" in result
 
     @patch.object(CoreApi, '_get_json')
+    @patch.object(CoreApi, 'fetch_maintenance_units_for_building')
+    def test_fetches_maintenance_units_for_skyddsrum(
+        self, mock_fetch_units, mock_get_json, api
+    ):
+        """Should fetch maintenance units when location_type is Skyddsrum."""
+        mock_get_json.return_value = {"code": "B123"}
+        mock_fetch_units.return_value = [{"type": "Skyddsrum"}]
+
+        with patch.object(api, 'fetch_staircases_for_building', return_value=[]):
+            result = api.fetch_building("B123", "Skyddsrum")
+
+        mock_fetch_units.assert_called_once_with("B123")
+        assert "maintenance_units" in result
+
+    @patch.object(CoreApi, '_get_json')
     @patch.object(CoreApi, 'fetch_staircases_for_building')
     def test_fetches_staircases_for_uppgång(
         self, mock_fetch_stairs, mock_get_json, api
@@ -540,6 +555,21 @@ class TestFetchProperties:
 
         mock_fetch_units.assert_called_once_with("P1", "Tvättstuga")
         mock_filter.assert_called_once()
+
+    @patch.object(CoreApi, '_get_json')
+    @patch.object(CoreApi, 'fetch_maintenance_units')
+    def test_fetches_maintenance_units_for_skyddsrum_without_buildings(
+        self, mock_fetch_units, mock_get_json, api
+    ):
+        """Should fetch maintenance units, not buildings, for Skyddsrum."""
+        mock_get_json.return_value = [{"code": "P1"}]
+        mock_fetch_units.return_value = [{"type": "Skyddsrum"}]
+
+        with patch.object(api, 'fetch_buildings_for_property') as mock_buildings:
+            api.fetch_properties("Test", "Skyddsrum")
+
+        mock_fetch_units.assert_called_once_with("P1", "Skyddsrum")
+        mock_buildings.assert_not_called()
 
     @patch.object(CoreApi, '_get_json')
     def test_no_buildings_for_maintenance_unit_types(self, mock_get_json, api):
@@ -672,6 +702,27 @@ class TestFetchFormData:
 
         mock_fetch_units.assert_called_once_with("P1", "Tvättstuga")
         assert result[0]["maintenance_units"] == [{"type": "Tvättstuga"}]
+
+    @patch.object(CoreApi, 'fetch_leases')
+    @patch.object(CoreApi, 'fetch_residence')
+    @patch.object(CoreApi, 'fetch_maintenance_units')
+    def test_fetches_maintenance_units_for_bostadskontrakt_with_skyddsrum(
+        self, mock_fetch_units, mock_fetch_residence, mock_fetch_leases, api
+    ):
+        """Should fetch maintenance units for Bostadskontrakt with Skyddsrum."""
+        mock_fetch_leases.return_value = [{
+            "type": "Bostadskontrakt",
+            "rentalPropertyId": "R123"
+        }]
+        mock_fetch_residence.return_value = {
+            "property": {"code": "P1"}
+        }
+        mock_fetch_units.return_value = [{"type": "Skyddsrum"}]
+
+        result = api.fetch_form_data("leaseId", "123", "Skyddsrum")
+
+        mock_fetch_units.assert_called_once_with("P1", "Skyddsrum")
+        assert result[0]["maintenance_units"] == [{"type": "Skyddsrum"}]
 
     @patch.object(CoreApi, 'fetch_leases')
     @patch.object(CoreApi, 'fetch_residence')

@@ -166,6 +166,7 @@ class TestMaintenanceRequestFormState(TransactionCase):
             ("Tvättstuga", "maintenance-unit"),
             ("Miljöbod", "maintenance-unit"),
             ("Lekplats", "maintenance-unit"),
+            ("Skyddsrum", "maintenance-unit"),
             ("Lägenhet", "rental-property"),
             ("Lokal", "facility"),
         ]
