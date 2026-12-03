@@ -22,6 +22,7 @@ from ...utils.test_utils import (
     create_facility,
     create_internal_user,
     create_maintenance_request,
+    create_legacy_request_without_place,
     create_parking_space,
     create_property,
     create_property_option,
@@ -107,7 +108,7 @@ class TestManagementAreaService(ManagementAreaTestMixin, TransactionCase):
         self.assertEqual(self.service.get_property_code(request), "2201")
 
     def test_property_code_from_parking_space(self):
-        request = create_maintenance_request(self.env, space_caption="Bilplats")
+        request = create_legacy_request_without_place(self.env, space_caption="Bilplats")
         parking = create_parking_space(
             self.env, maintenance_request_id=request.id, property_code="3301"
         )
@@ -115,7 +116,7 @@ class TestManagementAreaService(ManagementAreaTestMixin, TransactionCase):
         self.assertEqual(self.service.get_property_code(request), "3301")
 
     def test_property_code_from_facility(self):
-        request = create_maintenance_request(self.env, space_caption="Lokal")
+        request = create_legacy_request_without_place(self.env, space_caption="Lokal")
         facility = create_facility(
             self.env, maintenance_request_id=request.id, property_code="4401"
         )
@@ -123,13 +124,13 @@ class TestManagementAreaService(ManagementAreaTestMixin, TransactionCase):
         self.assertEqual(self.service.get_property_code(request), "4401")
 
     def test_property_code_from_property(self):
-        request = create_maintenance_request(self.env, space_caption="Fastighet")
+        request = create_legacy_request_without_place(self.env, space_caption="Fastighet")
         prop = create_property(self.env, maintenance_request_id=request.id, code="5501")
         request.property_id = prop.id
         self.assertEqual(self.service.get_property_code(request), "5501")
 
     def test_property_code_from_building(self):
-        request = create_maintenance_request(self.env, space_caption="Byggnad")
+        request = create_legacy_request_without_place(self.env, space_caption="Byggnad")
         building = create_building(
             self.env, maintenance_request_id=request.id, property_code="6601"
         )
@@ -159,7 +160,7 @@ class TestManagementAreaService(ManagementAreaTestMixin, TransactionCase):
         self.assertEqual(self.service.get_location_key(request), ("property_code", "2201"))
 
     def test_location_key_from_parking_space_rental_id(self):
-        request = create_maintenance_request(self.env, space_caption="Bilplats")
+        request = create_legacy_request_without_place(self.env, space_caption="Bilplats")
         parking = create_parking_space(
             self.env,
             maintenance_request_id=request.id,
@@ -172,7 +173,7 @@ class TestManagementAreaService(ManagementAreaTestMixin, TransactionCase):
         )
 
     def test_location_key_from_facility_rental_id_then_building(self):
-        request = create_maintenance_request(self.env, space_caption="Lokal")
+        request = create_legacy_request_without_place(self.env, space_caption="Lokal")
         facility = create_facility(
             self.env,
             maintenance_request_id=request.id,
@@ -190,7 +191,7 @@ class TestManagementAreaService(ManagementAreaTestMixin, TransactionCase):
         )
 
     def test_location_key_from_building_code(self):
-        request = create_maintenance_request(self.env, space_caption="Byggnad")
+        request = create_legacy_request_without_place(self.env, space_caption="Byggnad")
         building = create_building(
             self.env, maintenance_request_id=request.id, code="6601-02", property_code="6601"
         )
@@ -200,7 +201,7 @@ class TestManagementAreaService(ManagementAreaTestMixin, TransactionCase):
         )
 
     def test_location_key_from_property_code(self):
-        request = create_maintenance_request(self.env, space_caption="Fastighet")
+        request = create_legacy_request_without_place(self.env, space_caption="Fastighet")
         prop = create_property(self.env, maintenance_request_id=request.id, code="5501")
         request.property_id = prop.id
         self.assertEqual(self.service.get_location_key(request), ("property_code", "5501"))
@@ -854,7 +855,7 @@ class TestManagementAreaService(ManagementAreaTestMixin, TransactionCase):
         """Rental id beats building code beats property code, so a rental
         object is found wherever it hangs (staircase, building or property)."""
         apartment = self._apartment_request(estate_code="9999")  # id only
-        parking_request = create_maintenance_request(self.env, space_caption="Bilplats")
+        parking_request = create_legacy_request_without_place(self.env, space_caption="Bilplats")
         parking = create_parking_space(
             self.env,
             maintenance_request_id=parking_request.id,
@@ -862,7 +863,7 @@ class TestManagementAreaService(ManagementAreaTestMixin, TransactionCase):
             property_code="9999",
         )
         parking_request.parking_space_id = parking.id
-        building_request = create_maintenance_request(self.env, space_caption="Byggnad")
+        building_request = create_legacy_request_without_place(self.env, space_caption="Byggnad")
         building = create_building(
             self.env, maintenance_request_id=building_request.id,
             code="2201-01", property_code="9999",
@@ -884,12 +885,12 @@ class TestManagementAreaService(ManagementAreaTestMixin, TransactionCase):
         map to their own side; its bare property code maps to the default
         side, like GET /kvv-areas/resolve does for a property code."""
         split_a = self._apartment_request(estate_code="2203")  # 705-022-04-0201
-        split_b = create_maintenance_request(self.env, space_caption="Byggnad")
+        split_b = create_legacy_request_without_place(self.env, space_caption="Byggnad")
         building = create_building(
             self.env, maintenance_request_id=split_b.id, code="2203-02", property_code="2203"
         )
         split_b.building_id = building.id
-        property_level = create_maintenance_request(self.env, space_caption="Fastighet")
+        property_level = create_legacy_request_without_place(self.env, space_caption="Fastighet")
         prop = create_property(
             self.env, maintenance_request_id=property_level.id, code="2203"
         )

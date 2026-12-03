@@ -19,6 +19,7 @@ from odoo.tools.sql import column_exists
 from ..utils.test_utils import (
     create_building,
     create_maintenance_request,
+    create_legacy_request_without_place,
     create_staircase,
 )
 
@@ -84,7 +85,7 @@ class TestLocationColumnsMigration(TransactionCase):
         self.assertEqual(self._read(request), ("Gamla gatan 3", "GAMLA 3"))
 
     def test_linked_row_gets_the_computed_value_not_the_old_one(self):
-        request = create_maintenance_request(self.env, space_caption="Byggnad")
+        request = create_legacy_request_without_place(self.env, space_caption="Byggnad")
         building = create_building(
             self.env,
             maintenance_request_id=request.id,
@@ -101,7 +102,7 @@ class TestLocationColumnsMigration(TransactionCase):
     def test_linked_row_without_an_estate_keeps_none_of_the_old_values(self):
         """An uppgång gives an address but no Fastighet: the old Fastighet is
         not put back next to the computed address."""
-        request = create_maintenance_request(self.env, space_caption="Uppgång")
+        request = create_legacy_request_without_place(self.env, space_caption="Uppgång")
         staircase = create_staircase(
             self.env, maintenance_request_id=request.id, name="SVARVARGATAN 8 B"
         )

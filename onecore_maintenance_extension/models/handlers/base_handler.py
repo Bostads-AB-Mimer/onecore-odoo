@@ -198,9 +198,13 @@ class BaseMaintenanceHandler:
 
     def _return_no_results_warning(self, search_value):
         """Return a warning dict when no results are found (non-disruptive)."""
-        return {
-            "warning": {
-                "title": "Inga resultat",
-                "message": f"Kunde inte hitta något resultat för {search_value}. Kontrollera att sökvärdet är korrekt.",
-            }
-        }
+        # Imported here: record_management_service imports the handlers.
+        from ..services.record_management_service import RecordManagementService
+
+        message = (
+            f"Kunde inte hitta något resultat för {search_value}. "
+            "Kontrollera att sökvärdet är korrekt."
+        )
+        if RecordManagementService.requires_place(self.record.space_caption):
+            message += " Ärendet kan inte sparas utan en plats."
+        return {"warning": {"title": "Inga resultat", "message": message}}

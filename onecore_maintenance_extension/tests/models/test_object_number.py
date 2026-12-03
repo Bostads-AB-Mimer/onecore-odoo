@@ -14,7 +14,7 @@ from odoo.tools.safe_eval import safe_eval
 from ..utils.test_utils import (
     create_facility,
     create_internal_user,
-    create_maintenance_request,
+    create_legacy_request_without_place,
     create_parking_space,
     create_rental_property,
 )
@@ -91,7 +91,7 @@ class TestObjectNumber(TransactionCase):
         (self.field,) = arch.xpath("//field[@string='Hyresobjekt']")
 
     def _request(self, space_caption):
-        created = create_maintenance_request(
+        created = create_legacy_request_without_place(
             self.env(user=self.user), space_caption=space_caption
         )
         # Re-browsed: the recordset from create() carries creating_records.

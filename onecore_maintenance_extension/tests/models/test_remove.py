@@ -7,6 +7,8 @@ from odoo.exceptions import AccessError
 from ...models.services.record_management_service import RecordManagementService
 from ..utils.test_utils import (
     create_maintenance_request,
+    create_legacy_request_without_place,
+    create_building,
     create_rental_property,
     create_parking_space,
     create_facility,
@@ -24,7 +26,7 @@ class TestRemoveUnlinkRecord(TransactionCase):
     """The shared best-effort delete both removal paths lean on."""
 
     def _rental_property(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         return create_rental_property(self.env, maintenance_request_id=request.id)
 
     def test_unlink_record_deletes_permanent_record(self):
@@ -76,14 +78,21 @@ class TestRemoveRentalObject(TransactionCase):
         self.service = RecordManagementService(self.env)
 
     def _request_with_tenant(self, **kwargs):
-        request = create_maintenance_request(self.env, **kwargs)
+        request = create_legacy_request_without_place(self.env, **kwargs)
         lease = create_lease(self.env, maintenance_request_id=request.id)
         tenant = create_tenant(self.env, maintenance_request_id=request.id)
         request.write({"lease_id": lease.id, "tenant_id": tenant.id})
         return request
 
+    def _add_building(self, request):
+        """A second place, so the rental object is not the ärende's last one."""
+        building = create_building(self.env, maintenance_request_id=request.id)
+        request.write({"building_id": building.id})
+        return building
+
     def test_removes_rental_property_and_unlinks_it(self):
         request = self._request_with_tenant(space_caption="Lägenhet")
+        self._add_building(request)
         rp = create_rental_property(self.env, maintenance_request_id=request.id)
         request.write({"rental_property_id": rp.id})
         rp_id = rp.id
@@ -95,6 +104,7 @@ class TestRemoveRentalObject(TransactionCase):
 
     def test_removes_parking_space(self):
         request = self._request_with_tenant(space_caption="Bilplats")
+        self._add_building(request)
         ps = create_parking_space(self.env, maintenance_request_id=request.id)
         request.write({"parking_space_id": ps.id})
         ps_id = ps.id
@@ -106,6 +116,7 @@ class TestRemoveRentalObject(TransactionCase):
 
     def test_removes_facility(self):
         request = self._request_with_tenant(space_caption="Lokal")
+        self._add_building(request)
         facility = create_facility(self.env, maintenance_request_id=request.id)
         request.write({"facility_id": facility.id})
         facility_id = facility.id
@@ -119,6 +130,7 @@ class TestRemoveRentalObject(TransactionCase):
         """Explicit product decision: the object trash is object-only, even though
         that leaves a contract/tenant with no object."""
         request = self._request_with_tenant(space_caption="Lägenhet")
+        self._add_building(request)
         rp = create_rental_property(self.env, maintenance_request_id=request.id)
         request.write({"rental_property_id": rp.id})
         lease_id, tenant_id = request.lease_id.id, request.tenant_id.id
@@ -132,6 +144,7 @@ class TestRemoveRentalObject(TransactionCase):
 
     def test_clears_field_even_when_unlink_is_blocked(self):
         request = self._request_with_tenant(space_caption="Lägenhet")
+        self._add_building(request)
         rp = create_rental_property(self.env, maintenance_request_id=request.id)
         request.write({"rental_property_id": rp.id})
 
@@ -156,7 +169,7 @@ class TestRemoveTenant(TransactionCase):
         self.service = RecordManagementService(self.env)
 
     def _request_with_everything(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         rp = create_rental_property(self.env, maintenance_request_id=request.id)
         lease = create_lease(self.env, maintenance_request_id=request.id)
         tenant = create_tenant(self.env, maintenance_request_id=request.id)
@@ -218,7 +231,7 @@ class TestRemoveTenant(TransactionCase):
         self.assertFalse(request.tenant_id)
 
     def test_noop_when_nothing_attached(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self.service.remove_tenant(request)  # must not raise
         self.assertFalse(request.tenant_id)
 
@@ -229,7 +242,7 @@ class TestRemoveActionPermissions(TransactionCase):
     reaches the method, and the method unlinks. So the guard is server-side."""
 
     def _request(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         rp = create_rental_property(self.env, maintenance_request_id=request.id)
         lease = create_lease(self.env, maintenance_request_id=request.id)
         tenant = create_tenant(self.env, maintenance_request_id=request.id)
@@ -244,6 +257,8 @@ class TestRemoveActionPermissions(TransactionCase):
 
     def test_manager_may_remove_rental_object(self):
         request = self._request()
+        building = create_building(self.env, maintenance_request_id=request.id)
+        request.write({"building_id": building.id})
         manager = create_internal_user(self.env)
 
         action = request.with_user(manager).action_remove_rental_object()
@@ -309,7 +324,7 @@ class TestRemoveIsLogged(TransactionCase):
     """
 
     def _request_and_user(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         rp = create_rental_property(self.env, maintenance_request_id=request.id)
         lease = create_lease(self.env, maintenance_request_id=request.id)
         tenant = create_tenant(self.env, maintenance_request_id=request.id)
@@ -341,6 +356,8 @@ class TestRemoveIsLogged(TransactionCase):
 
     def test_removing_rental_object_is_logged(self):
         request, manager = self._request_and_user()
+        building = create_building(self.env, maintenance_request_id=request.id)
+        request.write({"building_id": building.id})
         before = set(self._message_ids(request).ids)
 
         request.with_user(manager).action_remove_rental_object()

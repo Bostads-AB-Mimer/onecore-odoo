@@ -13,6 +13,7 @@ from odoo.exceptions import UserError
 from odoo.addons.onecore_maintenance_extension.tests.utils.test_utils import (
     setup_faker,
     create_maintenance_request,
+    create_legacy_request_without_place,
     create_rental_property,
     create_component_wizard,
 )
@@ -610,7 +611,7 @@ class TestWizardCrudAndHelpers(TransactionCase):
 
     def test_load_onecore_components_creates_lines(self):
         """When API returns component data, creates component line records."""
-        request = create_maintenance_request(self.env, space_caption='Lägenhet')
+        request = create_legacy_request_without_place(self.env, space_caption='Lägenhet')
         rental_prop = create_rental_property(
             self.env,
             maintenance_request_id=request.id,

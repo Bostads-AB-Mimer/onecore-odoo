@@ -9,6 +9,7 @@ from ..utils.test_utils import (
     setup_faker,
     create_internal_user,
     create_maintenance_request,
+    create_legacy_request_without_place,
     create_property_option,
     create_building_option,
     create_parking_space_option,
@@ -195,7 +196,7 @@ class TestMaintenanceRequestFormState(TransactionCase):
 
     def test_form_state_fallback_to_rental_property(self):
         """Test that form_state defaults to 'rental-property' for undefined space_caption"""
-        request = create_maintenance_request(self.env, space_caption="Bilplats")
+        request = create_legacy_request_without_place(self.env, space_caption="Bilplats")
 
         # Set space_caption to False (no selection) to trigger fallback
         request.write({"space_caption": False})

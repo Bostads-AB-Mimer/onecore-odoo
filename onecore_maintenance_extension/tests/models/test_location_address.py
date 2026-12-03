@@ -20,6 +20,7 @@ from ..utils.test_utils import (
     create_facility_option,
     create_internal_user,
     create_maintenance_request,
+    create_legacy_request_without_place,
     create_parking_space,
     create_parking_space_option,
     create_property,
@@ -121,7 +122,9 @@ class TestLocationAddress(TransactionCase):
     def test_placeholder_and_blank_names_are_skipped(self):
         for name in ("Namn saknas", "   "):
             with self.subTest(name=name):
-                request = self._request(space_caption="Uppgång")
+                request = create_legacy_request_without_place(
+                    self.user_env, space_caption="Uppgång"
+                )
                 building = create_building(
                     self.env,
                     maintenance_request_id=request.id,
@@ -137,7 +140,9 @@ class TestLocationAddress(TransactionCase):
                 self.assertEqual(request.address, "Reservgatan 1")
 
     def test_blank_rental_address_falls_back_to_building(self):
-        request = self._request(space_caption="Lägenhet")
+        request = create_legacy_request_without_place(
+            self.user_env, space_caption="Lägenhet"
+        )
         request.write(
             {
                 "rental_property_id": create_rental_property(
@@ -157,7 +162,9 @@ class TestLocationAddress(TransactionCase):
     # Following the links ---------------------------------------------------
 
     def test_address_follows_removing_and_swapping_the_location(self):
-        request = self._request(space_caption="Uppgång")
+        request = create_legacy_request_without_place(
+            self.user_env, space_caption="Uppgång"
+        )
         building = create_building(
             self.env,
             maintenance_request_id=request.id,
@@ -203,7 +210,9 @@ class TestLocationAddress(TransactionCase):
         self.assertEqual(requests.mapped("estate"), [False, "BATCH 2", False])
 
     def test_writing_a_snapshot_recomputes_the_address(self):
-        request = self._request(space_caption="Byggnad")
+        request = create_legacy_request_without_place(
+            self.user_env, space_caption="Byggnad"
+        )
         building = create_building(
             self.env,
             maintenance_request_id=request.id,
@@ -349,7 +358,7 @@ class TestLocationAddressSkipsSnapshotNames(TransactionCase):
     handler is not an address."""
 
     def test_facility_placeholder_falls_back_to_property(self):
-        request = create_maintenance_request(self.env, space_caption="Lokal")
+        request = create_legacy_request_without_place(self.env, space_caption="Lokal")
         facility = create_facility(
             self.env,
             maintenance_request_id=request.id,
@@ -365,7 +374,7 @@ class TestLocationAddressSkipsSnapshotNames(TransactionCase):
         self.assertEqual(request.estate, "LOKALEN 8")
 
     def test_parking_space_without_address_falls_back(self):
-        request = create_maintenance_request(self.env, space_caption="Bilplats")
+        request = create_legacy_request_without_place(self.env, space_caption="Bilplats")
         parking = create_parking_space(
             self.env,
             maintenance_request_id=request.id,
@@ -380,7 +389,7 @@ class TestLocationAddressSkipsSnapshotNames(TransactionCase):
         self.assertEqual(request.estate, "PARKEN 9")
 
     def test_unnamed_facility_falls_back_to_its_building_name(self):
-        request = create_maintenance_request(self.env, space_caption="Lokal")
+        request = create_legacy_request_without_place(self.env, space_caption="Lokal")
         facility = create_facility(
             self.env,
             maintenance_request_id=request.id,
@@ -393,7 +402,7 @@ class TestLocationAddressSkipsSnapshotNames(TransactionCase):
         self.assertEqual(request.estate, "LOKALHUSET 10")
 
     def test_parking_space_without_address_or_building_shows_its_estate(self):
-        request = create_maintenance_request(self.env, space_caption="Bilplats")
+        request = create_legacy_request_without_place(self.env, space_caption="Bilplats")
         parking = create_parking_space(
             self.env,
             maintenance_request_id=request.id,
@@ -542,6 +551,23 @@ class TestOneCoreCreatePayload(TransactionCase):
         self.assertEqual(request.maintenance_unit_id, unit)
         self.assertEqual(request.address, "Coregatan 4")
         self.assertEqual(request.estate, "COREN 4")
+
+    def test_mina_sidor_lagenhet_create_has_its_place(self):
+        """A flat fault: core sends Lägenhet and no maintenance unit."""
+        vals, rental, _unit = self._mina_sidor_vals()
+        vals.update(
+            {
+                "space_caption": "Lägenhet",
+                "space_code": "LGH",
+                "maintenance_unit_id": False,
+            }
+        )
+
+        request = self.core_env["maintenance.request"].create(vals)
+
+        self.assertEqual(request.space_caption, "Lägenhet")
+        self.assertEqual(request.rental_property_id, rental)
+        self.assertFalse(request.maintenance_unit_id)
 
     def test_besiktning_create_gets_the_flats_address(self):
         vals, rental = self._besiktning_vals()

@@ -3,7 +3,9 @@
 import base64
 import datetime
 import logging
-from odoo import fields
+from odoo import _, fields
+from odoo.exceptions import UserError
+from ..constants import LOCATION_LINK_FIELDS, PLACE_OPTIONAL_SPACES
 from ..utils.helpers import (
     UNSIGNED_LEASE_STATUSES,
     get_tenant_name,
@@ -35,14 +37,73 @@ class RecordManagementService:
         self._save_parking_space(maintenance_request, vals)
         self._save_facility(maintenance_request, vals)
 
+    @staticmethod
+    def requires_place(space_caption):
+        """True when a new ärende on ``space_caption`` needs a location link."""
+        return bool(space_caption) and space_caption not in PLACE_OPTIONAL_SPACES
+
+    @staticmethod
+    def has_place(request):
+        """True when ``request`` links to any location snapshot."""
+        return any(request[field] for field in LOCATION_LINK_FIELDS)
+
+    def check_places(self, requests):
+        """Refuse new ärenden on a Utrymme that needs a place and have none."""
+        for request in requests:
+            if self.requires_place(request.space_caption) and not self.has_place(
+                request
+            ):
+                raise UserError(
+                    _(
+                        "Utrymme %(space)s kräver en plats. Sök fram och välj ett "
+                        "objekt innan du sparar.",
+                        space=request.space_caption,
+                    )
+                )
+
+    def check_copy_source(self, requests, default=None):
+        """Refuse to duplicate an ärende that needs a place and has none.
+        ``default`` may override the Utrymme the copy gets."""
+        space_override = (default or {}).get("space_caption")
+        for request in requests:
+            space = space_override or request.space_caption
+            if self.requires_place(space) and not self.has_place(request):
+                raise UserError(
+                    _(
+                        "Ärendet od-%(id)s saknar plats. Lägg till en plats på "
+                        "od-%(id)s innan du duplicerar.",
+                        id=request.id,
+                    )
+                )
+
+    def _find_option(self, model, option_id, maintenance_request):
+        """The current user's option row ``option_id`` of ``model``, or an
+        empty recordset and a warning when it is missing (a newer search
+        replaced it) or belongs to another user."""
+        option = self.env[model].search(
+            [("id", "=", option_id), ("user_id", "=", self.env.user.id)]
+        )
+        if not option:
+            _logger.warning(
+                "Option %s %s no longer exists; ignored for od-%s",
+                model,
+                option_id,
+                maintenance_request.id,
+            )
+        return option
+
     def _save_property(self, maintenance_request, vals):
         """Save property data if present."""
         if not vals.get("property_option_id"):
             return
 
-        property_option_record = self.env["maintenance.property.option"].search(
-            [("id", "=", vals.get("property_option_id"))]
+        property_option_record = self._find_option(
+            "maintenance.property.option",
+            vals["property_option_id"],
+            maintenance_request,
         )
+        if not property_option_record:
+            return
         new_property_record = self.env["maintenance.property"].create(
             {
                 "designation": property_option_record.designation,
@@ -57,9 +118,13 @@ class RecordManagementService:
         if not vals.get("building_option_id"):
             return
 
-        building_option_record = self.env["maintenance.building.option"].search(
-            [("id", "=", vals.get("building_option_id"))]
+        building_option_record = self._find_option(
+            "maintenance.building.option",
+            vals["building_option_id"],
+            maintenance_request,
         )
+        if not building_option_record:
+            return
         new_building_record = self.env["maintenance.building"].create(
             {
                 "name": building_option_record.name,
@@ -79,9 +144,13 @@ class RecordManagementService:
         if not vals.get("staircase_option_id"):
             return
 
-        staircase_option_record = self.env["maintenance.staircase.option"].search(
-            [("id", "=", vals.get("staircase_option_id"))]
+        staircase_option_record = self._find_option(
+            "maintenance.staircase.option",
+            vals["staircase_option_id"],
+            maintenance_request,
         )
+        if not staircase_option_record:
+            return
         new_staircase_record = self.env["maintenance.staircase"].create(
             {
                 "staircase_id": staircase_option_record.staircase_id,
@@ -99,9 +168,13 @@ class RecordManagementService:
         if not vals.get("rental_property_option_id"):
             return
 
-        rental_property_option_record = self.env[
-            "maintenance.rental.property.option"
-        ].search([("id", "=", vals.get("rental_property_option_id"))])
+        rental_property_option_record = self._find_option(
+            "maintenance.rental.property.option",
+            vals["rental_property_option_id"],
+            maintenance_request,
+        )
+        if not rental_property_option_record:
+            return
 
         new_property_record = self.env["maintenance.rental.property"].create(
             {
@@ -129,9 +202,13 @@ class RecordManagementService:
         if not vals.get("maintenance_unit_option_id"):
             return
 
-        maintenance_unit_option_record = self.env[
-            "maintenance.maintenance.unit.option"
-        ].search([("id", "=", vals.get("maintenance_unit_option_id"))])
+        maintenance_unit_option_record = self._find_option(
+            "maintenance.maintenance.unit.option",
+            vals["maintenance_unit_option_id"],
+            maintenance_request,
+        )
+        if not maintenance_unit_option_record:
+            return
 
         new_maintenance_unit_record = self.env["maintenance.maintenance.unit"].create(
             {
@@ -208,9 +285,13 @@ class RecordManagementService:
         if not vals.get("parking_space_option_id"):
             return
 
-        parking_space_option_record = self.env[
-            "maintenance.parking.space.option"
-        ].search([("id", "=", vals.get("parking_space_option_id"))])
+        parking_space_option_record = self._find_option(
+            "maintenance.parking.space.option",
+            vals["parking_space_option_id"],
+            maintenance_request,
+        )
+        if not parking_space_option_record:
+            return
 
         new_parking_space_record = self.env["maintenance.parking.space"].create(
             {
@@ -237,9 +318,13 @@ class RecordManagementService:
         if not vals.get("facility_option_id"):
             return
 
-        facility_option_record = self.env["maintenance.facility.option"].search(
-            [("id", "=", vals.get("facility_option_id"))]
+        facility_option_record = self._find_option(
+            "maintenance.facility.option",
+            vals["facility_option_id"],
+            maintenance_request,
         )
+        if not facility_option_record:
+            return
         new_facility_record = self.env["maintenance.facility"].create(
             {
                 "name": facility_option_record.name,
@@ -358,6 +443,7 @@ class RecordManagementService:
         deliberately left alone — the Objektsinformation trashcan owns only its
         own section, even though that can leave a contract with no object.
         """
+        self._check_keeps_a_place(request)
         for route in all_routes():
             field = route["record_field"]
             old_record = request[field]
@@ -365,6 +451,45 @@ class RecordManagementService:
                 continue
             request.write({field: False})
             self.unlink_record(old_record)
+
+    def can_remove_rental_object(self, request):
+        """True when a rental object is attached to ``request`` and removing
+        it would not take away the last place of a non-archived ärende whose
+        Utrymme needs one. A maintenance unit counts as a place only on a
+        Utrymme that is a maintenance unit (Tvättstuga, Miljöbod, Lekplats);
+        elsewhere it just serves the rental object."""
+        object_fields = {route["record_field"] for route in all_routes()}
+        if not any(request[field] for field in object_fields):
+            return False
+        unit_is_a_place = request.space_caption in core_api.MAINTENANCE_UNIT_TYPES
+        other_places = [
+            field
+            for field in LOCATION_LINK_FIELDS
+            if field not in object_fields
+            and (unit_is_a_place or field != "maintenance_unit_id")
+        ]
+        return (
+            bool(request.archive)
+            or not self.requires_place(request.space_caption)
+            or any(request[field] for field in other_places)
+        )
+
+    def _check_keeps_a_place(self, request):
+        """Refuse to remove the rental object when the helper says no."""
+        object_fields = {route["record_field"] for route in all_routes()}
+        if not any(request[field] for field in object_fields):
+            return
+        if self.can_remove_rental_object(request):
+            return
+        raise UserError(
+            _(
+                "Hyresobjektet är den enda platsen på od-%(id)s och kan inte tas "
+                "bort när Utrymme är %(space)s. Byt objekt med "
+                '"Lägg till / ändra hyresobjekt" (pennan) i stället.',
+                id=request.id,
+                space=request.space_caption,
+            )
+        )
 
     def remove_tenant(self, request):
         """Vacate ``request`` — remove both tenant and contract (MIM-1840).

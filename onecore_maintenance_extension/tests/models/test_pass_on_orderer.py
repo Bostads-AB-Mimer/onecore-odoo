@@ -460,7 +460,9 @@ class TestPassOnOrderer(TransactionCase):
         self._assert_taken_over(request)
 
     def test_a_duplicate_is_ordered_by_whoever_duplicates_it(self):
-        request = self._internal_request(self.orderer, self.appliances)
+        request = self._internal_request(
+            self.orderer, self.appliances, space_caption="Övrigt"
+        )
         request.sudo().write({"ordering_backfilled_at": fields.Datetime.now()})
 
         duplicate = request.with_user(self.mover).copy()
@@ -473,6 +475,7 @@ class TestPassOnOrderer(TransactionCase):
     def test_a_duplicated_mina_sidor_request_is_ordered_by_whoever_duplicates_it(self):
         """The duplicate is created here, so it is no tenant's order, and the
         next group to pass it on does not take it from its creator."""
+        self.request.sudo().write({"space_caption": "Övrigt"})
         duplicate = self.request.with_user(self.mover).copy()
 
         self.assertEqual(duplicate.creation_origin, "internal")

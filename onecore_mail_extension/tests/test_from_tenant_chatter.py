@@ -82,7 +82,7 @@ class TestFromTenantChatter(HttpCase):
         values = {
             "name": "Trasig kran",
             "maintenance_request_category_id": self.category_id,
-            "space_caption": "Lägenhet",
+            "space_caption": "Övrigt",
             "hidden_from_my_pages": False,
         }
         if tenant_name:

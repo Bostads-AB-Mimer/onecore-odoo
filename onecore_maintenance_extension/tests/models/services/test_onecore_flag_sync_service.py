@@ -19,6 +19,7 @@ from ...utils.test_utils import (
     create_internal_user,
     create_lease_option,
     create_maintenance_request,
+    create_legacy_request_without_place,
     create_parking_space,
     create_parking_space_option,
     create_rental_property,
@@ -101,7 +102,7 @@ class TestRentalIdResolution(FlagSyncTestMixin, TransactionCase):
         self.assertEqual(self.service.get_rental_id(request), BLOCKED_RENTAL_ID)
 
     def test_rental_id_from_parking_space(self):
-        request = create_maintenance_request(self.env, space_caption="Bilplats")
+        request = create_legacy_request_without_place(self.env, space_caption="Bilplats")
         parking = create_parking_space(
             self.env,
             maintenance_request_id=request.id,
@@ -111,7 +112,7 @@ class TestRentalIdResolution(FlagSyncTestMixin, TransactionCase):
         self.assertEqual(self.service.get_rental_id(request), "303-001-01-0001")
 
     def test_rental_id_from_facility(self):
-        request = create_maintenance_request(self.env, space_caption="Lokal")
+        request = create_legacy_request_without_place(self.env, space_caption="Lokal")
         facility = create_facility(
             self.env,
             maintenance_request_id=request.id,
@@ -121,7 +122,7 @@ class TestRentalIdResolution(FlagSyncTestMixin, TransactionCase):
         self.assertEqual(self.service.get_rental_id(request), "404-001-01-0001")
 
     def test_no_rental_object_resolves_to_false(self):
-        request = create_maintenance_request(self.env, space_caption="Tvättstuga")
+        request = create_legacy_request_without_place(self.env, space_caption="Tvättstuga")
         self.assertFalse(self.service.get_rental_id(request))
 
 
@@ -161,7 +162,7 @@ class TestSyncPestControl(FlagSyncTestMixin, TransactionCase):
     def test_parking_space_request_gets_the_flag(self):
         """Regression: the old compute only ever called fetch_residence, so
         parking and facility cases silently resolved to False."""
-        request = create_maintenance_request(self.env, space_caption="Bilplats")
+        request = create_legacy_request_without_place(self.env, space_caption="Bilplats")
         parking = create_parking_space(
             self.env,
             maintenance_request_id=request.id,
@@ -179,7 +180,7 @@ class TestSyncPestControl(FlagSyncTestMixin, TransactionCase):
     def test_request_without_a_rental_object_is_cleared(self):
         """A property- or building-level case has nothing to block. If it holds
         a stale True it must be cleared, not merely skipped."""
-        request = create_maintenance_request(self.env, space_caption="Tvättstuga")
+        request = create_legacy_request_without_place(self.env, space_caption="Tvättstuga")
         request.sudo().write({"requires_pest_control": True})
         self._configure_onecore()
 
@@ -590,7 +591,7 @@ class TestSyncLeaseStatus(FlagSyncTestMixin, TransactionCase):
         self.assertEqual(changed, 0)
 
     def test_request_without_a_lease_is_skipped(self):
-        create_maintenance_request(self.env, space_caption="Tvättstuga")
+        create_legacy_request_without_place(self.env, space_caption="Tvättstuga")
         self._configure_onecore()
 
         with patch(CORE_API_PATH) as MockApi:

@@ -136,6 +136,10 @@ def create_maintenance_team(env, **kwargs):
 def create_maintenance_request(env, **kwargs):
     """Create a maintenance request with minimal required fields.
 
+    The default Utrymme is Övrigt, which needs no place. A request on a Utrymme
+    that needs a place must send one (a location link or a ``*_option_id``);
+    use ``create_legacy_request_without_place`` for an older ärende without one.
+
     Args:
         env: Odoo environment
         **kwargs: Additional fields to override defaults (e.g., name="Fix broken door")
@@ -150,11 +154,25 @@ def create_maintenance_request(env, **kwargs):
         "maintenance_request_category_id": env.ref(
             "onecore_maintenance_extension.category_1"
         ).id,
-        "space_caption": fake.space_caption(),
+        "space_caption": "Övrigt",
         "priority_expanded": "7",
     }
     defaults.update(kwargs)
     return env["maintenance.request"].create(defaults)
+
+
+def create_legacy_request_without_place(env, space_caption, **kwargs):
+    """Create an older-style ärende on ``space_caption`` that has no place.
+
+    A new ärende on a Utrymme that needs a place can't be saved without one, so
+    the ärende is created on Övrigt and then moved to ``space_caption`` without
+    a "Utrymme: Övrigt → ..." change note in its chatter.
+    """
+    request = create_maintenance_request(env, **{**kwargs, "space_caption": "Övrigt"})
+    request.sudo().with_context(skip_change_tracking=True).write(
+        {"space_caption": space_caption}
+    )
+    return request
 
 
 def create_property_option(env, **kwargs):
