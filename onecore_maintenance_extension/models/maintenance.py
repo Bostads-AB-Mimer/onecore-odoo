@@ -41,6 +41,8 @@ from .constants import (
     CLOSE_REQUEST_CONFLICT_PREFIX,
     LOCATION_LINK_FIELDS,
     MISSING_NAME_PLACEHOLDER,
+    SUPPLIER_MESSAGE_SORT_FIELD,
+    SERVER_SET_SUPPLIER_FIELDS,
 )
 from .mixins import (
     SearchFieldsMixin,
@@ -86,10 +88,11 @@ class OneCoreMaintenanceRequest(
     _inherit = "maintenance.request"
     # A tenant's close request first — the only signal that asks for a
     # decision rather than an acknowledgement (MIM-2036) — then customer
-    # messages, "ska sorteras högst upp i kanban vyn". _order takes stored
-    # columns only, hence the stored booleans rather than their non-stored
-    # has_unread_* mirrors.
-    _order = "close_request_pending desc, customer_message_unread desc, recently_added_tenant desc, request_date desc"
+    # messages, "ska sorteras högst upp i kanban vyn", then unread supplier
+    # messages (left out for external contractors, see _order_to_sql). _order
+    # takes stored columns only, hence the stored booleans rather than their
+    # non-stored has_unread_* mirrors.
+    _order = "close_request_pending desc, customer_message_unread desc, supplier_message_unread desc, recently_added_tenant desc, request_date desc"
     _unaccent = True
 
     # ============================================================================
@@ -265,6 +268,21 @@ class OneCoreMaintenanceRequest(
         string="Okvitterat meddelande från kund",
         compute="_compute_has_unread_customer_message",
         store=False,
+    )
+    # Newest flagged note by an external contractor, stamped by message_post.
+    # Kept when the note is deleted, like last_customer_message_at: the signal
+    # stays until someone at Mimer acknowledges it.
+    last_supplier_message_at = fields.Datetime(
+        string="Senaste meddelande från leverantör",
+        readonly=True,
+        copy=False,
+    )
+    # Stored, so _order can promote it and the resource group card can count
+    # it. One shared fact for Mimer: the first handler to acknowledge clears it.
+    supplier_message_unread = fields.Boolean(
+        string="Okvitterat meddelande från leverantör",
+        compute="_compute_supplier_message_unread",
+        store=True,
     )
     # MIM-2036 — "Hyresgäst vill avsluta". Two timestamps rather than a flag,
     # the same shape as last_customer_message_at / customer_message_ack_at: a
@@ -444,6 +462,24 @@ class OneCoreMaintenanceRequest(
 
     def get_core_api(self):
         return core_api.CoreApi(self.env)
+
+    def _order_to_sql(self, order, query, alias=None, reverse=False):
+        # An external contractor's list keeps its order when they write to
+        # Mimer: drop the supplier message term from whatever order reaches
+        # the ORM. Term by term, because web_read_group rebuilds the order of
+        # grouped views from _order's terms.
+        order = order or self._order
+        if ExternalContractorService(self.env).is_external_contractor():
+
+            def without_supplier_term(order_str):
+                return ",".join(
+                    term
+                    for term in order_str.split(",")
+                    if term.split()[:1] != [SUPPLIER_MESSAGE_SORT_FIELD]
+                )
+
+            order = without_supplier_term(order) or without_supplier_term(self._order)
+        return super()._order_to_sql(order, query, alias=alias, reverse=reverse)
 
     @api.depends(
         "rental_property_id.address",
@@ -627,18 +663,24 @@ class OneCoreMaintenanceRequest(
         "message_ids.message_type",
         "message_ids.subtype_id",
         "message_ids.informs_opposite_party",
-        "supplier_dialog_ack_at",
+        "supplier_message_unread",
         "internal_dialog_ack_at",
     )
     def _compute_dialog_indicators(self):
         # Bidirectional orange-chip for the log-note dialog between internal
-        # Mimer handlers and external contractors. The classification rules
-        # live in _dialog_unread_message_ids (shared with mail.message).
+        # Mimer handlers and external contractors. Mimer's side mirrors the
+        # stored supplier_message_unread, so the chip, the sort and the
+        # resource group card agree. The contractor's side is message-based;
+        # its rules live in _dialog_unread_message_ids (shared with
+        # mail.message).
+        is_external = ExternalContractorService(self.env).is_external_contractor()
         for record in self:
-            record.has_unread_supplier_dialog = False
+            record.has_unread_supplier_dialog = (
+                not is_external and record.supplier_message_unread
+            )
             record.has_unread_internal_dialog = False
 
-        if not self:
+        if not self or not is_external:
             return
 
         note_subtype = self.env.ref("mail.mt_note", raise_if_not_found=False)
@@ -659,19 +701,12 @@ class OneCoreMaintenanceRequest(
         if not unread_ids:
             return
 
-        # Pick the indicator for the viewing side: an internal handler only
-        # ever sees supplier notes, an external contractor only ever sees
-        # Mimer notes.
-        is_external = ExternalContractorService(self.env).is_external_contractor()
-        indicator_field = (
-            "has_unread_internal_dialog" if is_external else "has_unread_supplier_dialog"
-        )
         unread_res_ids = set(
             messages.filtered(lambda m: m.id in unread_ids).mapped("res_id")
         )
         for record in self:
             if record.id in unread_res_ids:
-                record[indicator_field] = True
+                record.has_unread_internal_dialog = True
 
     def message_post(self, **kwargs):
         message = super().message_post(**kwargs)
@@ -689,6 +724,22 @@ class OneCoreMaintenanceRequest(
                 message.date > self.last_customer_message_at
             ):
                 self.sudo().write({"last_customer_message_at": message.date})
+        elif self._supplier_dialog_notes(message):
+            # sudo(): write() takes this stamp from the superuser only.
+            record = self.sudo()
+            # Server time, never message.date: the poster can send any date.
+            # A backdated one would land before the acknowledgement and pass
+            # as read; one ahead of now could not be acknowledged.
+            stamp = fields.Datetime.now()
+            # Datetimes are kept to the second: a note in the same second as
+            # the acknowledgement is taken to have arrived after it.
+            if stamp == record.supplier_dialog_ack_at:
+                stamp += timedelta(seconds=1)
+            # Only ever advance the stamp, as above.
+            if not record.last_supplier_message_at or (
+                stamp > record.last_supplier_message_at
+            ):
+                record.write({"last_supplier_message_at": stamp})
         return message
 
     def _get_allowed_message_params(self):
@@ -706,22 +757,17 @@ class OneCoreMaintenanceRequest(
         }
 
     @api.model
-    def _dialog_unread_message_ids(self, messages):
-        """Return the ids of ``messages`` that are unread dialog notes for the
-        side the current user belongs to (Mimer handlers vs external
-        contractors).
+    def _supplier_dialog_notes(self, messages, by_supplier=True):
+        """Return the dialog notes among ``messages`` written by an external
+        contractor (``by_supplier=False``: written by Mimer instead).
 
-        A message counts when it is a log note (``mail.mt_note`` comment) on a
+        A dialog note is a log note (``mail.mt_note`` comment) on a
         maintenance.request that its author flagged with
-        ``informs_opposite_party``, authored by the *opposite* side, and posted
-        after that side last acknowledged the dialog. Acknowledgement is a
-        single per-side timestamp on the request, so one staffer marking it
-        read clears it for everyone on their side. The current user only selects
-        which side's view to compute; this is not per-user read state. Shared
-        by ``_compute_dialog_indicators`` and
-        ``mail.message._compute_is_dialog_unread_for_side`` so the rules live
-        in exactly one place.
+        ``informs_opposite_party``. Independent of the current user: shared by
+        message_post, _dialog_unread_message_ids and the upgrade backfill.
+        Archived contractors still count as contractors.
         """
+        no_notes = self.env["mail.message"]
         # Cheap structural pre-filter before any ref lookups. Only notes the
         # author flagged "inform the opposite party" count.
         candidates = messages.filtered(
@@ -732,7 +778,7 @@ class OneCoreMaintenanceRequest(
             and m.informs_opposite_party
         )
         if not candidates:
-            return set()
+            return no_notes
 
         external_group = self.env.ref(
             "onecore_maintenance_extension.group_external_contractor",
@@ -740,40 +786,60 @@ class OneCoreMaintenanceRequest(
         )
         note_subtype = self.env.ref("mail.mt_note", raise_if_not_found=False)
         if not external_group or not note_subtype:
-            return set()
+            return no_notes
 
         candidates = candidates.filtered(lambda m: m.subtype_id.id == note_subtype.id)
         if not candidates:
+            return no_notes
+
+        # Classify message authors as external. sudo() so correctness does not
+        # depend on whether the requesting user may read other users' groups.
+        external_users = (
+            self.env["res.users"]
+            .sudo()
+            .with_context(active_test=False)
+            .search(
+                [
+                    ("partner_id", "in", candidates.author_id.ids),
+                    ("all_group_ids", "in", external_group.id),
+                ]
+            )
+        )
+        external_partner_ids = set(external_users.partner_id.ids)
+        return candidates.filtered(
+            lambda m: (m.author_id.id in external_partner_ids) == by_supplier
+        )
+
+    @api.model
+    def _dialog_unread_message_ids(self, messages):
+        """Return the ids of ``messages`` that are unread dialog notes for the
+        side the current user belongs to (Mimer handlers vs external
+        contractors).
+
+        A message counts when it is a dialog note (see
+        ``_supplier_dialog_notes``) authored by the *opposite* side, and posted
+        after that side last acknowledged the dialog. Acknowledgement is a
+        single per-side timestamp on the request, so one staffer marking it
+        read clears it for everyone on their side. The current user only selects
+        which side's view to compute; this is not per-user read state. Shared
+        by ``_compute_dialog_indicators`` and
+        ``mail.message._compute_is_dialog_unread_for_side`` so the rules live
+        in exactly one place.
+        """
+        is_external = ExternalContractorService(self.env).is_external_contractor()
+        # Only the opposite party's notes count.
+        candidates = self._supplier_dialog_notes(messages, by_supplier=not is_external)
+        if not candidates:
             return set()
 
-        is_external = ExternalContractorService(self.env).is_external_contractor()
         ack_field = "internal_dialog_ack_at" if is_external else "supplier_dialog_ack_at"
 
         # Per-request acknowledgement timestamp.
         request_ids = list(set(candidates.mapped("res_id")))
         ack_by_request = {req.id: req[ack_field] for req in self.browse(request_ids)}
 
-        # Classify message authors as external. sudo() so correctness does not
-        # depend on whether the requesting user may read other users' groups.
-        author_partner_ids = list(set(candidates.mapped("author_id").ids))
-        external_users = (
-            self.env["res.users"]
-            .sudo()
-            .search(
-                [
-                    ("partner_id", "in", author_partner_ids),
-                    ("all_group_ids", "in", external_group.id),
-                ]
-            )
-        )
-        external_partner_ids = set(external_users.mapped("partner_id").ids)
-
         unread_ids = set()
         for message in candidates:
-            author_is_external = message.author_id.id in external_partner_ids
-            # Only the opposite party's notes count.
-            if is_external == author_is_external:
-                continue
             ack_at = ack_by_request.get(message.res_id)
             # Second-resolution edge: a note posted in the same second as the
             # acknowledgement is treated as read (<=). A sub-second race between
@@ -825,6 +891,15 @@ class OneCoreMaintenanceRequest(
             ack = record.customer_message_ack_at
             record.customer_message_unread = bool(latest) and (not ack or latest > ack)
 
+    @api.depends("last_supplier_message_at", "supplier_dialog_ack_at")
+    def _compute_supplier_message_unread(self):
+        # Same rule as customer_message_unread, acknowledged by Mimer's side
+        # of the dialog only.
+        for record in self:
+            latest = record.last_supplier_message_at
+            ack = record.supplier_dialog_ack_at
+            record.supplier_message_unread = bool(latest) and (not ack or latest > ack)
+
     @api.depends("customer_message_unread")
     def _compute_has_unread_customer_message(self):
         # Non-stored mirror of the stored boolean — kept as a separate field
@@ -854,11 +929,13 @@ class OneCoreMaintenanceRequest(
         the highlight for the whole side.
         """
         self.ensure_one()
+        self.check_access("write")
         now = fields.Datetime.now()
         if ExternalContractorService(self.env).is_external_contractor():
             self.internal_dialog_ack_at = now
         else:
-            self.supplier_dialog_ack_at = now
+            # sudo(): write() takes this stamp from the superuser only.
+            self.sudo().supplier_dialog_ack_at = now
         # Non-stored computed fields don't invalidate automatically when the
         # stored ack field is written — force a recompute so the chatter button
         # and the kanban chip re-evaluate immediately.
@@ -1720,11 +1797,32 @@ class OneCoreMaintenanceRequest(
                     }
                 )
 
+        if not self.env.su:
+            maintenance_requests._reset_server_set_supplier_fields()
+
         # Note: The parent's create() method calls activity_update(), which we've
         # overridden to suppress all automatic maintenance activity creation
         return maintenance_requests
 
+    def _reset_server_set_supplier_fields(self):
+        """Clear supplier stamps a client put on new requests, through the
+        values, a ``default_*`` context key or a stored user default."""
+        forged = self.sudo().filtered(
+            lambda r: any(r[name] for name in SERVER_SET_SUPPLIER_FIELDS)
+        )
+        if forged:
+            forged.write(dict.fromkeys(SERVER_SET_SUPPLIER_FIELDS, False))
+
     def write(self, vals):
+        if not self.env.su:
+            # The server alone says when a supplier wrote and when Mimer read
+            # it; readonly=True does not stop a write over RPC.
+            vals = {
+                name: value
+                for name, value in vals.items()
+                if name not in SERVER_SET_SUPPLIER_FIELDS
+            }
+
         # Check if we're in the initial creation phase, or if the caller writes a
         # group of fields as one logical change and posts its own summary note
         # (the backfill wizard) — one message_post per write is slow and noisy.
