@@ -174,7 +174,7 @@
                            context="{'request_bucket': 'supplier_message'}"
                            class="o_team_card_link d-flex align-items-center gap-2 text-reset mb-1">
                             <span class="fw-bold text-end" style="min-width: 3ch"><field name="supplier_message_request_count"/></span>
-                            <span class="mimer-badge mimer-badge-orange mb-0 py-0">Meddelande från leverantör</span>
+                            <span class="mimer-badge mimer-badge-orange mb-0 py-0 text-wrap text-start">Meddelande från leverantör</span>
                         </a>
                         <a t-if="record.overdue_request_count.raw_value > 0"
                            name="action_open_queue_requests" type="object"
@@ -216,7 +216,7 @@
                            context="{'request_bucket': 'supplier_message'}"
                            class="o_team_card_link d-flex align-items-center gap-2 text-reset mb-1">
                             <span class="fw-bold text-end" style="min-width: 3ch"><field name="ordered_supplier_message_count"/></span>
-                            <span class="mimer-badge mimer-badge-orange mb-0 py-0">Meddelande från leverantör</span>
+                            <span class="mimer-badge mimer-badge-orange mb-0 py-0 text-wrap text-start">Meddelande från leverantör</span>
                         </a>
                         <a t-if="record.ordered_overdue_count.raw_value > 0"
                            name="action_open_ordered_requests" type="object"
