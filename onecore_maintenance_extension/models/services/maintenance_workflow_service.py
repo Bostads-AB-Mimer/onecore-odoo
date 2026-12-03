@@ -261,6 +261,10 @@ class FieldChangeTracker:
         "estate",
         "rental_property_address",
         "rental_property_estate",
+        # Stamped by message_post from a contractor's flagged note, which is
+        # already in the chatter
+        "last_supplier_message_at",
+        "supplier_message_unread",
     }
 
     def __init__(self, env):
