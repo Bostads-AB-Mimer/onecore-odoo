@@ -727,9 +727,10 @@ class OneCoreMaintenanceRequest(
         elif self._supplier_dialog_notes(message):
             # sudo(): write() takes this stamp from the superuser only.
             record = self.sudo()
-            # The poster can send any date, and a stamp ahead of now could
-            # not be acknowledged.
-            stamp = min(message.date, fields.Datetime.now())
+            # Server time, never message.date: the poster can send any date.
+            # A backdated one would land before the acknowledgement and pass
+            # as read; one ahead of now could not be acknowledged.
+            stamp = fields.Datetime.now()
             # Datetimes are kept to the second: a note in the same second as
             # the acknowledgement is taken to have arrived after it.
             if stamp == record.supplier_dialog_ack_at:

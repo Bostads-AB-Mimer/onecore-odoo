@@ -1,5 +1,6 @@
 """Tests for the bidirectional log-note dialog indicator (orange chip)."""
 from datetime import datetime, timedelta
+from unittest.mock import patch
 
 from odoo import fields
 from odoo.addons.mail.tools.discuss import Store
@@ -119,9 +120,6 @@ class TestDialogIndicator(TransactionCase):
         # one second later so the test does not depend on execution speed.
         later = self.request.supplier_dialog_ack_at + timedelta(seconds=1)
         new_note.sudo().write({"date": later})
-        # Mimer's chip reads the stored stamp, which message_post took from the
-        # note's original date; move it along with the note.
-        self.request.sudo().write({"last_supplier_message_at": later})
         record = self._refresh(self.internal_user)
         self.assertTrue(record.has_unread_supplier_dialog)
 
@@ -282,10 +280,19 @@ class TestSupplierMessageUnread(SupplierMessageCase):
         record.invalidate_recordset()
         return record
 
+    def _post_note_at(self, server_time, **kwargs):
+        """Post a contractor note while the server clock reads server_time."""
+        with patch.object(fields.Datetime, "now", return_value=server_time):
+            return self._post_note(self.external_user, **kwargs)
+
     def test_flagged_contractor_note_stamps_and_flags(self):
-        note = self._post_note(self.external_user)
+        before = fields.Datetime.now()
+        self._post_note(self.external_user)
+        after = fields.Datetime.now()
+
         record = self._refresh(self.internal_user)
-        self.assertEqual(record.last_supplier_message_at, note.date)
+        self.assertGreaterEqual(record.last_supplier_message_at, before)
+        self.assertLessEqual(record.last_supplier_message_at, after)
         self.assertTrue(record.supplier_message_unread)
 
     def test_unflagged_contractor_note_does_not_flag(self):
@@ -315,10 +322,10 @@ class TestSupplierMessageUnread(SupplierMessageCase):
         )
         followed.message_subscribe(partner_ids=self.external_user.partner_id.ids)
 
-        note = self._post_note(self.external_user, request=followed)
+        self._post_note(self.external_user, request=followed)
 
         followed.invalidate_recordset()
-        self.assertEqual(followed.last_supplier_message_at, note.date)
+        self.assertTrue(followed.last_supplier_message_at)
         self.assertTrue(followed.supplier_message_unread)
 
     def test_internal_ack_clears_flag_and_chip(self):
@@ -338,12 +345,25 @@ class TestSupplierMessageUnread(SupplierMessageCase):
     def test_later_note_flags_again(self):
         self._post_note(self.external_user)
         self._refresh(self.internal_user).action_acknowledge_dialog()
-        later = self.request.supplier_dialog_ack_at + timedelta(seconds=1)
+        acked_at = self.request.supplier_dialog_ack_at
 
-        self._post_note(self.external_user, date=later)
+        self._post_note(self.external_user)
 
         record = self._refresh(self.internal_user)
-        self.assertEqual(record.last_supplier_message_at, later)
+        self.assertGreater(record.last_supplier_message_at, acked_at)
+        self.assertTrue(record.supplier_message_unread)
+        self.assertTrue(record.has_unread_supplier_dialog)
+
+    def test_note_backdated_before_the_ack_still_flags(self):
+        """The poster picks the note's date; the stamp must not follow it."""
+        self._post_note(self.external_user)
+        self._refresh(self.internal_user).action_acknowledge_dialog()
+        acked_at = self.request.supplier_dialog_ack_at
+
+        self._post_note(self.external_user, date=acked_at - timedelta(days=1))
+
+        record = self._refresh(self.internal_user)
+        self.assertGreater(record.last_supplier_message_at, acked_at)
         self.assertTrue(record.supplier_message_unread)
         self.assertTrue(record.has_unread_supplier_dialog)
 
@@ -360,15 +380,12 @@ class TestSupplierMessageUnread(SupplierMessageCase):
         record.action_acknowledge_dialog()
         self.assertFalse(self._refresh(self.internal_user).supplier_message_unread)
 
-    def test_note_in_the_same_second_as_the_ack_flags_but_an_earlier_one_not(self):
+    def test_note_in_the_same_second_as_the_ack_flags(self):
         acked_at = datetime(2026, 10, 1, 8, 0, 0)
-        self._post_note(self.external_user, date=acked_at - timedelta(hours=2))
+        self._post_note_at(acked_at - timedelta(hours=2))
         self.request.supplier_dialog_ack_at = acked_at
 
-        self._post_note(self.external_user, date=acked_at - timedelta(hours=1))
-        self.assertFalse(self._refresh(self.internal_user).supplier_message_unread)
-
-        self._post_note(self.external_user, date=acked_at)
+        self._post_note_at(acked_at)
 
         record = self._refresh(self.internal_user)
         self.assertEqual(
@@ -376,11 +393,14 @@ class TestSupplierMessageUnread(SupplierMessageCase):
         )
         self.assertTrue(record.supplier_message_unread)
 
-    def test_older_note_does_not_move_the_stamp_back(self):
-        first = self._post_note(self.external_user)
-        self._post_note(self.external_user, date=first.date - timedelta(days=1))
+    def test_clock_moving_back_does_not_move_the_stamp_back(self):
+        first_at = datetime(2026, 10, 1, 8, 0, 0)
+        self._post_note_at(first_at)
+
+        self._post_note_at(first_at - timedelta(days=1))
+
         record = self._refresh(self.internal_user)
-        self.assertEqual(record.last_supplier_message_at, first.date)
+        self.assertEqual(record.last_supplier_message_at, first_at)
 
     def test_deleted_note_keeps_chip_and_flag_until_acked(self):
         note = self._post_note(self.external_user)
@@ -404,7 +424,7 @@ class TestSupplierMessageUnread(SupplierMessageCase):
         note = self._post_note(self.external_user, request=request)
 
         request.invalidate_recordset()
-        self.assertEqual(request.last_supplier_message_at, note.date)
+        self.assertTrue(request.last_supplier_message_at)
         self.assertEqual(
             request.message_ids.filtered(lambda m: m.id not in before),
             note,
@@ -438,7 +458,9 @@ class TestSupplierStampClientValues(SupplierMessageCase):
         )
 
     def _write_forged_values(self, user):
-        self._post_note(self.external_user, date=self.NOTE_DATE)
+        # The stamp is the server's time at posting; pin it to compare below.
+        with patch.object(fields.Datetime, "now", return_value=self.NOTE_DATE):
+            self._post_note(self.external_user)
         record = self.env["maintenance.request"].with_user(user).browse(self.request.id)
 
         record.write(dict(self.FORGED, name="Renamed by client"))
@@ -560,6 +582,16 @@ class TestSupplierMessageOrdering(SupplierMessageCase):
         self.request.with_user(self.internal_user).action_acknowledge_dialog()
 
         self.assertEqual(self._searched(self.internal_user), self.date_order)
+
+    def test_note_backdated_before_the_ack_is_promoted_again(self):
+        self._post_note(self.external_user)
+        self.request.with_user(self.internal_user).action_acknowledge_dialog()
+        self.assertEqual(self._searched(self.internal_user), self.date_order)
+        backdated = self.request.supplier_dialog_ack_at - timedelta(days=1)
+
+        self._post_note(self.external_user, date=backdated)
+
+        self.assertEqual(self._searched(self.internal_user), self.promoted)
 
     def test_internal_grouped_view_promotes_it(self):
         self._post_note(self.external_user)
