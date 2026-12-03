@@ -9,6 +9,7 @@ from ..utils.test_utils import (
     create_external_contractor_user,
     create_internal_user,
     create_maintenance_request,
+    create_legacy_request_without_place,
     create_maintenance_team,
     create_maintenance_unit,
     create_property,
@@ -146,7 +147,7 @@ class TestBackfillWizard(TransactionCase):
         )
 
     def test_object_lookup_attaches_object_lease_tenant(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self._onecore_returns([RES_LEASE], residence=RESIDENCE)
         wiz = self._wizard(request, "rental_object")
         wiz.lookup_value = "216-034-03-0101"
@@ -167,7 +168,7 @@ class TestBackfillWizard(TransactionCase):
         self.assertEqual(reloaded.contact_code, "P005468")
 
     def test_tenant_lookup_attaches_object_lease_tenant(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self._onecore_returns([RES_LEASE], residence=RESIDENCE)
         wiz = self._wizard(request, "tenant")
         wiz.lookup_value = "P005468"
@@ -184,7 +185,7 @@ class TestBackfillWizard(TransactionCase):
         self.assertEqual(reloaded.space_caption, "Lägenhet")
 
     def test_vacant_object_attaches_object_only(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self._onecore_returns([], residence=RESIDENCE)
         wiz = self._wizard(request, "rental_object")
         wiz.lookup_value = "216-034-03-0101"
@@ -206,7 +207,7 @@ class TestBackfillWizard(TransactionCase):
     def test_new_tenant_attach_pauses_for_hide_confirmation(self):
         # MIM-1953 follow-up: attaching a first tenant is asked about, not
         # decided silently - action_confirm must not close the dialog yet.
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self._onecore_returns([RES_LEASE], residence=RESIDENCE)
         wiz = self._wizard(request, "tenant")
         wiz.lookup_value = "P005468"
@@ -224,7 +225,7 @@ class TestBackfillWizard(TransactionCase):
         self.assertFalse(reloaded.recently_added_tenant)
 
     def test_confirm_hide_yes_hides_from_my_pages(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self._onecore_returns([RES_LEASE], residence=RESIDENCE)
         wiz = self._wizard(request, "tenant")
         wiz.lookup_value = "P005468"
@@ -242,7 +243,7 @@ class TestBackfillWizard(TransactionCase):
     def test_confirm_no_hide_still_flags_new_customer_badge(self):
         # Declining to hide still marks the internal "new customer" badge -
         # that staff notification is orthogonal to Mina sidor visibility.
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self._onecore_returns([RES_LEASE], residence=RESIDENCE)
         wiz = self._wizard(request, "tenant")
         wiz.lookup_value = "P005468"
@@ -261,7 +262,7 @@ class TestBackfillWizard(TransactionCase):
         # Regression: hide-from-Mina-sidor from an earlier attach cycle must
         # not linger and silently override a fresh "Nej" answer once the
         # tenant is removed and a new one attached.
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self._onecore_returns([RES_LEASE], residence=RESIDENCE)
         wiz1 = self._wizard(request, "tenant")
         wiz1.lookup_value = "P005468"
@@ -293,7 +294,7 @@ class TestBackfillWizard(TransactionCase):
         # on a vacant apartment) must not become visible on Mina sidor to
         # whoever moves in later, once the wizard attaches them and the user
         # confirms hiding it.
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self.assertFalse(request.hidden_from_my_pages)
         self._onecore_returns([RES_LEASE], residence=RESIDENCE)
         wiz = self._wizard(request, "tenant")
@@ -313,7 +314,7 @@ class TestBackfillWizard(TransactionCase):
         # Correcting/replacing a tenant that was already on the request is not
         # "a new customer showed up" - only a genuine no-tenant -> tenant
         # transition should ask about / auto-hide the case.
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self._onecore_returns([RES_LEASE], residence=RESIDENCE)
         wiz1 = self._wizard(request, "tenant")
         wiz1.lookup_value = "P005468"
@@ -340,7 +341,7 @@ class TestBackfillWizard(TransactionCase):
     def test_vacant_object_over_contract_clears_stale_lease_tenant(self):
         # Regression: attaching a vacant object on top of an existing contract must
         # not leave the old lease + tenant dangling (they mismatch the new object).
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self._onecore_returns([RES_LEASE], residence=RESIDENCE)
         wiz1 = self._wizard(request, "rental_object")
         wiz1.lookup_value = "216-034-03-0101"
@@ -373,7 +374,7 @@ class TestBackfillWizard(TransactionCase):
         # Realigning the request from Lägenhet to Bilplats is exactly the kind of
         # change a handler needs to see afterwards. Change tracking is suppressed
         # during the attach, so the summary note has to carry it.
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self._onecore_returns([PARK_LEASE], parking=PARKING)
         wiz = self._wizard(request, "rental_object")
         wiz.lookup_value = "216-704-00-0034"
@@ -392,7 +393,7 @@ class TestBackfillWizard(TransactionCase):
         # still referencing it). That aborts the transaction, so merely logging the
         # error is not enough: the rest of the confirm — reconciling the remaining
         # records and posting the chatter note — must still go through.
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self._onecore_returns([RES_LEASE], residence=RESIDENCE)
         wiz1 = self._wizard(request, "rental_object")
         wiz1.lookup_value = "216-034-03-0101"
@@ -432,7 +433,7 @@ class TestBackfillWizard(TransactionCase):
             RecordManagementService,
         )
 
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self._onecore_returns([], residence=RESIDENCE)
         wiz = self._wizard(request, "rental_object")
         wiz.lookup_value = "216-034-03-0101"
@@ -451,7 +452,7 @@ class TestBackfillWizard(TransactionCase):
     def test_cosigned_lease_attaches_searched_tenant(self):
         # Regression: searching the co-signer's kundnummer must attach that person,
         # not the lease's primary tenant.
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self._onecore_returns([CO_SIGNED_LEASE], residence=RESIDENCE)
         wiz = self._wizard(request, "tenant")
         wiz.lookup_value = "P009999"  # the co-signer, not the primary tenant
@@ -467,7 +468,7 @@ class TestBackfillWizard(TransactionCase):
     def test_contract_without_tenant_clears_previous_tenant(self):
         # Regression: switching to a contract that has no tenants must clear the old
         # tenant rather than leaving it attached.
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self._onecore_returns([RES_LEASE], residence=RESIDENCE)
         wiz1 = self._wizard(request, "rental_object")
         wiz1.lookup_value = "216-034-03-0101"
@@ -494,7 +495,7 @@ class TestBackfillWizard(TransactionCase):
         )
 
     def test_kundnummer_shows_all_types_and_switching_realigns_space(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self._onecore_returns(
             [RES_LEASE, PARK_LEASE], residence=RESIDENCE, parking=PARKING
         )
@@ -537,7 +538,7 @@ class TestBackfillWizard(TransactionCase):
     def test_object_lookup_resolves_other_type_and_switches_space(self):
         # Request is a Bilplats, but the pasted objektnummer is a residence: it
         # should resolve as a residence and realign the request to Lägenhet.
-        request = create_maintenance_request(self.env, space_caption="Bilplats")
+        request = create_legacy_request_without_place(self.env, space_caption="Bilplats")
         self._onecore_returns([RES_LEASE], residence=RESIDENCE)
         wiz = self._wizard(request, "rental_object")
         wiz.lookup_value = "216-034-03-0101"
@@ -552,7 +553,7 @@ class TestBackfillWizard(TransactionCase):
         self.assertFalse(reloaded.parking_space_id)
 
     def test_replace_deletes_previous(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self._onecore_returns([RES_LEASE], residence=RESIDENCE)
         wiz1 = self._wizard(request, "rental_object")
         wiz1.lookup_value = "216-034-03-0101"
@@ -580,7 +581,7 @@ class TestBackfillWizard(TransactionCase):
         )
 
     def test_not_found_raises(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self.fake_api.fetch_leases_unfiltered.return_value = []
         self.fake_api.fetch_residence.return_value = None
         self.fake_api.fetch_parking_space.return_value = None
@@ -593,7 +594,7 @@ class TestBackfillWizard(TransactionCase):
         self.assertIn("Inget hyresobjekt hittades", str(caught.exception))
 
     def test_failed_lookup_reports_outage_not_wrong_number(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self.fake_api.fetch_leases_unfiltered.side_effect = ConnectionError("boom")
         wiz = self._wizard(request, "rental_object")
         wiz.lookup_value = "216-034-03-0101"
@@ -605,7 +606,7 @@ class TestBackfillWizard(TransactionCase):
     def test_attach_posts_one_summary_note(self):
         # The attach writes half a dozen fields; the user should get a single
         # chatter entry for it, not one per write.
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self._onecore_returns([RES_LEASE], residence=RESIDENCE)
         before = len(request.message_ids)
         wiz = self._wizard(request, "rental_object")
@@ -625,7 +626,7 @@ class TestBackfillWizard(TransactionCase):
         # property, on create and on the option onchange. The wizard swaps that
         # object on an already-saved ärende, where neither runs — so without an
         # explicit refresh the snapshot keeps describing the previous object.
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         request.sudo().write(
             {"cost_center_code": "GAMMAL", "cost_center_name": "Gammalt distrikt"}
         )
@@ -653,7 +654,7 @@ class TestBackfillWizard(TransactionCase):
     def test_attach_survives_a_failed_district_refresh(self):
         # The refresh is best-effort: OneCore being unreachable must not undo the
         # attach the user just confirmed.
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self._onecore_returns([RES_LEASE], residence=RESIDENCE)
         wiz = self._wizard(request, "rental_object")
         wiz.lookup_value = "216-034-03-0101"
@@ -672,7 +673,7 @@ class TestBackfillWizard(TransactionCase):
         self.assertTrue(reloaded.lease_id)
 
     def test_empty_value_raises(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         wiz = self._wizard(request, "tenant")
         wiz.lookup_value = "   "
         with self.assertRaises(UserError):
@@ -683,7 +684,7 @@ class TestBackfillWizard(TransactionCase):
         # an object kind. It is attached on its own, but the ärende must NOT be
         # flagged manually tomställd: that flag is permanent and would suppress the
         # tenant refetch for an object that is in fact let.
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self._onecore_returns(
             [dict(RES_LEASE, type="Korttidskontrakt")], residence=RESIDENCE
         )
@@ -703,7 +704,7 @@ class TestBackfillWizard(TransactionCase):
     def test_option_belonging_to_another_user_is_refused(self):
         # The option models have no record rule, only a group-level ACL, so the id
         # posted from the dialog has to be checked against its owner.
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self._onecore_returns([RES_LEASE], residence=RESIDENCE)
         wiz = self._wizard(request, "rental_object")
         wiz.lookup_value = "216-034-03-0101"
@@ -716,7 +717,7 @@ class TestBackfillWizard(TransactionCase):
     def test_auth_failure_reports_outage_not_wrong_number(self):
         # CoreApi authenticates in its constructor, so on a cold token cache an
         # outage hits before the lookup starts — and must still read as an outage.
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         wiz = self._wizard(request, "rental_object")
         wiz.lookup_value = "216-034-03-0101"
         with patch.object(
@@ -732,7 +733,7 @@ class TestBackfillWizard(TransactionCase):
         # realigns Utrymme to the object's type.
         for space in ("Övrigt", "Tvättstuga"):
             with self.subTest(space=space):
-                request = create_maintenance_request(self.env, space_caption=space)
+                request = create_legacy_request_without_place(self.env, space_caption=space)
                 self._onecore_returns([RES_LEASE], residence=RESIDENCE)
                 wiz = self._wizard(request, "rental_object")
                 wiz.lookup_value = "216-034-03-0101"
@@ -772,7 +773,7 @@ class TestBackfillWizard(TransactionCase):
                 )
 
     def test_preview_is_silent_when_the_space_stays(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self._onecore_returns([RES_LEASE], residence=RESIDENCE)
         wiz = self._wizard(request, "rental_object")
         wiz.lookup_value = "216-034-03-0101"
@@ -782,7 +783,7 @@ class TestBackfillWizard(TransactionCase):
         self.assertFalse(wiz.space_change)
 
     def test_preview_space_change_follows_the_chosen_contract(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self._onecore_returns(
             [RES_LEASE, PARK_LEASE], residence=RESIDENCE, parking=PARKING
         )
@@ -804,7 +805,7 @@ class TestBackfillWizard(TransactionCase):
             self.assertFalse(form.space_change)
 
     def test_preview_announces_the_space_change_for_a_vacant_object(self):
-        request = create_maintenance_request(self.env, space_caption="Tvättstuga")
+        request = create_legacy_request_without_place(self.env, space_caption="Tvättstuga")
         self._onecore_returns([], residence=RESIDENCE)
         wiz = self._wizard(request, "rental_object")
         wiz.lookup_value = "216-034-03-0101"
@@ -858,7 +859,7 @@ class TestBackfillWizard(TransactionCase):
         ]
         for space, kind, value, leases, pick in cases:
             with self.subTest(space=space, kind=kind, pick=pick):
-                request = create_maintenance_request(self.env, space_caption=space)
+                request = create_legacy_request_without_place(self.env, space_caption=space)
                 self._onecore_returns(leases, residence=RESIDENCE, parking=PARKING)
                 wiz = self._wizard(request, kind)
                 wiz.lookup_value = value
@@ -963,7 +964,7 @@ class TestBackfillWizard(TransactionCase):
         for space, link, expected in cases:
             label = link.__name__ if link else "empty"
             with self.subTest(space=space, request=label):
-                request = create_maintenance_request(self.env, space_caption=space)
+                request = create_legacy_request_without_place(self.env, space_caption=space)
                 if link:
                     link(request)
                 self.assertEqual(

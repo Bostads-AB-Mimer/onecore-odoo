@@ -367,7 +367,7 @@
                                         class="btn btn-link p-0 o-section-edit-btn"
                                         title="Ta bort hyresobjekt"
                                         confirm="Ta bort hyresobjektet från ärendet? Detta kan inte ångras."
-                                        invisible="not create_date or user_is_external_contractor or space_caption not in ('Lägenhet', 'Bilplats', 'Lokal') or (not rental_property_id and not parking_space_id and not facility_id)">
+                                        invisible="not create_date or user_is_external_contractor or space_caption not in ('Lägenhet', 'Bilplats', 'Lokal') or not can_remove_rental_object">
                                         <i class="fa fa-trash" />
                                     </button>
                                 </div>
@@ -379,6 +379,7 @@
                                     <!-- MIM-1840: the remove-object trash reads rental_property_id
                                          (parking_space_id / facility_id are already in this view) -->
                                     <field name="rental_property_id" invisible="1" />
+                                    <field name="can_remove_rental_object" invisible="1" />
                                     <!-- The add object/tenant pens read these. Readonly, so
                                          saving a new ärende does not send them: the onchange
                                          fills them with search-option ids, and create()

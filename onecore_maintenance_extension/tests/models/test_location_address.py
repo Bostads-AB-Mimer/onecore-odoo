@@ -20,6 +20,7 @@ from ..utils.test_utils import (
     create_facility_option,
     create_internal_user,
     create_maintenance_request,
+    create_legacy_request_without_place,
     create_parking_space,
     create_parking_space_option,
     create_property,
@@ -349,7 +350,7 @@ class TestLocationAddressSkipsSnapshotNames(TransactionCase):
     handler is not an address."""
 
     def test_facility_placeholder_falls_back_to_property(self):
-        request = create_maintenance_request(self.env, space_caption="Lokal")
+        request = create_legacy_request_without_place(self.env, space_caption="Lokal")
         facility = create_facility(
             self.env,
             maintenance_request_id=request.id,
@@ -365,7 +366,7 @@ class TestLocationAddressSkipsSnapshotNames(TransactionCase):
         self.assertEqual(request.estate, "LOKALEN 8")
 
     def test_parking_space_without_address_falls_back(self):
-        request = create_maintenance_request(self.env, space_caption="Bilplats")
+        request = create_legacy_request_without_place(self.env, space_caption="Bilplats")
         parking = create_parking_space(
             self.env,
             maintenance_request_id=request.id,
@@ -380,7 +381,7 @@ class TestLocationAddressSkipsSnapshotNames(TransactionCase):
         self.assertEqual(request.estate, "PARKEN 9")
 
     def test_unnamed_facility_falls_back_to_its_building_name(self):
-        request = create_maintenance_request(self.env, space_caption="Lokal")
+        request = create_legacy_request_without_place(self.env, space_caption="Lokal")
         facility = create_facility(
             self.env,
             maintenance_request_id=request.id,
@@ -393,7 +394,7 @@ class TestLocationAddressSkipsSnapshotNames(TransactionCase):
         self.assertEqual(request.estate, "LOKALHUSET 10")
 
     def test_parking_space_without_address_or_building_shows_its_estate(self):
-        request = create_maintenance_request(self.env, space_caption="Bilplats")
+        request = create_legacy_request_without_place(self.env, space_caption="Bilplats")
         parking = create_parking_space(
             self.env,
             maintenance_request_id=request.id,

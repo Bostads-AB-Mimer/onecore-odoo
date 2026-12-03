@@ -4,8 +4,6 @@ from unittest.mock import patch
 
 from faker import Faker
 from .fake_providers import MaintenanceProvider, ComponentProvider
-from ...models.constants import LOCATION_LINK_FIELDS
-from ...models.services.record_management_service import RecordManagementService
 
 
 def setup_faker():
@@ -138,6 +136,10 @@ def create_maintenance_team(env, **kwargs):
 def create_maintenance_request(env, **kwargs):
     """Create a maintenance request with minimal required fields.
 
+    The default Utrymme is Övrigt, which needs no place. A request on a Utrymme
+    that needs a place must send one (a location link or a ``*_option_id``);
+    use ``create_legacy_request_without_place`` for an older ärende without one.
+
     Args:
         env: Odoo environment
         **kwargs: Additional fields to override defaults (e.g., name="Fix broken door")
@@ -152,43 +154,25 @@ def create_maintenance_request(env, **kwargs):
         "maintenance_request_category_id": env.ref(
             "onecore_maintenance_extension.category_1"
         ).id,
-        "space_caption": fake.space_caption(),
+        "space_caption": "Övrigt",
         "priority_expanded": "7",
     }
     defaults.update(kwargs)
-    space_caption = defaults["space_caption"]
-    if not RecordManagementService.requires_place(space_caption) or _sends_a_place(
-        defaults
-    ):
-        return env["maintenance.request"].create(defaults)
-    # A new ärende on a Utrymme that needs a place can't be saved without one.
-    # Tests that only need an existing ärende on that Utrymme (a legacy row)
-    # get one created on Övrigt and then moved to the requested Utrymme,
-    # without a "Utrymme: Övrigt → ..." change note in its chatter.
-    request = env["maintenance.request"].create(
-        {**defaults, "space_caption": "Övrigt"}
-    )
+    return env["maintenance.request"].create(defaults)
+
+
+def create_legacy_request_without_place(env, space_caption, **kwargs):
+    """Create an older-style ärende on ``space_caption`` that has no place.
+
+    A new ärende on a Utrymme that needs a place can't be saved without one, so
+    the ärende is created on Övrigt and then moved to ``space_caption`` without
+    a "Utrymme: Övrigt → ..." change note in its chatter.
+    """
+    request = create_maintenance_request(env, **{**kwargs, "space_caption": "Övrigt"})
     request.sudo().with_context(skip_change_tracking=True).write(
         {"space_caption": space_caption}
     )
     return request
-
-
-# The search options that become a location link on save.
-_PLACE_OPTION_FIELDS = (
-    "rental_property_option_id",
-    "parking_space_option_id",
-    "staircase_option_id",
-    "maintenance_unit_option_id",
-    "facility_option_id",
-    "building_option_id",
-    "property_option_id",
-)
-
-
-def _sends_a_place(vals):
-    """True when ``vals`` carry a location link or a location search option."""
-    return any(vals.get(field) for field in LOCATION_LINK_FIELDS + _PLACE_OPTION_FIELDS)
 
 
 def create_property_option(env, **kwargs):

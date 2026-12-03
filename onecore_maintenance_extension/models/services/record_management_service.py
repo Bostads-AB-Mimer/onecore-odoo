@@ -61,13 +61,31 @@ class RecordManagementService:
                     )
                 )
 
+    def check_copy_source(self, requests, default=None):
+        """Refuse to duplicate an ärende that needs a place and has none.
+        ``default`` may override the Utrymme the copy gets."""
+        space_override = (default or {}).get("space_caption")
+        for request in requests:
+            space = space_override or request.space_caption
+            if self.requires_place(space) and not self.has_place(request):
+                raise UserError(
+                    _(
+                        "Ärendet od-%(id)s saknar plats. Lägg till en plats på "
+                        "od-%(id)s innan du duplicerar.",
+                        id=request.id,
+                    )
+                )
+
     def _find_option(self, model, option_id, maintenance_request):
-        """The option row ``option_id`` of ``model``, or an empty recordset
-        and a warning when it no longer exists (a newer search replaced it)."""
-        option = self.env[model].search([("id", "=", option_id)])
+        """The current user's option row ``option_id`` of ``model``, or an
+        empty recordset and a warning when it is missing (a newer search
+        replaced it) or belongs to another user."""
+        option = self.env[model].search(
+            [("id", "=", option_id), ("user_id", "=", self.env.user.id)]
+        )
         if not option:
             _logger.warning(
-                "Option %s %s no longer exists; od-%s was saved without it",
+                "Option %s %s no longer exists; ignored for od-%s",
                 model,
                 option_id,
                 maintenance_request.id,
@@ -434,12 +452,15 @@ class RecordManagementService:
             request.write({field: False})
             self.unlink_record(old_record)
 
-    def _check_keeps_a_place(self, request):
-        """Refuse to remove the rental object when it is the last place on a
-        non-archived ärende whose Utrymme needs one. A maintenance unit counts
-        only on a Utrymme that is a maintenance unit (Tvättstuga, Miljöbod,
-        Lekplats); elsewhere it just serves the rental object."""
+    def can_remove_rental_object(self, request):
+        """True when a rental object is attached to ``request`` and removing
+        it would not take away the last place of a non-archived ärende whose
+        Utrymme needs one. A maintenance unit counts as a place only on a
+        Utrymme that is a maintenance unit (Tvättstuga, Miljöbod, Lekplats);
+        elsewhere it just serves the rental object."""
         object_fields = {route["record_field"] for route in all_routes()}
+        if not any(request[field] for field in object_fields):
+            return False
         unit_is_a_place = request.space_caption in core_api.MAINTENANCE_UNIT_TYPES
         other_places = [
             field
@@ -447,12 +468,18 @@ class RecordManagementService:
             if field not in object_fields
             and (unit_is_a_place or field != "maintenance_unit_id")
         ]
-        if (
-            request.archive
-            or not any(request[field] for field in object_fields)
+        return (
+            bool(request.archive)
             or not self.requires_place(request.space_caption)
             or any(request[field] for field in other_places)
-        ):
+        )
+
+    def _check_keeps_a_place(self, request):
+        """Refuse to remove the rental object when the helper says no."""
+        object_fields = {route["record_field"] for route in all_routes()}
+        if not any(request[field] for field in object_fields):
+            return
+        if self.can_remove_rental_object(request):
             return
         raise UserError(
             _(

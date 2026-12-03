@@ -18,6 +18,7 @@ from ..utils.test_utils import (
     create_external_contractor_user,
     create_internal_user,
     create_maintenance_request,
+    create_legacy_request_without_place,
 )
 from .services.test_management_area_service import (
     CORE_API_PATH,
@@ -89,7 +90,7 @@ class TestMaintenanceTimeReportWizard(ManagementAreaTestMixin, TransactionCase):
         self.assertEqual(wizard.step, "date")
 
     def test_open_uses_building_property_code(self):
-        request = create_maintenance_request(self.env, space_caption="Byggnad")
+        request = create_legacy_request_without_place(self.env, space_caption="Byggnad")
         building = create_building(
             self.env, maintenance_request_id=request.id, property_code="6601"
         )
@@ -324,7 +325,7 @@ class TestMaintenanceTimeReportWizard(ManagementAreaTestMixin, TransactionCase):
     # Request without property: search one up
     # ------------------------------------------------------------------
     def _wizard_without_property(self):
-        request = create_maintenance_request(self.env, space_caption="Fastighet")
+        request = create_legacy_request_without_place(self.env, space_caption="Fastighet")
         action = request.with_user(self.user).open_time_report_wizard()
         return self.env[action["res_model"]].with_user(self.user).browse(
             action["res_id"]

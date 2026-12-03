@@ -11,7 +11,7 @@ from ...models.services.direct_lookup_service import (
     DirectLookupService,
     LookupFailed,
 )
-from ..utils.test_utils import create_maintenance_request
+from ..utils.test_utils import create_maintenance_request, create_legacy_request_without_place
 
 
 def _http_error(status_code):
@@ -96,7 +96,7 @@ class TestLoadObjectContracts(TransactionCase):
         self.service = DirectLookupService(self.env, self.core_api)
 
     def test_returns_linked_object_lease_tenant(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self.core_api.fetch_leases_unfiltered.return_value = [RES_LEASE]
         self.core_api.fetch_residence.return_value = RESIDENCE
 
@@ -121,7 +121,7 @@ class TestLoadObjectContracts(TransactionCase):
         # The rental object route answers with the object's whole history and
         # status by name: a previous tenant's ended contract must not be
         # offered, and a Tenfast status keeps its own label.
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         ended = dict(RES_LEASE, leaseId="216-034-03-0101/01", status="Ended")
         pending = dict(
             RES_LEASE, leaseId="216-034-03-0101/02", status="PendingSignature"
@@ -144,7 +144,7 @@ class TestLoadObjectContracts(TransactionCase):
         self.assertEqual(leases.lease_status, 6)
 
     def test_object_fetched_once_for_several_contracts(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         upcoming = dict(RES_LEASE, leaseId="216-034-03-0101/02", status="Upcoming")
         self.core_api.fetch_leases_unfiltered.return_value = [RES_LEASE, upcoming]
         self.core_api.fetch_residence.return_value = RESIDENCE
@@ -155,7 +155,7 @@ class TestLoadObjectContracts(TransactionCase):
         self.core_api.fetch_residence.assert_called_once_with("216-034-03-0101")
 
     def test_vacant_object_returns_object_without_contract(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self.core_api.fetch_leases_unfiltered.return_value = []
         self.core_api.fetch_residence.return_value = RESIDENCE
         result = self.service.load_object_contracts(request, "216-034-03-0101")
@@ -163,7 +163,7 @@ class TestLoadObjectContracts(TransactionCase):
         self.assertEqual(result["object_option"].code, "RES-001")
 
     def test_vacant_parking_object_resolves_after_residence_miss(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self.core_api.fetch_leases_unfiltered.return_value = []
         self.core_api.fetch_residence.side_effect = _http_error(404)
         self.core_api.fetch_parking_space.return_value = PARKING
@@ -174,7 +174,7 @@ class TestLoadObjectContracts(TransactionCase):
         # A contract whose type we cannot map to an object kind is not evidence
         # that the objektnummer is wrong — the object itself may well exist, and
         # telling the user to check the number would be a dead end.
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self.core_api.fetch_leases_unfiltered.return_value = [
             dict(RES_LEASE, type="Korttidskontrakt")
         ]
@@ -189,7 +189,7 @@ class TestLoadObjectContracts(TransactionCase):
         # ...but it is not a vacancy either: OneCore did report a contract. The
         # caller has to tell the two apart, because only a real vacancy may flag
         # the ärende manually tomställd.
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self.core_api.fetch_leases_unfiltered.return_value = [
             dict(RES_LEASE, type="Korttidskontrakt")
         ]
@@ -200,7 +200,7 @@ class TestLoadObjectContracts(TransactionCase):
         self.assertTrue(result["unsupported_contract"])
 
     def test_object_without_any_contract_is_reported_as_vacant(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self.core_api.fetch_leases_unfiltered.return_value = []
         self.core_api.fetch_residence.return_value = RESIDENCE
 
@@ -209,7 +209,7 @@ class TestLoadObjectContracts(TransactionCase):
         self.assertFalse(result["unsupported_contract"])
 
     def test_not_found_returns_none(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self.core_api.fetch_leases_unfiltered.return_value = []
         self.core_api.fetch_residence.return_value = None
         self.core_api.fetch_parking_space.return_value = None
@@ -219,7 +219,7 @@ class TestLoadObjectContracts(TransactionCase):
     def test_missing_object_is_reported_as_not_found(self):
         # No contracts, and every object lookup answering 404, means "no such
         # objektnummer".
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self.core_api.fetch_leases_unfiltered.return_value = []
         self.core_api.fetch_residence.side_effect = _http_error(404)
         self.core_api.fetch_parking_space.side_effect = _http_error(404)
@@ -229,7 +229,7 @@ class TestLoadObjectContracts(TransactionCase):
     def test_404_from_the_lease_search_raises_instead_of_offering_a_vacancy(self):
         # A search answers an empty list for a miss, so a 404 means the call
         # failed (e.g. a core without the route), not that the object is vacant.
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self.core_api.fetch_leases_unfiltered.side_effect = _http_error(404)
         self.core_api.fetch_residence.return_value = RESIDENCE
         with self.assertRaises(LookupFailed):
@@ -237,13 +237,13 @@ class TestLoadObjectContracts(TransactionCase):
 
     def test_failed_lookup_raises_instead_of_reporting_not_found(self):
         # A broken call must NOT look like a wrong objektnummer.
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self.core_api.fetch_leases_unfiltered.side_effect = _http_error(500)
         with self.assertRaises(LookupFailed):
             self.service.load_object_contracts(request, "216-034-03-0101")
 
     def test_failed_object_fetch_raises(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self.core_api.fetch_leases_unfiltered.return_value = []
         self.core_api.fetch_residence.side_effect = requests.ConnectionError("boom")
         self.core_api.fetch_parking_space.side_effect = requests.ConnectionError("boom")
@@ -254,7 +254,7 @@ class TestLoadObjectContracts(TransactionCase):
     def test_unusable_payload_raises_instead_of_500(self):
         # A contract whose object payload is missing fields must not blow up as an
         # unhandled error after the existing options have been deleted.
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self.core_api.fetch_leases_unfiltered.return_value = [RES_LEASE]
         self.core_api.fetch_residence.return_value = {"code": "RES-001"}  # partial
         with self.assertRaises(LookupFailed):
@@ -266,7 +266,7 @@ class TestLoadObjectContracts(TransactionCase):
         # the transaction aborted. Swallowing that exception is not enough — every
         # later query would raise InFailedSqlTransaction instead of the plain
         # Swedish message the guard exists to produce.
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self.core_api.fetch_leases_unfiltered.return_value = [RES_LEASE]
         self.core_api.fetch_residence.return_value = RESIDENCE
 
@@ -293,7 +293,7 @@ class TestLoadObjectContracts(TransactionCase):
     def test_resolves_object_of_a_different_kind(self):
         # On a Lägenhet request, entering a parking objektnummer still resolves
         # (the contract type decides the kind, not the request's space type).
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self.core_api.fetch_leases_unfiltered.return_value = [PARK_LEASE]
         self.core_api.fetch_parking_space.return_value = PARKING
 
@@ -313,7 +313,7 @@ class TestLoadContactContracts(TransactionCase):
         self.service = DirectLookupService(self.env, self.core_api)
 
     def test_returns_all_contract_types(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self.core_api.fetch_leases_unfiltered.return_value = [RES_LEASE, PARK_LEASE]
         self.core_api.fetch_residence.return_value = RESIDENCE
         self.core_api.fetch_parking_space.return_value = PARKING
@@ -337,7 +337,7 @@ class TestLoadContactContracts(TransactionCase):
         # A renewed contract is two leases on the same object (both returned,
         # because upcoming leases are included). The object must appear once in
         # the dropdown, not once per contract.
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         renewed = dict(PARK_LEASE, leaseId="216-704-00-0034/02", status="Upcoming")
         self.core_api.fetch_leases_unfiltered.return_value = [PARK_LEASE, renewed]
         self.core_api.fetch_parking_space.return_value = PARKING
@@ -353,12 +353,12 @@ class TestLoadContactContracts(TransactionCase):
         self.assertEqual(result["lease_options"].parking_space_option_id, options)
 
     def test_unknown_contact_returns_none(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self.core_api.fetch_leases_unfiltered.return_value = []
         self.assertIsNone(self.service.load_contact_contracts(request, "P000000"))
 
     def test_one_unreachable_object_still_offers_the_others(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self.core_api.fetch_leases_unfiltered.return_value = [RES_LEASE, PARK_LEASE]
         self.core_api.fetch_residence.return_value = RESIDENCE
         self.core_api.fetch_parking_space.side_effect = _http_error(500)
@@ -369,7 +369,7 @@ class TestLoadContactContracts(TransactionCase):
         self.assertTrue(result["lease_options"].rental_property_option_id)
 
     def test_failed_contact_lookup_raises(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self.core_api.fetch_leases_unfiltered.side_effect = _http_error(503)
         with self.assertRaises(LookupFailed):
             self.service.load_contact_contracts(request, "P005468")
@@ -379,7 +379,7 @@ class TestLoadContactContracts(TransactionCase):
         # The reuse key must be the rental id: `code` is a local payload field and
         # two different objects can carry the same one, which would otherwise point
         # both contracts at whichever object was created first.
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         other_lease = _lease(
             "216-034-03-0202/01", "216-034-03-0202", "Bostadskontrakt", "P005468"
         )

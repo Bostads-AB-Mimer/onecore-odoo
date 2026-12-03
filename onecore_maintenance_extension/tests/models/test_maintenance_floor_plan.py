@@ -3,7 +3,7 @@ from unittest.mock import patch
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase
 
-from ..utils.test_utils import create_maintenance_request, create_rental_property
+from ..utils.test_utils import create_maintenance_request, create_legacy_request_without_place, create_rental_property
 
 
 @tagged("onecore")
@@ -32,7 +32,7 @@ class TestFloorPlanUrl(TransactionCase):
         self.assertFalse(request.floor_plan_image_url)
 
     def test_no_rental_property_has_no_url(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self.assertFalse(request.floor_plan_image_url)
 
     def test_compute_makes_no_http_call(self):

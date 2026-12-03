@@ -1595,6 +1595,23 @@ class OneCoreMaintenanceRequest(
                 continue
         return overrides
 
+    can_remove_rental_object = fields.Boolean(
+        compute="_compute_can_remove_rental_object",
+        help="True when the trash can may remove the attached rental object.",
+    )
+
+    @api.depends("space_caption", "archive", *LOCATION_LINK_FIELDS)
+    def _compute_can_remove_rental_object(self):
+        service = RecordManagementService(self.env)
+        for request in self:
+            request.can_remove_rental_object = service.can_remove_rental_object(
+                request
+            )
+
+    def copy(self, default=None):
+        RecordManagementService(self.env).check_copy_source(self, default)
+        return super().copy(default)
+
     @api.model_create_multi
     def create(self, vals_list):
         _logger.info(f"Creating maintenance requests: {vals_list}")

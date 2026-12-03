@@ -16,6 +16,7 @@ from ..utils.test_utils import (
     create_facility,
     create_internal_user,
     create_maintenance_request,
+    create_legacy_request_without_place,
     create_maintenance_unit,
     create_parking_space,
     create_property_option,
@@ -226,7 +227,7 @@ class TestRequirePlaceOnCreate(TransactionCase):
             [record.getMessage() for record in logs.records],
             [
                 f"Option maintenance.building.option {option_id} no longer "
-                f"exists; od-{request.id} was saved without it"
+                f"exists; ignored for od-{request.id}"
             ],
         )
         self.assertEqual(
@@ -236,7 +237,7 @@ class TestRequirePlaceOnCreate(TransactionCase):
     # Existing ärenden without a place stay editable ----------------------
 
     def _legacy_lagenhet(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self.assertEqual(request.space_caption, "Lägenhet")
         for field in LOCATION_LINK_FIELDS:
             self.assertFalse(request[field], field)
@@ -280,7 +281,7 @@ class TestRemoveLastPlace(TransactionCase):
         self.manager = create_internal_user(self.env)
 
     def _request_with(self, space_caption, make_object, field):
-        request = create_maintenance_request(self.env, space_caption=space_caption)
+        request = create_legacy_request_without_place(self.env, space_caption=space_caption)
         obj = make_object(self.env, maintenance_request_id=request.id)
         request.write({field: obj.id})
         return self.env["maintenance.request"].browse(request.id), obj
@@ -384,7 +385,7 @@ class TestRemoveLastPlace(TransactionCase):
         self.assertFalse(rental.exists())
 
     def test_lagenhet_with_nothing_attached_is_a_noop(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         request = self.env["maintenance.request"].browse(request.id)
 
         request.with_user(self.manager).action_remove_rental_object()
@@ -433,3 +434,254 @@ class TestNoResultsWarningNamesThePlace(TransactionCase):
             "Kontrollera att sökvärdet är korrekt.",
             messages,
         )
+
+
+@tagged("onecore")
+class TestDuplicateNeedsAPlace(TransactionCase):
+    """Duplicating an ärende that needs a place and has none is refused,
+    with advice that names the source."""
+
+    def setUp(self):
+        super().setUp()
+        self.user = create_internal_user(self.env)
+        self.user_env = self.env(user=self.user)
+
+    def _request_count(self):
+        return self.env["maintenance.request"].sudo().search_count([])
+
+    def test_duplicate_of_lagenhet_without_place_is_refused(self):
+        source = create_legacy_request_without_place(self.env, "Lägenhet")
+        before = self._request_count()
+
+        with self.assertRaises(UserError) as caught:
+            source.with_user(self.user).copy()
+
+        self.assertEqual(
+            str(caught.exception),
+            f"Ärendet od-{source.id} saknar plats. Lägg till en plats på "
+            f"od-{source.id} innan du duplicerar.",
+        )
+        self.assertEqual(self._request_count(), before)
+
+    def test_duplicate_of_every_space_needing_a_place_is_refused(self):
+        for space in SPACES_NEEDING_A_PLACE:
+            with self.subTest(space_caption=space):
+                source = create_legacy_request_without_place(self.env, space)
+
+                with self.assertRaises(UserError) as caught:
+                    source.with_user(self.user).copy()
+
+                self.assertIn(
+                    f"Ärendet od-{source.id} saknar plats", str(caught.exception)
+                )
+                self.assertIn("innan du duplicerar", str(caught.exception))
+
+    def test_duplicate_of_lagenhet_with_a_place_is_created(self):
+        option = create_building_option(self.user_env)
+        source = create_maintenance_request(
+            self.user_env, space_caption="Lägenhet", building_option_id=option.id
+        )
+        before = self._request_count()
+
+        copy = source.copy()
+
+        self.assertNotEqual(copy.id, source.id)
+        self.assertEqual(copy.space_caption, "Lägenhet")
+        self.assertEqual(self._request_count(), before + 1)
+
+    def test_duplicate_of_ovrigt_without_place_is_created(self):
+        source = create_maintenance_request(self.user_env, space_caption="Övrigt")
+        before = self._request_count()
+
+        copy = source.copy()
+
+        self.assertNotEqual(copy.id, source.id)
+        self.assertEqual(copy.space_caption, "Övrigt")
+        self.assertEqual(self._request_count(), before + 1)
+
+
+@tagged("onecore")
+class TestOptionBelongsToTheCreatingUser(TransactionCase):
+    """A search option of another user is ignored like a missing one."""
+
+    def setUp(self):
+        super().setUp()
+        self.owner = create_internal_user(self.env)
+        self.other = create_internal_user(self.env)
+        self.owner_env = self.env(user=self.owner)
+        self.other_env = self.env(user=self.other)
+
+    def _building_count(self):
+        return self.env["maintenance.building"].sudo().search_count([])
+
+    def test_byggnad_with_another_users_option_is_refused(self):
+        option = create_building_option(self.owner_env)
+        buildings_before = self._building_count()
+        requests_before = self.env["maintenance.request"].sudo().search_count([])
+
+        with self.assertLogs(SERVICE_LOGGER, "WARNING"):
+            with self.assertRaises(UserError) as caught:
+                create_maintenance_request(
+                    self.other_env,
+                    space_caption="Byggnad",
+                    building_option_id=option.id,
+                )
+
+        self.assertEqual(str(caught.exception), place_required_message("Byggnad"))
+        self.assertEqual(self._building_count(), buildings_before)
+        self.assertEqual(
+            self.env["maintenance.request"].sudo().search_count([]), requests_before
+        )
+        self.assertTrue(option.exists())
+
+    def test_ovrigt_with_another_users_option_is_created_without_the_place(self):
+        option = create_building_option(self.owner_env)
+        buildings_before = self._building_count()
+
+        with self.assertLogs(SERVICE_LOGGER, "WARNING") as logs:
+            request = create_maintenance_request(
+                self.other_env, space_caption="Övrigt", building_option_id=option.id
+            )
+
+        self.assertFalse(request.building_id)
+        self.assertEqual(
+            [record.getMessage() for record in logs.records],
+            [
+                f"Option maintenance.building.option {option.id} no longer "
+                f"exists; ignored for od-{request.id}"
+            ],
+        )
+        self.assertEqual(self._building_count(), buildings_before)
+
+    def test_the_owners_own_option_is_used(self):
+        option = create_building_option(self.owner_env)
+
+        request = create_maintenance_request(
+            self.owner_env, space_caption="Byggnad", building_option_id=option.id
+        )
+
+        self.assertEqual(request.building_id.code, option.code)
+
+    def test_another_users_property_option_is_refused_on_fastighet(self):
+        option = create_property_option(self.owner_env)
+
+        with self.assertLogs(SERVICE_LOGGER, "WARNING"):
+            with self.assertRaises(UserError) as caught:
+                create_maintenance_request(
+                    self.other_env,
+                    space_caption="Fastighet",
+                    property_option_id=option.id,
+                )
+
+        self.assertEqual(str(caught.exception), place_required_message("Fastighet"))
+
+
+@tagged("onecore")
+class TestCanRemoveRentalObject(TransactionCase):
+    """``can_remove_rental_object`` says what the trash can button does."""
+
+    def setUp(self):
+        super().setUp()
+        self.manager = create_internal_user(self.env)
+
+    def _request_with(self, space_caption, make_object, field):
+        request = create_legacy_request_without_place(self.env, space_caption)
+        obj = make_object(self.env, maintenance_request_id=request.id)
+        request.write({field: obj.id})
+        return self.env["maintenance.request"].browse(request.id)
+
+    def _can_remove(self, request):
+        return request.with_user(self.manager).can_remove_rental_object
+
+    def test_lagenhet_with_only_rental_property_cannot_be_removed(self):
+        request = self._request_with(
+            "Lägenhet", create_rental_property, "rental_property_id"
+        )
+
+        self.assertIs(self._can_remove(request), False)
+        with self.assertRaises(UserError) as caught:
+            request.with_user(self.manager).action_remove_rental_object()
+        self.assertEqual(str(caught.exception), last_place_message(request, "Lägenhet"))
+
+    def test_lagenhet_with_a_building_too_can_be_removed(self):
+        request = self._request_with(
+            "Lägenhet", create_rental_property, "rental_property_id"
+        )
+        building = create_building(self.env, maintenance_request_id=request.id)
+        request.write({"building_id": building.id})
+
+        self.assertIs(self._can_remove(request), True)
+        request.with_user(self.manager).action_remove_rental_object()
+        self.assertFalse(request.rental_property_id)
+        self.assertIs(self._can_remove(request), False)
+
+    def test_archived_lagenhet_with_only_rental_property_can_be_removed(self):
+        request = self._request_with(
+            "Lägenhet", create_rental_property, "rental_property_id"
+        )
+        request.sudo().write({"archive": True})
+
+        self.assertIs(self._can_remove(request), True)
+
+    def test_tvattstuga_keeps_its_unit_so_the_object_can_be_removed(self):
+        request = self._request_with(
+            "Tvättstuga", create_rental_property, "rental_property_id"
+        )
+        unit = create_maintenance_unit(
+            self.env, maintenance_request_id=request.id, type="Tvättstuga"
+        )
+        request.write({"maintenance_unit_id": unit.id})
+
+        self.assertIs(self._can_remove(request), True)
+
+    def test_lagenhet_with_only_a_maintenance_unit_besides_cannot_be_removed(self):
+        request = self._request_with(
+            "Lägenhet", create_rental_property, "rental_property_id"
+        )
+        unit = create_maintenance_unit(
+            self.env, maintenance_request_id=request.id, type="Tvättstuga"
+        )
+        request.write({"maintenance_unit_id": unit.id})
+
+        self.assertIs(self._can_remove(request), False)
+
+    def test_ovrigt_with_only_rental_property_can_be_removed(self):
+        request = self._request_with(
+            "Övrigt", create_rental_property, "rental_property_id"
+        )
+
+        self.assertIs(self._can_remove(request), True)
+
+    def test_parking_space_and_facility_count_as_rental_objects(self):
+        cases = (
+            ("Övrigt", create_parking_space, "parking_space_id"),
+            ("Övrigt", create_facility, "facility_id"),
+        )
+        for space, make_object, field in cases:
+            with self.subTest(field=field):
+                request = self._request_with(space, make_object, field)
+
+                self.assertIs(self._can_remove(request), True)
+
+    def test_lagenhet_with_a_building_but_no_rental_object_cannot_be_removed(self):
+        request = create_legacy_request_without_place(self.env, "Lägenhet")
+        building = create_building(self.env, maintenance_request_id=request.id)
+        request.write({"building_id": building.id})
+
+        self.assertIs(self._can_remove(request), False)
+
+    def test_nothing_attached_cannot_be_removed(self):
+        request = create_legacy_request_without_place(self.env, "Lägenhet")
+
+        self.assertIs(self._can_remove(request), False)
+
+    def test_trash_button_is_hidden_by_the_field(self):
+        from lxml import etree
+
+        view = self.env.ref(
+            "onecore_maintenance_extension.hr_equipment_request_view_form_extension"
+        )
+        arch = etree.fromstring(view.arch_db)
+        (button,) = arch.xpath("//button[@name='action_remove_rental_object']")
+
+        self.assertIn("can_remove_rental_object", button.get("invisible"))

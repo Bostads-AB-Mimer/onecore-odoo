@@ -7,6 +7,7 @@ from odoo.exceptions import AccessError
 from ...models.services.record_management_service import RecordManagementService
 from ..utils.test_utils import (
     create_maintenance_request,
+    create_legacy_request_without_place,
     create_building,
     create_rental_property,
     create_parking_space,
@@ -25,7 +26,7 @@ class TestRemoveUnlinkRecord(TransactionCase):
     """The shared best-effort delete both removal paths lean on."""
 
     def _rental_property(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         return create_rental_property(self.env, maintenance_request_id=request.id)
 
     def test_unlink_record_deletes_permanent_record(self):
@@ -77,7 +78,7 @@ class TestRemoveRentalObject(TransactionCase):
         self.service = RecordManagementService(self.env)
 
     def _request_with_tenant(self, **kwargs):
-        request = create_maintenance_request(self.env, **kwargs)
+        request = create_legacy_request_without_place(self.env, **kwargs)
         lease = create_lease(self.env, maintenance_request_id=request.id)
         tenant = create_tenant(self.env, maintenance_request_id=request.id)
         request.write({"lease_id": lease.id, "tenant_id": tenant.id})
@@ -168,7 +169,7 @@ class TestRemoveTenant(TransactionCase):
         self.service = RecordManagementService(self.env)
 
     def _request_with_everything(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         rp = create_rental_property(self.env, maintenance_request_id=request.id)
         lease = create_lease(self.env, maintenance_request_id=request.id)
         tenant = create_tenant(self.env, maintenance_request_id=request.id)
@@ -230,7 +231,7 @@ class TestRemoveTenant(TransactionCase):
         self.assertFalse(request.tenant_id)
 
     def test_noop_when_nothing_attached(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self.service.remove_tenant(request)  # must not raise
         self.assertFalse(request.tenant_id)
 
@@ -241,7 +242,7 @@ class TestRemoveActionPermissions(TransactionCase):
     reaches the method, and the method unlinks. So the guard is server-side."""
 
     def _request(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         rp = create_rental_property(self.env, maintenance_request_id=request.id)
         lease = create_lease(self.env, maintenance_request_id=request.id)
         tenant = create_tenant(self.env, maintenance_request_id=request.id)
@@ -323,7 +324,7 @@ class TestRemoveIsLogged(TransactionCase):
     """
 
     def _request_and_user(self):
-        request = create_maintenance_request(self.env, space_caption="Lägenhet")
+        request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         rp = create_rental_property(self.env, maintenance_request_id=request.id)
         lease = create_lease(self.env, maintenance_request_id=request.id)
         tenant = create_tenant(self.env, maintenance_request_id=request.id)
