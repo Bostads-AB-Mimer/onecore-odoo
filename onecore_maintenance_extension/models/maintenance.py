@@ -42,6 +42,7 @@ from .constants import (
     LOCATION_LINK_FIELDS,
     MISSING_NAME_PLACEHOLDER,
     SUPPLIER_MESSAGE_SORT_FIELD,
+    SERVER_SET_SUPPLIER_FIELDS,
 )
 from .mixins import (
     SearchFieldsMixin,
@@ -724,13 +725,20 @@ class OneCoreMaintenanceRequest(
             ):
                 self.sudo().write({"last_customer_message_at": message.date})
         elif self._supplier_dialog_notes(message):
-            # sudo(): a contractor may post on a request they follow but may
-            # not write. Only ever advance the stamp, as above.
+            # sudo(): write() takes this stamp from the superuser only.
             record = self.sudo()
+            # The poster can send any date, and a stamp ahead of now could
+            # not be acknowledged.
+            stamp = min(message.date, fields.Datetime.now())
+            # Datetimes are kept to the second: a note in the same second as
+            # the acknowledgement is taken to have arrived after it.
+            if stamp == record.supplier_dialog_ack_at:
+                stamp += timedelta(seconds=1)
+            # Only ever advance the stamp, as above.
             if not record.last_supplier_message_at or (
-                message.date > record.last_supplier_message_at
+                stamp > record.last_supplier_message_at
             ):
-                record.write({"last_supplier_message_at": message.date})
+                record.write({"last_supplier_message_at": stamp})
         return message
 
     def _get_allowed_message_params(self):
@@ -756,7 +764,7 @@ class OneCoreMaintenanceRequest(
         maintenance.request that its author flagged with
         ``informs_opposite_party``. Independent of the current user: shared by
         message_post, _dialog_unread_message_ids and the upgrade backfill.
-        Archived contractors count only under ``active_test=False``.
+        Archived contractors still count as contractors.
         """
         no_notes = self.env["mail.message"]
         # Cheap structural pre-filter before any ref lookups. Only notes the
@@ -788,6 +796,7 @@ class OneCoreMaintenanceRequest(
         external_users = (
             self.env["res.users"]
             .sudo()
+            .with_context(active_test=False)
             .search(
                 [
                     ("partner_id", "in", candidates.author_id.ids),
@@ -919,11 +928,13 @@ class OneCoreMaintenanceRequest(
         the highlight for the whole side.
         """
         self.ensure_one()
+        self.check_access("write")
         now = fields.Datetime.now()
         if ExternalContractorService(self.env).is_external_contractor():
             self.internal_dialog_ack_at = now
         else:
-            self.supplier_dialog_ack_at = now
+            # sudo(): write() takes this stamp from the superuser only.
+            self.sudo().supplier_dialog_ack_at = now
         # Non-stored computed fields don't invalidate automatically when the
         # stored ack field is written — force a recompute so the chatter button
         # and the kanban chip re-evaluate immediately.
@@ -1762,11 +1773,32 @@ class OneCoreMaintenanceRequest(
                     }
                 )
 
+        if not self.env.su:
+            maintenance_requests._reset_server_set_supplier_fields()
+
         # Note: The parent's create() method calls activity_update(), which we've
         # overridden to suppress all automatic maintenance activity creation
         return maintenance_requests
 
+    def _reset_server_set_supplier_fields(self):
+        """Clear supplier stamps a client put on new requests, through the
+        values, a ``default_*`` context key or a stored user default."""
+        forged = self.sudo().filtered(
+            lambda r: any(r[name] for name in SERVER_SET_SUPPLIER_FIELDS)
+        )
+        if forged:
+            forged.write(dict.fromkeys(SERVER_SET_SUPPLIER_FIELDS, False))
+
     def write(self, vals):
+        if not self.env.su:
+            # The server alone says when a supplier wrote and when Mimer read
+            # it; readonly=True does not stop a write over RPC.
+            vals = {
+                name: value
+                for name, value in vals.items()
+                if name not in SERVER_SET_SUPPLIER_FIELDS
+            }
+
         # Check if we're in the initial creation phase, or if the caller writes a
         # group of fields as one logical change and posts its own summary note
         # (the backfill wizard) — one message_post per write is slow and noisy.

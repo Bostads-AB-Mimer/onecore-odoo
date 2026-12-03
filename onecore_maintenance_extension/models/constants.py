@@ -143,3 +143,11 @@ LOCATION_LINK_FIELDS = (
 # on it; an external contractor's list never does, since the message is their
 # own (maintenance.request._order_to_sql).
 SUPPLIER_MESSAGE_SORT_FIELD = "supplier_message_unread"
+
+# The ärende's supplier message stamps and flag. Only the server sets them:
+# create() and write() on maintenance.request ignore them from anyone else.
+SERVER_SET_SUPPLIER_FIELDS = (
+    "last_supplier_message_at",
+    "supplier_message_unread",
+    "supplier_dialog_ack_at",
+)

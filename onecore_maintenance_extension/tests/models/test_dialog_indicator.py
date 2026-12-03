@@ -1,8 +1,9 @@
 """Tests for the bidirectional log-note dialog indicator (orange chip)."""
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from odoo import fields
 from odoo.addons.mail.tools.discuss import Store
+from odoo.exceptions import AccessError
 from odoo.tests.common import TransactionCase
 from odoo.tests import tagged
 
@@ -11,6 +12,7 @@ from ..utils.test_utils import (
     create_external_contractor_user,
     create_maintenance_request,
     create_maintenance_team,
+    create_test_user,
 )
 
 
@@ -216,6 +218,20 @@ class TestMailMessageDialogUnread(TransactionCase):
         msg.invalidate_recordset(["is_dialog_unread_for_side"])
         self.assertFalse(msg.with_user(self.internal_user).is_dialog_unread_for_side)
 
+    def test_note_by_a_since_archived_contractor_stays_flagged(self):
+        msg = self._post_log_note(self.external_user)
+        self.external_user.active = False
+        msg.invalidate_recordset(["is_dialog_unread_for_side"])
+
+        unread_ids = (
+            self.env["maintenance.request"]
+            .with_user(self.internal_user)
+            ._dialog_unread_message_ids(msg.with_user(self.internal_user))
+        )
+
+        self.assertEqual(unread_ids, {msg.id})
+        self.assertTrue(msg.with_user(self.internal_user).is_dialog_unread_for_side)
+
     def test_store_exposes_dialog_unread_flag(self):
         # Locks the server -> client wiring: _to_store_defaults must serialize
         # is_dialog_unread_for_side so the OWL Message component can toggle the
@@ -331,6 +347,35 @@ class TestSupplierMessageUnread(SupplierMessageCase):
         self.assertTrue(record.supplier_message_unread)
         self.assertTrue(record.has_unread_supplier_dialog)
 
+    def test_future_dated_note_is_stamped_no_later_than_now(self):
+        before = fields.Datetime.now()
+        self._post_note(self.external_user, date="2999-01-01 00:00:00")
+        after = fields.Datetime.now()
+
+        record = self._refresh(self.internal_user)
+        self.assertTrue(record.supplier_message_unread)
+        self.assertGreaterEqual(record.last_supplier_message_at, before)
+        self.assertLessEqual(record.last_supplier_message_at, after)
+
+        record.action_acknowledge_dialog()
+        self.assertFalse(self._refresh(self.internal_user).supplier_message_unread)
+
+    def test_note_in_the_same_second_as_the_ack_flags_but_an_earlier_one_not(self):
+        acked_at = datetime(2026, 10, 1, 8, 0, 0)
+        self._post_note(self.external_user, date=acked_at - timedelta(hours=2))
+        self.request.supplier_dialog_ack_at = acked_at
+
+        self._post_note(self.external_user, date=acked_at - timedelta(hours=1))
+        self.assertFalse(self._refresh(self.internal_user).supplier_message_unread)
+
+        self._post_note(self.external_user, date=acked_at)
+
+        record = self._refresh(self.internal_user)
+        self.assertEqual(
+            record.last_supplier_message_at, acked_at + timedelta(seconds=1)
+        )
+        self.assertTrue(record.supplier_message_unread)
+
     def test_older_note_does_not_move_the_stamp_back(self):
         first = self._post_note(self.external_user)
         self._post_note(self.external_user, date=first.date - timedelta(days=1))
@@ -364,6 +409,86 @@ class TestSupplierMessageUnread(SupplierMessageCase):
             request.message_ids.filtered(lambda m: m.id not in before),
             note,
         )
+
+
+@tagged("onecore")
+class TestSupplierStampClientValues(SupplierMessageCase):
+    """Only the server sets the supplier stamps: create() and write() ignore
+    values for them from anyone but the superuser."""
+
+    NOTE_DATE = datetime(2026, 10, 1, 8, 0, 0)
+    FORGED = {
+        "last_supplier_message_at": "2026-09-01 08:00:00",
+        "supplier_message_unread": False,
+        "supplier_dialog_ack_at": "2026-11-01 08:00:00",
+    }
+    FORGED_ON_CREATE = {
+        "last_supplier_message_at": "2026-10-01 08:00:00",
+        "supplier_message_unread": True,
+        "supplier_dialog_ack_at": "2026-09-01 08:00:00",
+    }
+
+    def _stamps(self, request):
+        request.invalidate_recordset()
+        request = request.sudo()
+        return (
+            request.last_supplier_message_at,
+            request.supplier_message_unread,
+            request.supplier_dialog_ack_at,
+        )
+
+    def _write_forged_values(self, user):
+        self._post_note(self.external_user, date=self.NOTE_DATE)
+        record = self.env["maintenance.request"].with_user(user).browse(self.request.id)
+
+        record.write(dict(self.FORGED, name="Renamed by client"))
+
+        self.assertEqual(self._stamps(self.request), (self.NOTE_DATE, True, False))
+        self.assertEqual(self.request.name, "Renamed by client")
+
+    def test_contractor_write_cannot_set_the_stamps(self):
+        self._write_forged_values(self.external_user)
+
+    def test_internal_write_cannot_set_the_stamps(self):
+        self._write_forged_values(self.internal_user)
+
+    def test_internal_create_cannot_set_the_stamps(self):
+        request = create_maintenance_request(
+            self.env(user=self.internal_user),
+            maintenance_team_id=self.team.id,
+            name="Created by client",
+            **self.FORGED_ON_CREATE,
+        )
+
+        self.assertEqual(self._stamps(request), (False, False, False))
+        self.assertEqual(request.name, "Created by client")
+
+    def test_internal_create_ignores_default_context_for_the_stamps(self):
+        defaults = {
+            f"default_{name}": value for name, value in self.FORGED_ON_CREATE.items()
+        }
+        env = self.env(
+            user=self.internal_user, context=dict(self.env.context, **defaults)
+        )
+
+        request = create_maintenance_request(env, maintenance_team_id=self.team.id)
+
+        self.assertEqual(self._stamps(request), (False, False, False))
+
+    def _assert_cannot_acknowledge(self, user, request):
+        with self.assertRaises(AccessError):
+            request.with_user(user).action_acknowledge_dialog()
+        request.invalidate_recordset()
+        self.assertFalse(request.supplier_dialog_ack_at)
+        self.assertFalse(request.internal_dialog_ack_at)
+
+    def test_user_without_write_access_cannot_acknowledge_for_mimer(self):
+        outsider = create_test_user(self.env)
+        self._post_note(self.external_user)
+        self.assertFalse(self.request.with_user(outsider).has_access("write"))
+
+        self._assert_cannot_acknowledge(outsider, self.request)
+        self.assertTrue(self.request.supplier_message_unread)
 
 
 @tagged("onecore")

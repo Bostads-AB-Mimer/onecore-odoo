@@ -1,10 +1,11 @@
 """Stamp last_supplier_message_at on requests that already hold supplier notes.
 
 message_post stamps the newest flagged note by an external contractor from now
-on. This backfill gives existing requests the same stamp from their notes, so
-supplier_message_unread is True exactly where such a note is newer than
-Mimer's last acknowledgement (supplier_dialog_ack_at). Closed and archived
-requests are included, and so are notes by contractors archived since.
+on. This backfill gives existing requests the same stamp from their notes, and
+sets supplier_message_unread where such a note is newer than Mimer's last
+acknowledgement (supplier_dialog_ack_at). Closed and archived requests are
+included, and so are notes by contractors archived since. It writes in SQL, so
+no request's write_date moves.
 
 Only moves a stamp forward, so it can be re-run and never undoes an
 acknowledgement made after the upgrade.
@@ -37,9 +38,8 @@ def backfill_supplier_messages(env):
         _logger.warning("mail.mt_note is missing; no supplier notes to backfill.")
         return 0
 
-    # active_test=False: notes by contractors archived since still count.
-    Request = env["maintenance.request"].sudo().with_context(active_test=False)
-    Message = env["mail.message"].sudo().with_context(active_test=False)
+    Request = env["maintenance.request"].sudo()
+    Message = env["mail.message"].sudo()
     domain = [
         ("model", "=", "maintenance.request"),
         ("res_id", "!=", False),
@@ -78,7 +78,10 @@ def backfill_supplier_messages(env):
         env.cr.execute(
             """
             UPDATE maintenance_request mr
-               SET last_supplier_message_at = v.latest
+               SET last_supplier_message_at = v.latest,
+                   supplier_message_unread =
+                       mr.supplier_dialog_ack_at IS NULL
+                       OR v.latest > mr.supplier_dialog_ack_at
               FROM unnest(%s::int[], %s::timestamp[]) AS v(id, latest)
              WHERE mr.id = v.id
                AND (mr.last_supplier_message_at IS NULL
@@ -89,10 +92,6 @@ def backfill_supplier_messages(env):
         )
         changed_ids.extend(row[0] for row in env.cr.fetchall())
 
-    if changed_ids:
-        # The UPDATE bypasses the ORM, so the stored flag is recomputed here.
-        env.invalidate_all()
-        records = Request.browse(changed_ids)
-        env.add_to_compute(Request._fields["supplier_message_unread"], records)
-        env.flush_all()
+    # The UPDATE bypasses the ORM cache.
+    env.invalidate_all()
     return len(changed_ids)

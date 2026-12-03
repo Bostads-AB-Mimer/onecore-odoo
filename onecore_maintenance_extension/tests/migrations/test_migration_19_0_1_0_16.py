@@ -1,4 +1,9 @@
-"""Tests for migrations/19.0.1.0.16/post-migration.py.
+"""Tests for migrations/19.0.1.0.16 (pre- and post-migration).
+
+The pre-migration adds the supplier_message_unread column, so that Odoo does
+not compute it for every row at upgrade and move their write_date. DDL is
+transactional in PostgreSQL, so the test transaction's rollback restores the
+table.
 
 Requests that already hold an unread supplier note when the module is
 upgraded get last_supplier_message_at, and so supplier_message_unread, from
@@ -13,6 +18,7 @@ from datetime import datetime, timedelta
 
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase
+from odoo.tools.sql import column_exists
 
 from ..utils.test_utils import (
     create_external_contractor_user,
@@ -24,14 +30,16 @@ from ..utils.test_utils import (
 NOTE_DATE = datetime(2026, 10, 1, 8, 0, 0)
 
 
-def _load_migration():
-    """Load migrations/19.0.1.0.16/post-migration.py by file path: migration
+def _load_migration(name="post-migration"):
+    """Load a script of migrations/19.0.1.0.16 by file path: migration
     directories are not valid package names."""
     module_root = os.path.dirname(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     )
-    path = os.path.join(module_root, "migrations", "19.0.1.0.16", "post-migration.py")
-    spec = importlib.util.spec_from_file_location("supplier_message_backfill", path)
+    path = os.path.join(module_root, "migrations", "19.0.1.0.16", f"{name}.py")
+    spec = importlib.util.spec_from_file_location(
+        f"supplier_message_{name.replace('-', '_')}", path
+    )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -149,3 +157,80 @@ class TestSupplierMessageMigration(TransactionCase):
         self.assertEqual(
             self.request.supplier_dialog_ack_at, NOTE_DATE + timedelta(days=1)
         )
+
+    def test_backfill_sets_the_flag_without_touching_write_date_or_uid(self):
+        acked = create_maintenance_request(self.env, maintenance_team_id=self.team.id)
+        acked_before = create_maintenance_request(
+            self.env, maintenance_team_id=self.team.id
+        )
+        acked.supplier_dialog_ack_at = NOTE_DATE + timedelta(hours=1)
+        acked_before.supplier_dialog_ack_at = NOTE_DATE - timedelta(hours=1)
+        requests = self.request + acked + acked_before
+        for request in requests:
+            self._note(self.external_user, request=request)
+        # Everything in a test runs at one transaction time: an old stamp
+        # makes a move of write_date visible.
+        old_write = (datetime(2020, 1, 1, 12, 0, 0), self.internal_user.id)
+        self.env.flush_all()
+        self.env.cr.execute(
+            "UPDATE maintenance_request SET write_date = %s, write_uid = %s "
+            "WHERE id IN %s",
+            (*old_write, tuple(requests.ids)),
+        )
+        self.env.invalidate_all()
+
+        self.assertEqual(self._backfill(), 3)
+
+        self.assertEqual(self._state(), (NOTE_DATE, True))
+        self.assertEqual(self._state(acked), (NOTE_DATE, False))
+        self.assertEqual(self._state(acked_before), (NOTE_DATE, True))
+        for request in requests:
+            self.assertEqual((request.write_date, request.write_uid.id), old_write)
+
+
+@tagged("onecore")
+class TestSupplierMessagePreMigration(TransactionCase):
+    def setUp(self):
+        super().setUp()
+        self.request = create_maintenance_request(self.env)
+        self.env.flush_all()
+
+    def _pre_migrate(self):
+        _load_migration("pre-migration").migrate(self.env.cr, "19.0.1.0.15")
+
+    def _flag(self):
+        self.env.cr.execute(
+            "SELECT supplier_message_unread FROM maintenance_request WHERE id = %s",
+            (self.request.id,),
+        )
+        return self.env.cr.fetchone()[0]
+
+    def test_missing_column_is_created_with_false_on_existing_rows(self):
+        self.env.cr.execute(
+            "ALTER TABLE maintenance_request DROP COLUMN supplier_message_unread"
+        )
+
+        self._pre_migrate()
+
+        self.assertTrue(
+            column_exists(self.env.cr, "maintenance_request", "supplier_message_unread")
+        )
+        self.assertIs(self._flag(), False)
+        self.env.cr.execute(
+            "SELECT data_type FROM information_schema.columns "
+            "WHERE table_name = 'maintenance_request' "
+            "AND column_name = 'supplier_message_unread'"
+        )
+        self.assertEqual(self.env.cr.fetchone()[0], "boolean")
+
+    def test_existing_column_is_left_as_it_is(self):
+        self.env.cr.execute(
+            "UPDATE maintenance_request SET supplier_message_unread = TRUE "
+            "WHERE id = %s",
+            (self.request.id,),
+        )
+
+        self._pre_migrate()
+        self._pre_migrate()
+
+        self.assertIs(self._flag(), True)
