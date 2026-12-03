@@ -241,7 +241,7 @@ class TestRequirePlaceOnCreate(TransactionCase):
         for field in LOCATION_LINK_FIELDS:
             self.assertFalse(request[field], field)
         self.assertFalse(
-            request.message_ids.filtered(lambda message: "Utrymme" in message.body),
+            request.message_ids.filtered(lambda message: "Utrymme" in (message.body or "")),
             "the fixture's Utrymme move must not leave a change note",
         )
         return self.user_env["maintenance.request"].browse(request.id)
@@ -335,6 +335,32 @@ class TestRemoveLastPlace(TransactionCase):
 
         self._assert_refused(request, rental, "rental_property_id", "Lägenhet")
         self.assertEqual(request.maintenance_unit_id, unit)
+
+    def test_tvattstuga_keeps_its_unit_as_the_place(self):
+        """On a Utrymme that is a maintenance unit, the unit is the place."""
+        request, rental = self._request_with(
+            "Tvättstuga", create_rental_property, "rental_property_id"
+        )
+        unit = create_maintenance_unit(
+            self.env, maintenance_request_id=request.id, type="Tvättstuga"
+        )
+        request.write({"maintenance_unit_id": unit.id})
+
+        request.with_user(self.manager).action_remove_rental_object()
+
+        self.assertFalse(request.rental_property_id)
+        self.assertEqual(request.maintenance_unit_id, unit)
+
+    def test_closed_lagenhet_with_only_rental_property_is_refused(self):
+        request, rental = self._request_with(
+            "Lägenhet", create_rental_property, "rental_property_id"
+        )
+        request.with_user(self.manager).write(
+            {"stage_id": self.env.ref("maintenance.stage_6").id}
+        )
+        self.assertTrue(request.stage_id.done)
+
+        self._assert_refused(request, rental, "rental_property_id", "Lägenhet")
 
     def test_ovrigt_with_only_rental_property_is_removed(self):
         request, rental = self._request_with(

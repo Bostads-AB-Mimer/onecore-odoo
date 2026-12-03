@@ -436,13 +436,16 @@ class RecordManagementService:
 
     def _check_keeps_a_place(self, request):
         """Refuse to remove the rental object when it is the last place on a
-        non-archived ärende whose Utrymme needs one. A maintenance unit serves
-        the rental object and doesn't count as a place of its own here."""
+        non-archived ärende whose Utrymme needs one. A maintenance unit counts
+        only on a Utrymme that is a maintenance unit (Tvättstuga, Miljöbod,
+        Lekplats); elsewhere it just serves the rental object."""
         object_fields = {route["record_field"] for route in all_routes()}
+        unit_is_a_place = request.space_caption in core_api.MAINTENANCE_UNIT_TYPES
         other_places = [
             field
             for field in LOCATION_LINK_FIELDS
-            if field not in object_fields and field != "maintenance_unit_id"
+            if field not in object_fields
+            and (unit_is_a_place or field != "maintenance_unit_id")
         ]
         if (
             request.archive
