@@ -122,7 +122,9 @@ class TestLocationAddress(TransactionCase):
     def test_placeholder_and_blank_names_are_skipped(self):
         for name in ("Namn saknas", "   "):
             with self.subTest(name=name):
-                request = self._request(space_caption="Uppgång")
+                request = create_legacy_request_without_place(
+                    self.user_env, space_caption="Uppgång"
+                )
                 building = create_building(
                     self.env,
                     maintenance_request_id=request.id,
@@ -138,7 +140,9 @@ class TestLocationAddress(TransactionCase):
                 self.assertEqual(request.address, "Reservgatan 1")
 
     def test_blank_rental_address_falls_back_to_building(self):
-        request = self._request(space_caption="Lägenhet")
+        request = create_legacy_request_without_place(
+            self.user_env, space_caption="Lägenhet"
+        )
         request.write(
             {
                 "rental_property_id": create_rental_property(
@@ -158,7 +162,9 @@ class TestLocationAddress(TransactionCase):
     # Following the links ---------------------------------------------------
 
     def test_address_follows_removing_and_swapping_the_location(self):
-        request = self._request(space_caption="Uppgång")
+        request = create_legacy_request_without_place(
+            self.user_env, space_caption="Uppgång"
+        )
         building = create_building(
             self.env,
             maintenance_request_id=request.id,
@@ -204,7 +210,9 @@ class TestLocationAddress(TransactionCase):
         self.assertEqual(requests.mapped("estate"), [False, "BATCH 2", False])
 
     def test_writing_a_snapshot_recomputes_the_address(self):
-        request = self._request(space_caption="Byggnad")
+        request = create_legacy_request_without_place(
+            self.user_env, space_caption="Byggnad"
+        )
         building = create_building(
             self.env,
             maintenance_request_id=request.id,
