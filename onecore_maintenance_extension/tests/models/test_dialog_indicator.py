@@ -1,6 +1,7 @@
 """Tests for the bidirectional log-note dialog indicator (orange chip)."""
 from datetime import timedelta
 
+from odoo import fields
 from odoo.addons.mail.tools.discuss import Store
 from odoo.tests.common import TransactionCase
 from odoo.tests import tagged
@@ -114,9 +115,11 @@ class TestDialogIndicator(TransactionCase):
         # fields.Datetime.now() has second resolution, so a note posted in the
         # same second as the acknowledgement would be treated as read. Stamp it
         # one second later so the test does not depend on execution speed.
-        new_note.sudo().write(
-            {"date": self.request.supplier_dialog_ack_at + timedelta(seconds=1)}
-        )
+        later = self.request.supplier_dialog_ack_at + timedelta(seconds=1)
+        new_note.sudo().write({"date": later})
+        # Mimer's chip reads the stored stamp, which message_post took from the
+        # note's original date; move it along with the note.
+        self.request.sudo().write({"last_supplier_message_at": later})
         record = self._refresh(self.internal_user)
         self.assertTrue(record.has_unread_supplier_dialog)
 
@@ -227,3 +230,235 @@ class TestMailMessageDialogUnread(TransactionCase):
         self.assertTrue(serialized, "the message must be present in the store payload")
         self.assertIn("is_dialog_unread_for_side", serialized[0])
         self.assertTrue(serialized[0]["is_dialog_unread_for_side"])
+
+
+class SupplierMessageCase(TransactionCase):
+    """A contractor in the request's team, and a Mimer handler."""
+
+    def setUp(self):
+        super().setUp()
+        self.internal_user = create_internal_user(self.env)
+        self.external_user = create_external_contractor_user(self.env)
+        self.team = create_maintenance_team(
+            self.env, member_ids=[(4, self.external_user.id)]
+        )
+        self.request = create_maintenance_request(
+            self.env, maintenance_team_id=self.team.id
+        )
+
+    def _post_note(self, user, request=None, inform=True, subtype="mail.mt_note", **kwargs):
+        request = request or self.request
+        return request.with_user(user).message_post(
+            body="hej",
+            message_type="comment",
+            subtype_xmlid=subtype,
+            informs_opposite_party=inform,
+            **kwargs,
+        )
+
+
+@tagged("onecore")
+class TestSupplierMessageUnread(SupplierMessageCase):
+    """The stored stamp and flag a contractor's flagged note sets for Mimer."""
+
+    def _refresh(self, user):
+        record = self.request.with_user(user)
+        record.invalidate_recordset()
+        return record
+
+    def test_flagged_contractor_note_stamps_and_flags(self):
+        note = self._post_note(self.external_user)
+        record = self._refresh(self.internal_user)
+        self.assertEqual(record.last_supplier_message_at, note.date)
+        self.assertTrue(record.supplier_message_unread)
+
+    def test_unflagged_contractor_note_does_not_flag(self):
+        self._post_note(self.external_user, inform=False)
+        record = self._refresh(self.internal_user)
+        self.assertFalse(record.last_supplier_message_at)
+        self.assertFalse(record.supplier_message_unread)
+
+    def test_internal_note_does_not_flag(self):
+        self._post_note(self.internal_user)
+        record = self._refresh(self.internal_user)
+        self.assertFalse(record.last_supplier_message_at)
+        self.assertFalse(record.supplier_message_unread)
+
+    def test_contractor_send_message_does_not_flag(self):
+        self._post_note(self.external_user, subtype="mail.mt_comment")
+        record = self._refresh(self.internal_user)
+        self.assertFalse(record.last_supplier_message_at)
+        self.assertFalse(record.supplier_message_unread)
+
+    def test_contractor_on_followed_request_of_another_team_can_post(self):
+        """The contractor reads the request through following it, not through
+        its team, so it may not write it: the stamp must not need that."""
+        other_team = create_maintenance_team(self.env)
+        followed = create_maintenance_request(
+            self.env, maintenance_team_id=other_team.id
+        )
+        followed.message_subscribe(partner_ids=self.external_user.partner_id.ids)
+
+        note = self._post_note(self.external_user, request=followed)
+
+        followed.invalidate_recordset()
+        self.assertEqual(followed.last_supplier_message_at, note.date)
+        self.assertTrue(followed.supplier_message_unread)
+
+    def test_internal_ack_clears_flag_and_chip(self):
+        self._post_note(self.external_user)
+        self._refresh(self.internal_user).action_acknowledge_dialog()
+        record = self._refresh(self.internal_user)
+        self.assertFalse(record.supplier_message_unread)
+        self.assertFalse(record.has_unread_supplier_dialog)
+
+    def test_contractor_ack_keeps_the_flag(self):
+        self._post_note(self.external_user)
+        self._refresh(self.external_user).action_acknowledge_dialog()
+        record = self._refresh(self.internal_user)
+        self.assertTrue(record.supplier_message_unread)
+        self.assertTrue(record.has_unread_supplier_dialog)
+
+    def test_later_note_flags_again(self):
+        self._post_note(self.external_user)
+        self._refresh(self.internal_user).action_acknowledge_dialog()
+        later = self.request.supplier_dialog_ack_at + timedelta(seconds=1)
+
+        self._post_note(self.external_user, date=later)
+
+        record = self._refresh(self.internal_user)
+        self.assertEqual(record.last_supplier_message_at, later)
+        self.assertTrue(record.supplier_message_unread)
+        self.assertTrue(record.has_unread_supplier_dialog)
+
+    def test_older_note_does_not_move_the_stamp_back(self):
+        first = self._post_note(self.external_user)
+        self._post_note(self.external_user, date=first.date - timedelta(days=1))
+        record = self._refresh(self.internal_user)
+        self.assertEqual(record.last_supplier_message_at, first.date)
+
+    def test_deleted_note_keeps_chip_and_flag_until_acked(self):
+        note = self._post_note(self.external_user)
+        note.sudo().unlink()
+
+        record = self._refresh(self.internal_user)
+        self.assertTrue(record.supplier_message_unread)
+        self.assertTrue(record.has_unread_supplier_dialog)
+
+        record.action_acknowledge_dialog()
+        record = self._refresh(self.internal_user)
+        self.assertFalse(record.supplier_message_unread)
+        self.assertFalse(record.has_unread_supplier_dialog)
+
+    def test_stamp_logs_no_field_change_note(self):
+        # create() leaves creating_records on the recordset, which makes
+        # write() skip FieldChangeTracker; clear it so the tracker runs.
+        request = self.request.with_context(creating_records=False)
+        before = set(request.message_ids.ids)
+
+        note = self._post_note(self.external_user, request=request)
+
+        request.invalidate_recordset()
+        self.assertEqual(request.last_supplier_message_at, note.date)
+        self.assertEqual(
+            request.message_ids.filtered(lambda m: m.id not in before),
+            note,
+        )
+
+
+@tagged("onecore")
+class TestSupplierMessageOrdering(SupplierMessageCase):
+    """Mimer's list puts an unread supplier message right after customer
+    messages; a contractor's list does not move for their own notes."""
+
+    def setUp(self):
+        super().setUp()
+        self.other = create_maintenance_request(
+            self.env, maintenance_team_id=self.team.id
+        )
+        self.customer = create_maintenance_request(
+            self.env, maintenance_team_id=self.team.id
+        )
+        # Plain date order: other (today), request, customer (oldest).
+        today = fields.Date.context_today(self.request)
+        self.other.request_date = today
+        self.request.request_date = today - timedelta(days=1)
+        self.customer.request_date = today - timedelta(days=2)
+        self.customer.sudo().write({"last_customer_message_at": "2026-09-30 08:00:00"})
+        self.request_ids = [self.customer.id, self.request.id, self.other.id]
+        self.promoted = [self.customer.id, self.request.id, self.other.id]
+        self.date_order = [self.customer.id, self.other.id, self.request.id]
+
+    def _searched(self, user, order=None):
+        return (
+            self.env["maintenance.request"]
+            .with_user(user)
+            .search([("id", "in", self.request_ids)], order=order)
+            .ids
+        )
+
+    def _web_searched(self, user):
+        result = (
+            self.env["maintenance.request"]
+            .with_user(user)
+            .web_search_read([("id", "in", self.request_ids)], {"id": {}})
+        )
+        return [row["id"] for row in result["records"]]
+
+    def _grouped(self, user):
+        """The kanban's grouped load: groups by stage, unfolded, records read
+        in the order web_read_group rebuilds from _order."""
+        result = (
+            self.env["maintenance.request"]
+            .with_user(user)
+            .web_read_group(
+                [("id", "in", self.request_ids)],
+                ["stage_id"],
+                auto_unfold=True,
+                unfold_read_specification={"id": {}},
+            )
+        )
+        for group in result["groups"]:
+            ids = [row["id"] for row in group.get("__records", [])]
+            if self.request.id in ids:
+                return ids
+        self.fail("the request's stage group was not unfolded")
+
+    def test_internal_user_sees_it_after_customer_messages(self):
+        self._post_note(self.external_user)
+        self.assertEqual(self._searched(self.internal_user), self.promoted)
+
+    def test_ack_drops_it_back_to_date_order(self):
+        self._post_note(self.external_user)
+        self.assertEqual(self._searched(self.internal_user), self.promoted)
+
+        self.request.with_user(self.internal_user).action_acknowledge_dialog()
+
+        self.assertEqual(self._searched(self.internal_user), self.date_order)
+
+    def test_internal_grouped_view_promotes_it(self):
+        self._post_note(self.external_user)
+        self.assertEqual(self._grouped(self.internal_user), self.promoted)
+
+    def test_contractor_web_search_read_is_not_promoted(self):
+        self._post_note(self.external_user)
+        self.assertEqual(self._web_searched(self.internal_user), self.promoted)
+        self.assertEqual(self._web_searched(self.external_user), self.date_order)
+
+    def test_contractor_grouped_view_is_not_promoted(self):
+        self._post_note(self.external_user)
+        self.assertEqual(self._grouped(self.internal_user), self.promoted)
+        self.assertEqual(self._grouped(self.external_user), self.date_order)
+
+    def test_contractor_sorting_by_the_field_alone_falls_back_to_default(self):
+        self._post_note(self.external_user)
+        self.assertEqual(
+            self._searched(self.external_user, order="supplier_message_unread desc"),
+            self.date_order,
+        )
+
+    def test_customer_messages_still_sort_first_for_contractors(self):
+        self._post_note(self.external_user)
+        self.request.invalidate_recordset()
+        self.assertTrue(self.request.supplier_message_unread)
+        self.assertEqual(self._searched(self.external_user), self.date_order)

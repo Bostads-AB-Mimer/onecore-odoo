@@ -138,3 +138,8 @@ LOCATION_LINK_FIELDS = (
     "building_id",
     "property_id",
 )
+
+# The sort term that promotes an unread supplier message. Mimer's lists sort
+# on it; an external contractor's list never does, since the message is their
+# own (maintenance.request._order_to_sql).
+SUPPLIER_MESSAGE_SORT_FIELD = "supplier_message_unread"

@@ -6,6 +6,7 @@ from odoo.tests import tagged
 from odoo.tools.safe_eval import safe_eval
 
 from ..utils.test_utils import (
+    create_external_contractor_user,
     create_internal_user,
     create_maintenance_request,
     create_maintenance_team,
@@ -55,11 +56,13 @@ QUEUE_FIELDS = {
     "performed": "performed_request_count",
     "returned": "returned_request_count",
     "new_info": "new_info_request_count",
+    "supplier_message": "supplier_message_request_count",
 }
 ORDERED_FIELDS = {
     "active": "ordered_active_count",
     "performed": "ordered_performed_count",
     "new_info": "ordered_new_info_count",
+    "supplier_message": "ordered_supplier_message_count",
 }
 
 
@@ -155,11 +158,25 @@ class TestMaintenanceTeamCard(TransactionCase):
     def test_queue_counts(self):
         self.assertEqual(
             self._counts(self.vast, QUEUE_FIELDS),
-            {"waiting": 1, "active": 2, "performed": 0, "returned": 0, "new_info": 2},
+            {
+                "waiting": 1,
+                "active": 2,
+                "performed": 0,
+                "returned": 0,
+                "new_info": 2,
+                "supplier_message": 0,
+            },
         )
         self.assertEqual(
             self._counts(self.ost, QUEUE_FIELDS),
-            {"waiting": 1, "active": 1, "performed": 1, "returned": 1, "new_info": 0},
+            {
+                "waiting": 1,
+                "active": 1,
+                "performed": 1,
+                "returned": 1,
+                "new_info": 0,
+                "supplier_message": 0,
+            },
         )
 
     def test_ordered_counts_leave_out_what_sits_with_the_team(self):
@@ -167,11 +184,11 @@ class TestMaintenanceTeamCard(TransactionCase):
         what sits with the team is already in its own queue."""
         self.assertEqual(
             self._counts(self.vast, ORDERED_FIELDS),
-            {"active": 3, "performed": 1, "new_info": 1},
+            {"active": 3, "performed": 1, "new_info": 1, "supplier_message": 0},
         )
         self.assertEqual(
             self._counts(self.ost, ORDERED_FIELDS),
-            {"active": 1, "performed": 0, "new_info": 1},
+            {"active": 1, "performed": 0, "new_info": 1, "supplier_message": 0},
         )
 
     def test_returned_request_is_in_the_orderers_queue_not_in_bevakning(self):
@@ -190,7 +207,7 @@ class TestMaintenanceTeamCard(TransactionCase):
     def test_team_without_departments_counts_no_orders(self):
         self.assertEqual(
             self._counts(self.contractor, ORDERED_FIELDS),
-            {"active": 0, "performed": 0, "new_info": 0},
+            {"active": 0, "performed": 0, "new_info": 0, "supplier_message": 0},
         )
         self.assertEqual(self._counts(self.contractor, QUEUE_FIELDS)["new_info"], 1)
 
@@ -456,6 +473,177 @@ class TestMaintenanceTeamOverdue(TransactionCase):
                 [
                     ("maintenance_team_id", "=", self.ost.id),
                     ("card_bucket", "=", "ordered:overdue"),
+                ]
+            ),
+            ordered,
+        )
+
+
+@tagged("onecore")
+class TestMaintenanceTeamSupplierMessage(TransactionCase):
+    """Meddelande från leverantör on the resource group card: open requests
+    with an unread supplier message, in Att göra and Bevakning."""
+
+    def setUp(self):
+        super().setUp()
+        self.vast_user = create_internal_user(
+            self.env, ad_office_location="Testavdelning Leverantör Väst"
+        )
+        self.ost_user = create_internal_user(
+            self.env, ad_office_location="Testavdelning Leverantör Öst"
+        )
+        self.vast = create_maintenance_team(
+            self.env, name="Väst leverantör (test)", member_ids=[(4, self.vast_user.id)]
+        )
+        self.ost = create_maintenance_team(
+            self.env, name="Öst leverantör (test)", member_ids=[(4, self.ost_user.id)]
+        )
+        self.contractor_user = create_external_contractor_user(self.env)
+        self.contractor = create_maintenance_team(
+            self.env,
+            name="Entreprenör leverantör (test)",
+            member_ids=[(4, self.contractor_user.id)],
+        )
+        self.viewer = create_internal_user(self.env)
+
+    def _request(self, orderer, team, stage_xml_id, flagged=True):
+        if "." not in stage_xml_id:
+            stage_xml_id = f"maintenance.{stage_xml_id}"
+        request = create_maintenance_request(
+            self.env(user=orderer), maintenance_team_id=team.id
+        )
+        request = self.env["maintenance.request"].browse(request.id)
+        if stage_xml_id != "maintenance.stage_0":
+            request.with_user(self.viewer).write({"user_id": self.viewer.id})
+            request.with_user(self.viewer).write(
+                {"stage_id": self.env.ref(stage_xml_id).id}
+            )
+        if flagged:
+            request.sudo().write({"last_supplier_message_at": "2026-10-01 08:00:00"})
+        return request
+
+    def _search(self, domain, team):
+        return self.env["maintenance.request"].with_user(self.viewer).search(
+            safe_eval(domain, {"active_id": team.id})
+        )
+
+    def _opened(self, team, method):
+        action = getattr(
+            team.with_user(self.viewer).with_context(request_bucket="supplier_message"),
+            method,
+        )()
+        return self._search(action["domain"], team)
+
+    def test_queue_counts_open_flagged_requests(self):
+        active = self._request(self.vast_user, self.vast, "stage_3")
+        waiting = self._request(self.vast_user, self.vast, "stage_0")
+        performed = self._request(self.vast_user, self.vast, "stage_5")
+        self._request(self.vast_user, self.vast, "stage_6")
+        archived = self._request(self.vast_user, self.vast, "stage_3")
+        archived.archive = True
+        acked = self._request(self.vast_user, self.vast, "stage_3")
+        acked.sudo().write({"supplier_dialog_ack_at": "2026-10-01 09:00:00"})
+        self._request(self.vast_user, self.vast, "stage_3", flagged=False)
+        self._request(self.vast_user, self.ost, "stage_3")
+        self.env.invalidate_all()
+
+        self.assertEqual(self.vast.with_user(self.viewer).supplier_message_request_count, 3)
+        self.assertEqual(
+            self._opened(self.vast, "action_open_queue_requests"),
+            active | waiting | performed,
+        )
+
+    def test_ordered_counts_what_sits_with_another_team(self):
+        at_ost = self._request(self.vast_user, self.ost, "stage_1")
+        at_ost_performed = self._request(self.vast_user, self.ost, "stage_5")
+        self._request(self.vast_user, self.ost, "stage_6")
+        self._request(self.vast_user, self.ost, "stage_1", flagged=False)
+        self._request(self.vast_user, self.vast, "stage_1")  # own queue
+        at_vast = self._request(self.ost_user, self.vast, "stage_1")
+        self.env.invalidate_all()
+
+        self.assertEqual(self.vast.with_user(self.viewer).ordered_supplier_message_count, 2)
+        self.assertEqual(self.ost.with_user(self.viewer).ordered_supplier_message_count, 1)
+        self.assertEqual(
+            self._opened(self.vast, "action_open_ordered_requests"),
+            at_ost | at_ost_performed,
+        )
+        self.assertEqual(
+            self._opened(self.ost, "action_open_ordered_requests"), at_vast
+        )
+
+    def test_contractor_team_counts_its_queue(self):
+        flagged = self._request(self.vast_user, self.contractor, "stage_1")
+        self.env.invalidate_all()
+        team = self.contractor.with_user(self.viewer)
+        self.assertEqual(team.supplier_message_request_count, 1)
+        self.assertEqual(team.ordered_supplier_message_count, 0)
+        self.assertEqual(
+            self._opened(self.contractor, "action_open_queue_requests"), flagged
+        )
+
+    def test_actions_are_records_whose_domain_finds_the_counted(self):
+        self._request(self.vast_user, self.ost, "stage_3")
+        self._request(self.ost_user, self.vast, "stage_5")
+        self._request(self.vast_user, self.vast, "stage_1")
+        self._request(self.vast_user, self.contractor, "stage_1")
+        self.env.invalidate_all()
+        for block, field, path in (
+            ("queue", "supplier_message_request_count", "team-queue-supplier-message"),
+            ("ordered", "ordered_supplier_message_count", "team-orders-supplier-message"),
+        ):
+            action = self.env.ref(
+                f"onecore_maintenance_extension.action_team_{block}_supplier_message"
+            )
+            self.assertEqual(action.path, path)
+            for team in self.vast | self.ost | self.contractor:
+                with self.subTest(block=block, team=team.name):
+                    self.assertEqual(
+                        len(self._search(action.domain, team)),
+                        team.with_user(self.viewer)[field],
+                    )
+            opened = getattr(
+                self.vast.with_context(request_bucket="supplier_message"),
+                f"action_open_{block}_requests",
+            )()
+            self.assertEqual(opened["id"], action.id)
+
+    def test_opened_lists_are_titled_after_the_number(self):
+        queue = self.vast.with_context(
+            request_bucket="supplier_message"
+        ).action_open_queue_requests()
+        ordered = self.vast.with_context(
+            request_bucket="supplier_message"
+        ).action_open_ordered_requests()
+        self.assertEqual(
+            queue["display_name"], "Väst leverantör (test): Meddelande från leverantör"
+        )
+        self.assertEqual(
+            ordered["display_name"],
+            "Väst leverantör (test): Beställda, meddelande från leverantör",
+        )
+
+    def test_card_bucket_supplier_message(self):
+        queue = self._request(self.vast_user, self.vast, "stage_3")
+        ordered = self._request(self.vast_user, self.ost, "stage_3")
+        self._request(self.vast_user, self.ost, "stage_6")
+        self._request(self.vast_user, self.ost, "stage_3", flagged=False)
+        self.env.invalidate_all()
+        Request = self.env["maintenance.request"].with_user(self.viewer)
+        self.assertEqual(
+            Request.search(
+                [
+                    ("maintenance_team_id", "=", self.vast.id),
+                    ("card_bucket", "=", "queue:supplier_message"),
+                ]
+            ),
+            queue,
+        )
+        self.assertEqual(
+            Request.search(
+                [
+                    ("maintenance_team_id", "=", self.ost.id),
+                    ("card_bucket", "=", "ordered:supplier_message"),
                 ]
             ),
             ordered,
