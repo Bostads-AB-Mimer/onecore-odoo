@@ -27,7 +27,7 @@ class TestFromTenantComposerGate(HttpCase):
                 "maintenance_request_category_id": self.env.ref(
                     "onecore_maintenance_extension.category_1"
                 ).id,
-                "space_caption": "Lägenhet",
+                "space_caption": "Övrigt",
             }
         )
         self.authenticate("gate_handlaggare", "gate_handlaggare")

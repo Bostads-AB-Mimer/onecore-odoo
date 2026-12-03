@@ -64,7 +64,7 @@ class TestTenantAuthorNameBackfill(TransactionCase):
             {
                 "name": "Trasig kran",
                 "maintenance_request_category_id": category_id,
-                "space_caption": "Lägenhet",
+                "space_caption": "Övrigt",
                 "hidden_from_my_pages": False,
                 "maintenance_team_id": cls.team.id,
             }
@@ -181,7 +181,7 @@ class TestTenantAuthorNameBackfill(TransactionCase):
             {
                 "name": "Ärende i intern kö",
                 "maintenance_request_category_id": category_id,
-                "space_caption": "Lägenhet",
+                "space_caption": "Övrigt",
                 "hidden_from_my_pages": False,
                 "maintenance_team_id": queue.id,
             }
@@ -206,7 +206,7 @@ class TestTenantAuthorNameBackfill(TransactionCase):
             {
                 "name": "Gammalt ärende",
                 "maintenance_request_category_id": category_id,
-                "space_caption": "Lägenhet",
+                "space_caption": "Övrigt",
                 "hidden_from_my_pages": False,
                 "maintenance_team_id": team.id,
             }

@@ -138,3 +138,6 @@ LOCATION_LINK_FIELDS = (
     "building_id",
     "property_id",
 )
+
+# Utrymmen whose new ärenden can be saved without a location link.
+PLACE_OPTIONAL_SPACES = ("Övrigt", "Gården/Utomhus")

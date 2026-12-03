@@ -1660,9 +1660,15 @@ class OneCoreMaintenanceRequest(
         ordering_department_service = OrderingDepartmentService(self.env)
 
         for idx, request in enumerate(maintenance_requests):
-            vals = {**vals_list[idx], **option_vals_list[idx]}
+            create_service.create_related_records(
+                request, {**vals_list[idx], **option_vals_list[idx]}
+            )
+        # Every new ärende has its place before any core call or SMS.
+        maintenance_requests.invalidate_recordset(list(LOCATION_LINK_FIELDS))
+        create_service.check_places(maintenance_requests)
 
-            create_service.create_related_records(request, vals)
+        for idx, request in enumerate(maintenance_requests):
+            vals = {**vals_list[idx], **option_vals_list[idx]}
 
             if images[idx]:
                 create_service.handle_images(request, images[idx])

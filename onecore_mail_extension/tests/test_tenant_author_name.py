@@ -69,7 +69,7 @@ class TestTenantAuthorName(TransactionCase):
             {
                 "name": "Trasig kran",
                 "maintenance_request_category_id": category_id,
-                "space_caption": "Lägenhet",
+                "space_caption": "Övrigt",
                 "hidden_from_my_pages": False,
                 "maintenance_team_id": cls.team.id,
             }
@@ -157,7 +157,7 @@ class TestTenantAuthorName(TransactionCase):
                 "maintenance_request_category_id": self.env.ref(
                     "onecore_maintenance_extension.category_1"
                 ).id,
-                "space_caption": "Lägenhet",
+                "space_caption": "Övrigt",
                 "hidden_from_my_pages": False,
                 "maintenance_team_id": queue.id,
             }

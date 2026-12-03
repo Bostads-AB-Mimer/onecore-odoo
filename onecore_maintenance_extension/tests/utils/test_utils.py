@@ -154,7 +154,39 @@ def create_maintenance_request(env, **kwargs):
         "priority_expanded": "7",
     }
     defaults.update(kwargs)
-    return env["maintenance.request"].create(defaults)
+    space_caption = defaults["space_caption"]
+    if space_caption in _PLACE_OPTIONAL_SPACES or _sends_a_place(defaults):
+        return env["maintenance.request"].create(defaults)
+    # A new ärende on a Utrymme that needs a place can't be saved without one.
+    # Tests that only need an existing ärende on that Utrymme (a legacy row)
+    # get one created on Övrigt and then moved to the requested Utrymme.
+    request = env["maintenance.request"].create(
+        {**defaults, "space_caption": "Övrigt"}
+    )
+    request.sudo().write({"space_caption": space_caption})
+    return request
+
+
+# Utrymmen whose ärenden can be saved without a place.
+_PLACE_OPTIONAL_SPACES = ("Övrigt", "Gården/Utomhus")
+
+_PLACE_LINK_FIELDS = (
+    "rental_property_id",
+    "parking_space_id",
+    "staircase_id",
+    "maintenance_unit_id",
+    "facility_id",
+    "building_id",
+    "property_id",
+)
+
+
+def _sends_a_place(vals):
+    """True when ``vals`` carry a location link or a location search option."""
+    return any(
+        vals.get(field) or vals.get(field.replace("_id", "_option_id"))
+        for field in _PLACE_LINK_FIELDS
+    )
 
 
 def create_property_option(env, **kwargs):

@@ -35,7 +35,7 @@ class TestFromTenantSender(TransactionCase):
             {
                 "name": "Trasig kran",
                 "maintenance_request_category_id": category_id,
-                "space_caption": "Lägenhet",
+                "space_caption": "Övrigt",
                 "tenant_id": cls.tenant.id,
             }
         )
@@ -99,7 +99,7 @@ class TestFromTenantSender(TransactionCase):
             {
                 "name": "Ledig lägenhet",
                 "maintenance_request_category_id": self.request.maintenance_request_category_id.id,
-                "space_caption": "Lägenhet",
+                "space_caption": "Övrigt",
             }
         )
         message = self._post_as_mina_sidor(self.integration_user, vacant)

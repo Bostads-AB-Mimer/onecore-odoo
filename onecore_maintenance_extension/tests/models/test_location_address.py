@@ -543,6 +543,23 @@ class TestOneCoreCreatePayload(TransactionCase):
         self.assertEqual(request.address, "Coregatan 4")
         self.assertEqual(request.estate, "COREN 4")
 
+    def test_mina_sidor_lagenhet_create_has_its_place(self):
+        """A flat fault: core sends Lägenhet and no maintenance unit."""
+        vals, rental, _unit = self._mina_sidor_vals()
+        vals.update(
+            {
+                "space_caption": "Lägenhet",
+                "space_code": "LGH",
+                "maintenance_unit_id": False,
+            }
+        )
+
+        request = self.core_env["maintenance.request"].create(vals)
+
+        self.assertEqual(request.space_caption, "Lägenhet")
+        self.assertEqual(request.rental_property_id, rental)
+        self.assertFalse(request.maintenance_unit_id)
+
     def test_besiktning_create_gets_the_flats_address(self):
         vals, rental = self._besiktning_vals()
 

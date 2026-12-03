@@ -224,7 +224,7 @@ class TestRecordManagementService(TransactionCase):
             "maintenance_request_category_id": self.env.ref(
                 "onecore_maintenance_extension.category_1"
             ).id,
-            "space_caption": self.fake.space_caption(),
+            "space_caption": "Övrigt",
             "priority_expanded": "7",
             "tenant_option_id": tenant_option.id,
             "phone_number": new_phone,

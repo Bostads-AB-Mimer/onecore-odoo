@@ -3,7 +3,9 @@
 import base64
 import datetime
 import logging
-from odoo import fields
+from odoo import _, fields
+from odoo.exceptions import UserError
+from ..constants import LOCATION_LINK_FIELDS, PLACE_OPTIONAL_SPACES
 from ..utils.helpers import (
     UNSIGNED_LEASE_STATUSES,
     get_tenant_name,
@@ -35,6 +37,31 @@ class RecordManagementService:
         self._save_parking_space(maintenance_request, vals)
         self._save_facility(maintenance_request, vals)
 
+    @staticmethod
+    def requires_place(space_caption):
+        """True when a new ärende on ``space_caption`` needs a location link."""
+        return bool(space_caption) and space_caption not in PLACE_OPTIONAL_SPACES
+
+    @staticmethod
+    def has_place(request):
+        """True when ``request`` links to any location snapshot."""
+        return any(request[field] for field in LOCATION_LINK_FIELDS)
+
+    def check_places(self, requests):
+        """Refuse new ärenden on a Utrymme that needs a place and have none."""
+        for request in requests:
+            if self.requires_place(request.space_caption) and not self.has_place(
+                request
+            ):
+                raise UserError(
+                    _(
+                        "Utrymme %(space)s kräver en plats. Sök fram och välj ett "
+                        "objekt, till exempel en lägenhet, byggnad eller fastighet, "
+                        "innan du sparar.",
+                        space=request.space_caption,
+                    )
+                )
+
     def _save_property(self, maintenance_request, vals):
         """Save property data if present."""
         if not vals.get("property_option_id"):
@@ -43,6 +70,8 @@ class RecordManagementService:
         property_option_record = self.env["maintenance.property.option"].search(
             [("id", "=", vals.get("property_option_id"))]
         )
+        if not property_option_record:
+            return
         new_property_record = self.env["maintenance.property"].create(
             {
                 "designation": property_option_record.designation,
@@ -60,6 +89,8 @@ class RecordManagementService:
         building_option_record = self.env["maintenance.building.option"].search(
             [("id", "=", vals.get("building_option_id"))]
         )
+        if not building_option_record:
+            return
         new_building_record = self.env["maintenance.building"].create(
             {
                 "name": building_option_record.name,
@@ -82,6 +113,8 @@ class RecordManagementService:
         staircase_option_record = self.env["maintenance.staircase.option"].search(
             [("id", "=", vals.get("staircase_option_id"))]
         )
+        if not staircase_option_record:
+            return
         new_staircase_record = self.env["maintenance.staircase"].create(
             {
                 "staircase_id": staircase_option_record.staircase_id,
@@ -102,6 +135,8 @@ class RecordManagementService:
         rental_property_option_record = self.env[
             "maintenance.rental.property.option"
         ].search([("id", "=", vals.get("rental_property_option_id"))])
+        if not rental_property_option_record:
+            return
 
         new_property_record = self.env["maintenance.rental.property"].create(
             {
@@ -132,6 +167,8 @@ class RecordManagementService:
         maintenance_unit_option_record = self.env[
             "maintenance.maintenance.unit.option"
         ].search([("id", "=", vals.get("maintenance_unit_option_id"))])
+        if not maintenance_unit_option_record:
+            return
 
         new_maintenance_unit_record = self.env["maintenance.maintenance.unit"].create(
             {
@@ -211,6 +248,8 @@ class RecordManagementService:
         parking_space_option_record = self.env[
             "maintenance.parking.space.option"
         ].search([("id", "=", vals.get("parking_space_option_id"))])
+        if not parking_space_option_record:
+            return
 
         new_parking_space_record = self.env["maintenance.parking.space"].create(
             {
@@ -240,6 +279,8 @@ class RecordManagementService:
         facility_option_record = self.env["maintenance.facility.option"].search(
             [("id", "=", vals.get("facility_option_id"))]
         )
+        if not facility_option_record:
+            return
         new_facility_record = self.env["maintenance.facility"].create(
             {
                 "name": facility_option_record.name,
@@ -358,6 +399,7 @@ class RecordManagementService:
         deliberately left alone — the Objektsinformation trashcan owns only its
         own section, even though that can leave a contract with no object.
         """
+        self._check_keeps_a_place(request)
         for route in all_routes():
             field = route["record_field"]
             old_record = request[field]
@@ -365,6 +407,31 @@ class RecordManagementService:
                 continue
             request.write({field: False})
             self.unlink_record(old_record)
+
+    def _check_keeps_a_place(self, request):
+        """Refuse to remove the rental object when it is the last place on an
+        open ärende whose Utrymme needs one."""
+        object_fields = {route["record_field"] for route in all_routes()}
+        if (
+            request.archive
+            or not any(request[field] for field in object_fields)
+            or not self.requires_place(request.space_caption)
+            or any(
+                request[field]
+                for field in LOCATION_LINK_FIELDS
+                if field not in object_fields
+            )
+        ):
+            return
+        raise UserError(
+            _(
+                "Hyresobjektet är den enda platsen på od-%(id)s och kan inte tas "
+                "bort när Utrymme är %(space)s. Byt objekt med "
+                '"Lägg till / ändra hyresobjekt" (pennan) i stället.',
+                id=request.id,
+                space=request.space_caption,
+            )
+        )
 
     def remove_tenant(self, request):
         """Vacate ``request`` — remove both tenant and contract (MIM-1840).
