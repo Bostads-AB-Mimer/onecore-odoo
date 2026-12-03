@@ -4,6 +4,8 @@ from unittest.mock import patch
 
 from faker import Faker
 from .fake_providers import MaintenanceProvider, ComponentProvider
+from ...models.constants import LOCATION_LINK_FIELDS
+from ...models.services.record_management_service import RecordManagementService
 
 
 def setup_faker():
@@ -155,38 +157,38 @@ def create_maintenance_request(env, **kwargs):
     }
     defaults.update(kwargs)
     space_caption = defaults["space_caption"]
-    if space_caption in _PLACE_OPTIONAL_SPACES or _sends_a_place(defaults):
+    if not RecordManagementService.requires_place(space_caption) or _sends_a_place(
+        defaults
+    ):
         return env["maintenance.request"].create(defaults)
     # A new ärende on a Utrymme that needs a place can't be saved without one.
     # Tests that only need an existing ärende on that Utrymme (a legacy row)
-    # get one created on Övrigt and then moved to the requested Utrymme.
+    # get one created on Övrigt and then moved to the requested Utrymme,
+    # without a "Utrymme: Övrigt → ..." change note in its chatter.
     request = env["maintenance.request"].create(
         {**defaults, "space_caption": "Övrigt"}
     )
-    request.sudo().write({"space_caption": space_caption})
+    request.sudo().with_context(skip_change_tracking=True).write(
+        {"space_caption": space_caption}
+    )
     return request
 
 
-# Utrymmen whose ärenden can be saved without a place.
-_PLACE_OPTIONAL_SPACES = ("Övrigt", "Gården/Utomhus")
-
-_PLACE_LINK_FIELDS = (
-    "rental_property_id",
-    "parking_space_id",
-    "staircase_id",
-    "maintenance_unit_id",
-    "facility_id",
-    "building_id",
-    "property_id",
+# The search options that become a location link on save.
+_PLACE_OPTION_FIELDS = (
+    "rental_property_option_id",
+    "parking_space_option_id",
+    "staircase_option_id",
+    "maintenance_unit_option_id",
+    "facility_option_id",
+    "building_option_id",
+    "property_option_id",
 )
 
 
 def _sends_a_place(vals):
     """True when ``vals`` carry a location link or a location search option."""
-    return any(
-        vals.get(field) or vals.get(field.replace("_id", "_option_id"))
-        for field in _PLACE_LINK_FIELDS
-    )
+    return any(vals.get(field) for field in LOCATION_LINK_FIELDS + _PLACE_OPTION_FIELDS)
 
 
 def create_property_option(env, **kwargs):

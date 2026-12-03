@@ -56,19 +56,33 @@ class RecordManagementService:
                 raise UserError(
                     _(
                         "Utrymme %(space)s kräver en plats. Sök fram och välj ett "
-                        "objekt, till exempel en lägenhet, byggnad eller fastighet, "
-                        "innan du sparar.",
+                        "objekt innan du sparar.",
                         space=request.space_caption,
                     )
                 )
+
+    def _find_option(self, model, option_id, maintenance_request):
+        """The option row ``option_id`` of ``model``, or an empty recordset
+        and a warning when it no longer exists (a newer search replaced it)."""
+        option = self.env[model].search([("id", "=", option_id)])
+        if not option:
+            _logger.warning(
+                "Option %s %s no longer exists; od-%s was saved without it",
+                model,
+                option_id,
+                maintenance_request.id,
+            )
+        return option
 
     def _save_property(self, maintenance_request, vals):
         """Save property data if present."""
         if not vals.get("property_option_id"):
             return
 
-        property_option_record = self.env["maintenance.property.option"].search(
-            [("id", "=", vals.get("property_option_id"))]
+        property_option_record = self._find_option(
+            "maintenance.property.option",
+            vals["property_option_id"],
+            maintenance_request,
         )
         if not property_option_record:
             return
@@ -86,8 +100,10 @@ class RecordManagementService:
         if not vals.get("building_option_id"):
             return
 
-        building_option_record = self.env["maintenance.building.option"].search(
-            [("id", "=", vals.get("building_option_id"))]
+        building_option_record = self._find_option(
+            "maintenance.building.option",
+            vals["building_option_id"],
+            maintenance_request,
         )
         if not building_option_record:
             return
@@ -110,8 +126,10 @@ class RecordManagementService:
         if not vals.get("staircase_option_id"):
             return
 
-        staircase_option_record = self.env["maintenance.staircase.option"].search(
-            [("id", "=", vals.get("staircase_option_id"))]
+        staircase_option_record = self._find_option(
+            "maintenance.staircase.option",
+            vals["staircase_option_id"],
+            maintenance_request,
         )
         if not staircase_option_record:
             return
@@ -132,9 +150,11 @@ class RecordManagementService:
         if not vals.get("rental_property_option_id"):
             return
 
-        rental_property_option_record = self.env[
-            "maintenance.rental.property.option"
-        ].search([("id", "=", vals.get("rental_property_option_id"))])
+        rental_property_option_record = self._find_option(
+            "maintenance.rental.property.option",
+            vals["rental_property_option_id"],
+            maintenance_request,
+        )
         if not rental_property_option_record:
             return
 
@@ -164,9 +184,11 @@ class RecordManagementService:
         if not vals.get("maintenance_unit_option_id"):
             return
 
-        maintenance_unit_option_record = self.env[
-            "maintenance.maintenance.unit.option"
-        ].search([("id", "=", vals.get("maintenance_unit_option_id"))])
+        maintenance_unit_option_record = self._find_option(
+            "maintenance.maintenance.unit.option",
+            vals["maintenance_unit_option_id"],
+            maintenance_request,
+        )
         if not maintenance_unit_option_record:
             return
 
@@ -245,9 +267,11 @@ class RecordManagementService:
         if not vals.get("parking_space_option_id"):
             return
 
-        parking_space_option_record = self.env[
-            "maintenance.parking.space.option"
-        ].search([("id", "=", vals.get("parking_space_option_id"))])
+        parking_space_option_record = self._find_option(
+            "maintenance.parking.space.option",
+            vals["parking_space_option_id"],
+            maintenance_request,
+        )
         if not parking_space_option_record:
             return
 
@@ -276,8 +300,10 @@ class RecordManagementService:
         if not vals.get("facility_option_id"):
             return
 
-        facility_option_record = self.env["maintenance.facility.option"].search(
-            [("id", "=", vals.get("facility_option_id"))]
+        facility_option_record = self._find_option(
+            "maintenance.facility.option",
+            vals["facility_option_id"],
+            maintenance_request,
         )
         if not facility_option_record:
             return
@@ -409,18 +435,20 @@ class RecordManagementService:
             self.unlink_record(old_record)
 
     def _check_keeps_a_place(self, request):
-        """Refuse to remove the rental object when it is the last place on an
-        open ärende whose Utrymme needs one."""
+        """Refuse to remove the rental object when it is the last place on a
+        non-archived ärende whose Utrymme needs one. A maintenance unit serves
+        the rental object and doesn't count as a place of its own here."""
         object_fields = {route["record_field"] for route in all_routes()}
+        other_places = [
+            field
+            for field in LOCATION_LINK_FIELDS
+            if field not in object_fields and field != "maintenance_unit_id"
+        ]
         if (
             request.archive
             or not any(request[field] for field in object_fields)
             or not self.requires_place(request.space_caption)
-            or any(
-                request[field]
-                for field in LOCATION_LINK_FIELDS
-                if field not in object_fields
-            )
+            or any(request[field] for field in other_places)
         ):
             return
         raise UserError(

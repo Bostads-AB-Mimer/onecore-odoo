@@ -16,12 +16,17 @@ from ..utils.test_utils import (
     create_facility,
     create_internal_user,
     create_maintenance_request,
+    create_maintenance_unit,
     create_parking_space,
     create_property_option,
     create_rental_property,
 )
 
 ONCHANGE_LOGGER = "odoo.tests.form.onchange"
+SERVICE_LOGGER = (
+    "odoo.addons.onecore_maintenance_extension.models.services."
+    "record_management_service"
+)
 
 LOCATION_LINK_FIELDS = (
     "rental_property_id",
@@ -51,8 +56,8 @@ SPACES_NEEDING_A_PLACE = (
 
 def place_required_message(space):
     return (
-        f"Utrymme {space} kräver en plats. Sök fram och välj ett objekt, till "
-        "exempel en lägenhet, byggnad eller fastighet, innan du sparar."
+        f"Utrymme {space} kräver en plats. Sök fram och välj ett objekt innan "
+        "du sparar."
     )
 
 
@@ -210,12 +215,20 @@ class TestRequirePlaceOnCreate(TransactionCase):
         option.unlink()
         buildings_before = self.env["maintenance.building"].sudo().search_count([])
 
-        request = self.Request.create(
-            self._vals("Övrigt", building_option_id=option_id)
-        )
+        with self.assertLogs(SERVICE_LOGGER, "WARNING") as logs:
+            request = self.Request.create(
+                self._vals("Övrigt", building_option_id=option_id)
+            )
 
         self.assertTrue(request.exists())
         self.assertFalse(request.building_id)
+        self.assertEqual(
+            [record.getMessage() for record in logs.records],
+            [
+                f"Option maintenance.building.option {option_id} no longer "
+                f"exists; od-{request.id} was saved without it"
+            ],
+        )
         self.assertEqual(
             self.env["maintenance.building"].sudo().search_count([]), buildings_before
         )
@@ -227,6 +240,10 @@ class TestRequirePlaceOnCreate(TransactionCase):
         self.assertEqual(request.space_caption, "Lägenhet")
         for field in LOCATION_LINK_FIELDS:
             self.assertFalse(request[field], field)
+        self.assertFalse(
+            request.message_ids.filtered(lambda message: "Utrymme" in message.body),
+            "the fixture's Utrymme move must not leave a change note",
+        )
         return self.user_env["maintenance.request"].browse(request.id)
 
     def test_existing_lagenhet_without_place_can_be_edited(self):
@@ -304,6 +321,20 @@ class TestRemoveLastPlace(TransactionCase):
         self.assertFalse(request.rental_property_id)
         self.assertFalse(rental.exists())
         self.assertEqual(request.building_id, building)
+
+    def test_lagenhet_with_a_maintenance_unit_too_is_refused(self):
+        """A maintenance unit serves the rental object; it isn't a place of
+        its own for the trash can."""
+        request, rental = self._request_with(
+            "Lägenhet", create_rental_property, "rental_property_id"
+        )
+        unit = create_maintenance_unit(
+            self.env, maintenance_request_id=request.id, type="Tvättstuga"
+        )
+        request.write({"maintenance_unit_id": unit.id})
+
+        self._assert_refused(request, rental, "rental_property_id", "Lägenhet")
+        self.assertEqual(request.maintenance_unit_id, unit)
 
     def test_ovrigt_with_only_rental_property_is_removed(self):
         request, rental = self._request_with(
