@@ -15,6 +15,7 @@
         "security/maintenance.xml",
         "security/ir.model.access.csv",
         "views/maintenance_views.xml",
+        "views/maintenance_request_category_views.xml",
         "views/maintenance_team_view.xml",
         "views/mobile_view.xml",
         "views/my_district_views.xml",
