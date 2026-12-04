@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+    <t t-inherit="mail.AvatarCardPopover" t-inherit-mode="extension">
+        <xpath expr="//button[@t-on-click.stop='onSendClick']" position="attributes">
+            <attribute name="t-if">onecoreCanChat and (user?.share ?? partner?.partner_share) === false</attribute>
+        </xpath>
+    </t>
+</templates>

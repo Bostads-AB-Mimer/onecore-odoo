@@ -11,10 +11,11 @@
         "data/res_lang_data.xml",
         "views/res_users_view.xml",
         "views/ir_module_views.xml",
+        "views/mail_menus.xml",
     ],
     "assets": {
         "web.assets_backend": [
-            "onecore_base_extension/static/src/xml/messaging_menu.xml",
+            "onecore_base_extension/static/src/**/*",
         ],
     },
     "auto_install": True,

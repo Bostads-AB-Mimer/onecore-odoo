@@ -8,7 +8,7 @@ Odoo 19 addons that Bostads AB Mimer uses for ärenden (maintenance requests). O
 |---|---|
 | `onecore_maintenance_extension` | Ärenden: search/creation flow, stages, teams, districts, components, time reports. |
 | `onecore_mail_extension` | Tenant message types, SMS/email to tenants through core, the tenant composer. |
-| `onecore_base_extension` | Login lowercasing, OdooBot off, uninstall protection. |
+| `onecore_base_extension` | Login lowercasing, OdooBot off, chat and channels only for system admins (menu, systray, chat windows, avatar card, server guard), uninstall protection. |
 | `onecore_web_extension` | Frontend patches and dialogs (form, kanban, statusbar). |
 | `onecore_ui` | The `mobile` view type used on phones. |
 | `onecore_auth` | Keycloak login: creates or re-links users at first login. The only addon that isn't `auto_install`. |
