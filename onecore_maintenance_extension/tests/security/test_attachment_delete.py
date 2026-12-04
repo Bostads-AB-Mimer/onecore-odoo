@@ -221,6 +221,28 @@ class TestAttachmentDelete(TransactionCase):
         self.assertEqual(attachment.res_model, "maintenance.request")
         self.assertEqual(attachment.res_id, self.request.id)
 
+    def test_contractor_hide_behind_res_field_is_refused(self):
+        # A file with res_field set drops out of the ärende's attachment list.
+        attachment = self._attach(self.env(user=self.contractor), self.request)
+        with self.assertRaises(UserError) as cm:
+            attachment.write({"res_field": "description"})
+        self.assertEqual(str(cm.exception), _write_error(self.request))
+        self.assertFalse(attachment.sudo().res_field)
+
+    def test_contractor_turn_into_url_is_refused(self):
+        # A file turned into a url attachment can no longer be opened.
+        attachment = self._attach(self.env(user=self.contractor), self.request)
+        with self.assertRaises(UserError) as cm:
+            attachment.write({"type": "url"})
+        self.assertEqual(str(cm.exception), _write_error(self.request))
+        self.assertEqual(attachment.type, "binary")
+
+    def test_contractor_write_unchanged_res_field_and_type_is_allowed(self):
+        self.attachment.with_user(self.contractor).write(
+            {"res_field": False, "type": "binary", "name": "unchanged.png"}
+        )
+        self.assertEqual(self.attachment.name, "unchanged.png")
+
     def test_contractor_replace_content_is_refused(self):
         with self.assertRaises(UserError) as cm:
             self.attachment.with_user(self.contractor).write({"raw": b"other"})

@@ -4,6 +4,9 @@ from odoo.exceptions import UserError
 from .services import ExternalContractorService
 
 GUARDED_MODEL = "maintenance.request"
+# Changing one of these takes the file off its ärende, out of the ärende's
+# file list (res_field) or makes it impossible to open (type).
+PLACEMENT_FIELDS = ("res_model", "res_id", "res_field", "type")
 CONTENT_FIELDS = ("datas", "raw", "db_datas", "url")
 
 
@@ -23,7 +26,7 @@ class IrAttachment(models.Model):
         attached to an ärende.
 
         Without ``vals`` this guards a delete. With ``vals`` it guards a write
-        that moves the file off its ärende (``res_model``/``res_id``) or
+        that changes where or what the file is (``PLACEMENT_FIELDS``) or
         replaces its content. The controller deletes under sudo, so this keys
         on the real uid, not on ``env.su``.
         """
@@ -36,8 +39,10 @@ class IrAttachment(models.Model):
             replaces_content = any(field in vals for field in CONTENT_FIELDS)
             on_request = on_request.filtered(
                 lambda a: replaces_content
-                or ("res_model" in vals and vals["res_model"] != a.res_model)
-                or ("res_id" in vals and vals["res_id"] != a.res_id)
+                or any(
+                    field in vals and (vals[field] or False) != (a[field] or False)
+                    for field in PLACEMENT_FIELDS
+                )
             )
         if not on_request:
             return
