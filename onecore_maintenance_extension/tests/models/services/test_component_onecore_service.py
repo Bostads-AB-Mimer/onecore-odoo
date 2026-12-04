@@ -1038,6 +1038,7 @@ class TestMatchEquipmentComponents(TransactionCase):
                 'subtype_name': 'Diskmaskin 60 cm',
                 'subtype_xpand_code': 'DM01',
                 'category_type': 'EQUIPMENT',
+                'note': False,
             }],
         )
 
@@ -1080,6 +1081,69 @@ class TestMatchEquipmentComponents(TransactionCase):
         matched = self.service.match_values(result, {'diskmaskin'}, self.RENTAL_ID)
 
         self.assertEqual([m['onecore_component_id'] for m in matched], ['comp-disk'])
+
+
+@tagged("onecore")
+class TestLinkValues(TransactionCase):
+    """The row values for chosen OneCore component ids, with their notes."""
+
+    RENTAL_ID = '406-096-04-0101'
+
+    def setUp(self):
+        super().setUp()
+        component_onecore_service._room_components_cache.clear()
+        self.addCleanup(component_onecore_service._room_components_cache.clear)
+        self.mock_api = Mock()
+        self.service = ComponentOneCoreService(self.env)
+        self.service._api = self.mock_api
+
+    def _load(self, rooms, components_per_room):
+        self.mock_api.fetch_rooms.return_value = rooms
+        self.mock_api.parallel_get_json.return_value = components_per_room
+        return self.service.load_room_components('rental', self.RENTAL_ID)
+
+    def _load_kitchen(self):
+        return self._load(
+            [_room('room-kok', 'Kök', 1)],
+            [[
+                _component('comp-disk', 'Diskmaskin', 'Diskmaskin 60 cm'),
+                _component('comp-spis', 'Spis', 'Elspis'),
+            ]],
+        )
+
+    def test_each_row_gets_the_note_of_its_component(self):
+        vals_list, missing_ids = self.service.link_values(
+            self._load_kitchen(),
+            ['comp-disk', 'comp-spis'],
+            self.RENTAL_ID,
+            notes={'comp-disk': 'Läcker under'},
+        )
+
+        self.assertEqual(
+            [(vals['onecore_component_id'], vals['note']) for vals in vals_list],
+            [('comp-disk', 'Läcker under'), ('comp-spis', False)],
+        )
+        self.assertIs(vals_list[1]['note'], False)
+        self.assertEqual(missing_ids, [])
+
+    def test_without_notes_the_note_is_false(self):
+        vals_list, _missing_ids = self.service.link_values(
+            self._load_kitchen(), ['comp-disk'], self.RENTAL_ID
+        )
+
+        self.assertEqual(len(vals_list), 1)
+        self.assertIs(vals_list[0].get('note'), False)
+
+    def test_a_note_for_an_unknown_component_gives_no_row(self):
+        vals_list, missing_ids = self.service.link_values(
+            self._load_kitchen(),
+            ['comp-okand'],
+            self.RENTAL_ID,
+            notes={'comp-okand': 'x'},
+        )
+
+        self.assertEqual(vals_list, [])
+        self.assertEqual(missing_ids, ['comp-okand'])
 
 
 @tagged("onecore")
