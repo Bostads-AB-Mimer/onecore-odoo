@@ -276,8 +276,10 @@ class MaintenanceTeam(models.Model):
     # Card drilldown
     # ------------------------------------------------------------------
     # One ir.actions.act_window record per number (maintenance_team_view.xml),
-    # each with its own path and a domain on active_id. The URL keeps both, so
-    # the list survives a new tab, a shared link or browser Back; an action
+    # and a second one per number for district teams (a cost center code), which
+    # groups the list differently. Each has its own path and a domain and
+    # context on active_id. The URL keeps path and team, so the list and its
+    # grouping survive a new tab, a shared link or browser Back; an action
     # built here as a dict would fall back to the stock action or to an
     # unfiltered list.
     def _open_requests(self, block, heading):
@@ -285,8 +287,9 @@ class MaintenanceTeam(models.Model):
         bucket = self.env.context.get("request_bucket")
         if bucket not in CARD_BLOCKS[block] and bucket not in CONDITION_BUCKETS:
             raise ValueError(f"Unknown request bucket: {bucket!r}")
+        suffix = "_district" if self.cost_center_code else ""
         action = self.env["ir.actions.act_window"]._for_xml_id(
-            f"onecore_maintenance_extension.action_team_{block}_{bucket}"
+            f"onecore_maintenance_extension.action_team_{block}_{bucket}{suffix}"
         )
         label = BUCKET_LABELS[bucket]
         title = f"{self.name}: {heading}{label.lower() if heading else label}"
