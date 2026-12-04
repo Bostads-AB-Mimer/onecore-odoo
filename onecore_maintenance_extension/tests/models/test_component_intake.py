@@ -10,6 +10,7 @@ from odoo.exceptions import AccessError
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase
 
+from odoo.addons.onecore_maintenance_extension.models import maintenance
 from odoo.addons.onecore_maintenance_extension.models.services import (
     component_onecore_service,
 )
@@ -427,6 +428,43 @@ class TestComponentIntake(TransactionCase):
         self.api.fetch_rooms_by_facility_id.assert_called_once_with(FACILITY_ID)
         self.api.fetch_rooms.assert_not_called()
 
+    def test_unit_request_puts_the_note_on_its_row(self):
+        self.api.fetch_components_by_room.return_value = [
+            _component("comp-tvatt", "Tvättmaskin", "Tvättmaskin 8 kg"),
+        ]
+
+        request = self._create(
+            onecore_components=[{"id": "comp-tvatt", "note": "Läcker"}],
+            **self._unit_vals(),
+        )
+
+        row = request.component_ids
+        self.assertEqual(
+            (row.onecore_component_id, row.rental_id, row.note),
+            ("comp-tvatt", UNIT_ID, "Läcker"),
+        )
+
+    def test_facility_request_puts_the_note_on_its_row(self):
+        facility = create_facility(self.env, facility_id=FACILITY_ID)
+        self.api.fetch_rooms_by_facility_id.return_value = [_room("room-kontor", "KONTOR", 1)]
+        self.api.parallel_get_json.return_value = [
+            [_component("comp-golv", "Golv", "Linoleum", "SURFACE")]
+        ]
+
+        request = self._create(
+            onecore_components=[{"id": "comp-golv", "note": "Spricka"}],
+            space_caption="Lokal",
+            rental_property_id=False,
+            # A string id, as core sends it
+            facility_id=str(facility.id),
+        )
+
+        row = request.component_ids
+        self.assertEqual(
+            (row.onecore_component_id, row.rental_id, row.note),
+            ("comp-golv", FACILITY_ID, "Spricka"),
+        )
+
     def test_request_without_the_room_grid_gets_a_note(self):
         # A rental object alone isn't enough: the Utrymme decides
         with self.assertLogs(MAINTENANCE_LOGGER, "WARNING") as logs:
@@ -778,6 +816,40 @@ class TestComponentIntake(TransactionCase):
         self.assertFalse(request.component_ids)
         self.assertFalse(self._notes(request))
         self.api.fetch_rooms.assert_not_called()
+
+    def test_a_value_that_is_not_a_list_is_warned_about_once_per_write(self):
+        first = self._create()
+        second = self._create()
+
+        with self.assertLogs(MAINTENANCE_LOGGER, "WARNING") as logs:
+            (first | second).write({"onecore_components": "comp-spis"})
+
+        self.assertEqual(
+            [
+                record.getMessage()
+                for record in logs.records
+                if "not a list" in record.getMessage()
+            ],
+            [
+                "Ignoring onecore_components 'comp-spis' on maintenance request "
+                f"{[first.id, second.id]}: not a list"
+            ],
+        )
+        self.assertFalse((first | second).component_ids)
+
+    def test_the_create_log_leaves_out_component_notes(self):
+        note = "Hyresgästen har en hund"
+
+        # Patched rather than assertLogs, which captures no INFO line from
+        # this logger on Odoo 19.0-20260324
+        with patch.object(maintenance._logger, "info") as info:
+            request = self._create(onecore_components=[{"id": "comp-frys", "note": note}])
+
+        output = str(info.call_args_list)
+        self.assertIn("Creating maintenance requests", output)
+        self.assertNotIn(note, output)
+        # The note itself is still saved
+        self.assertEqual(self._row_notes(request), [("comp-frys", note)])
 
     # A Mina sidor fault report: the equipment code ticks the flat's components
 

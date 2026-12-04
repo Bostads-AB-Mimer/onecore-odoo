@@ -35,7 +35,6 @@ from .constants import (
     CREATION_ORIGINS,
     FORM_STATES,
     COMPONENT_SYNC_GRACE,
-    LOCATION_LINK_FIELDS,
 )
 from .mixins import (
     SearchFieldsMixin,
@@ -1852,7 +1851,14 @@ class OneCoreMaintenanceRequest(
 
     @api.model_create_multi
     def create(self, vals_list):
-        _logger.info(f"Creating maintenance requests: {vals_list}")
+        # onecore_components holds free-text notes, which can be personal data
+        _logger.info(
+            "Creating maintenance requests: %s",
+            [
+                {k: v for k, v in vals.items() if k != "onecore_components"}
+                for vals in vals_list
+            ],
+        )
 
         images = []
         # Not fields: OneCore components to add as rows after create
@@ -1889,11 +1895,16 @@ class OneCoreMaintenanceRequest(
         option_vals_list = []
         for vals in vals_list:
             # OneCore sends Many2one ids as strings. create() does not keep
-            # a link given as a string, so the ids are made ints here.
-            for link_field in LOCATION_LINK_FIELDS:
-                value = vals.get(link_field)
-                if isinstance(value, str) and value.isdigit():
-                    vals[link_field] = int(value)
+            # a many2one given as a string, so the ids are made ints here.
+            for name, value in vals.items():
+                field = self._fields.get(name)
+                if (
+                    field
+                    and field.type == "many2one"
+                    and isinstance(value, str)
+                    and value.isdecimal()
+                ):
+                    vals[name] = int(value)
             option_vals_list.append({f: vals.pop(f, False) for f in _option_fields})
 
         # Create maintenance requests
@@ -1910,8 +1921,6 @@ class OneCoreMaintenanceRequest(
             vals = {**vals_list[idx], **option_vals_list[idx]}
 
             create_service.create_related_records(request, vals)
-            # A link sent as a string id reads back empty until re-read
-            request.invalidate_recordset(list(LOCATION_LINK_FIELDS))
 
             if images[idx]:
                 create_service.handle_images(request, images[idx])
@@ -2077,11 +2086,11 @@ class OneCoreMaintenanceRequest(
             self._post_loan_product_messages(loan_product_messages)
             change_tracker.post_change_notifications(self, changes_by_record)
 
-        for record in self:
-            entries = record._onecore_component_entries(
-                onecore_component_ids, onecore_components
-            )
-            if entries is not None:
+        entries = self._onecore_component_entries(
+            onecore_component_ids, onecore_components
+        )
+        if entries is not None:
+            for record in self:
                 record._link_onecore_components(entries)
 
         # MIM-486: hand returned requests back to the orderer's team. Resolved

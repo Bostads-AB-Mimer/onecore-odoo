@@ -125,14 +125,3 @@ EQUIPMENT_CODE_COMPONENT_TYPES = {
     "TÅ": ("Torkskåp",),
     "MA": ("Mangel",),
 }
-
-# The ärende's links to its location snapshots.
-LOCATION_LINK_FIELDS = (
-    "rental_property_id",
-    "parking_space_id",
-    "staircase_id",
-    "maintenance_unit_id",
-    "facility_id",
-    "building_id",
-    "property_id",
-)
