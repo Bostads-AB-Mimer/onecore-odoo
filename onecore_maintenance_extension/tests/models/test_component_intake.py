@@ -640,6 +640,37 @@ class TestComponentIntake(TransactionCase):
 
         self.assertEqual(self._row_notes(request), [("comp-frys", "Isig")])
 
+    def test_repeated_component_keeps_its_first_non_empty_note(self):
+        request = self._create(
+            onecore_components=[
+                {"id": "comp-frys", "note": None},
+                {"id": "comp-frys", "note": "Isig"},
+                {"id": "comp-frys", "note": "Dörren sluter inte"},
+            ]
+        )
+
+        self.assertEqual(self._row_notes(request), [("comp-frys", "Isig")])
+
+    def test_create_of_several_requests_puts_each_its_own_note(self):
+        requests = self.env["maintenance.request"].with_user(self.manager).create(
+            [
+                self._vals(name="Besiktning 123 – Utan komponenter"),
+                self._vals(
+                    name="Besiktning 123 – Kök",
+                    onecore_components=[{"id": "comp-frys", "note": "Isig"}],
+                ),
+                self._vals(
+                    name="Besiktning 123 – Golv",
+                    onecore_components=[{"id": "comp-golv", "note": "Spricka"}],
+                ),
+            ]
+        )
+
+        self.assertEqual(
+            [self._row_notes(request) for request in requests],
+            [[], [("comp-frys", "Isig")], [("comp-golv", "Spricka")]],
+        )
+
     def test_component_entries_without_an_id_are_ignored(self):
         request = self._create(
             onecore_components=[
@@ -731,7 +762,10 @@ class TestComponentIntake(TransactionCase):
 
         self.assertTrue(request.exists())
         self.assertFalse(request.component_ids)
-        self.assertEqual(len(self._notes(request)), 1)
+        self.assertIn(
+            "1 komponent kunde inte kopplas till ärendet eftersom OneCore inte svarade.",
+            self._notes(request).body,
+        )
 
     def test_components_that_are_not_a_list_are_ignored_with_a_warning(self):
         with self.assertLogs(MAINTENANCE_LOGGER, "WARNING") as logs:
