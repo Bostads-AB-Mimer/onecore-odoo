@@ -1,3 +1,5 @@
+from lxml import etree
+
 from odoo.tests.common import TransactionCase
 from odoo.tests import tagged
 from odoo.exceptions import AccessError
@@ -81,14 +83,80 @@ class TestMaintenanceBasicUserSecurity(TransactionCase):
         with self.assertRaises(AccessError):
             request_as_unprivileged.write({"name": "Unauthorized update"})
 
-    def test_basic_user_with_permissions_can_delete_maintenance_records(self):
-        """Basic users with maintenance permissions should be able to delete maintenance records"""
+    def _create_system_admin(self):
+        return self.env["res.users"].create(
+            {
+                "name": "System Admin",
+                "login": "sysadmin_mim2348@test.com",
+                "email": "sysadmin_mim2348@test.com",
+                "group_ids": [(6, 0, [
+                    self.env.ref("base.group_user").id,
+                    self.env.ref("base.group_system").id,
+                    self.env.ref("maintenance.group_equipment_manager").id,
+                ])],
+            }
+        )
+
+    def _view_root_delete(self, user):
+        form_view = self.env.ref("maintenance.hr_equipment_request_view_form")
+        list_view = self.env.ref("maintenance.hr_equipment_request_view_tree")
+        result = (
+            self.env["maintenance.request"]
+            .with_user(user)
+            .get_views([(form_view.id, "form"), (list_view.id, "list")])
+        )
+        form_root = etree.fromstring(result["views"]["form"]["arch"])
+        list_root = etree.fromstring(result["views"]["list"]["arch"])
+        return form_root.get("delete"), list_root.get("delete")
+
+    def test_basic_user_with_permissions_cannot_delete_maintenance_records(self):
+        """Handläggare (equipment managers) are refused when deleting an ärende"""
         request = create_maintenance_request(self.env)
 
         basic_user_env = self.env(user=self.basic_user_with_maintenance_permissions)
         request_as_user = basic_user_env["maintenance.request"].browse(request.id)
-        request_as_user.unlink()
-        self.assertFalse(request_as_user.exists())
+        with self.assertRaises(AccessError):
+            request_as_user.unlink()
+        self.assertTrue(self.env["maintenance.request"].browse(request.id).exists())
+
+    def test_system_admin_can_delete_maintenance_records(self):
+        """System administrators can delete an ärende"""
+        request = create_maintenance_request(self.env)
+        sysadmin = self._create_system_admin()
+
+        request.with_user(sysadmin).unlink()
+        self.assertFalse(self.env["maintenance.request"].browse(request.id).exists())
+
+    def test_basic_user_with_permissions_views_have_no_delete(self):
+        """Form and list views render delete="False" for handläggare"""
+        form_delete, list_delete = self._view_root_delete(
+            self.basic_user_with_maintenance_permissions
+        )
+        self.assertEqual(form_delete, "False")
+        self.assertEqual(list_delete, "False")
+
+    def test_system_admin_form_view_keeps_delete(self):
+        """The form view does not disable delete for system administrators"""
+        form_delete, _list_delete = self._view_root_delete(self._create_system_admin())
+        self.assertNotEqual(form_delete, "False")
+
+    def test_basic_user_with_permissions_can_copy_maintenance_records(self):
+        """Handläggare can still duplicate an ärende"""
+        request = create_maintenance_request(self.env)
+
+        copy = request.with_user(self.basic_user_with_maintenance_permissions).copy()
+        self.assertTrue(copy.exists())
+        self.assertNotEqual(copy.id, request.id)
+
+    def test_only_system_group_has_unlink_on_maintenance_request(self):
+        """Only base.group_system holds unlink rights on maintenance.request"""
+        accesses = self.env["ir.model.access"].search(
+            [
+                ("model_id.model", "=", "maintenance.request"),
+                ("perm_unlink", "=", True),
+            ]
+        )
+        self.assertEqual(accesses.group_id, self.env.ref("base.group_system"))
 
     def test_basic_user_without_permissions_cannot_delete_maintenance_records(self):
         """Basic users without equipment manager group should not be able to delete maintenance records"""

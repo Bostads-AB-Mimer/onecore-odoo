@@ -64,6 +64,13 @@ ORDERED_FIELDS = {
     "new_info": "ordered_new_info_count",
     "supplier_message": "ordered_supplier_message_count",
 }
+# Every card number with a list behind it, Förfallna included.
+QUEUE_ACTION_BUCKETS = (*QUEUE_FIELDS, "overdue")
+ORDERED_ACTION_BUCKETS = (*ORDERED_FIELDS, "overdue")
+CARD_ACTIONS = (
+    *(("queue", bucket) for bucket in QUEUE_ACTION_BUCKETS),
+    *(("ordered", bucket) for bucket in ORDERED_ACTION_BUCKETS),
+)
 
 
 @tagged("onecore")
@@ -154,6 +161,19 @@ class TestMaintenanceTeamCard(TransactionCase):
             team.with_user(self.viewer).with_context(request_bucket=bucket), method
         )()
         return self._search(action["domain"], team)
+
+    def _card_action(self, block, bucket, suffix=""):
+        return self.env.ref(
+            f"onecore_maintenance_extension.action_team_{block}_{bucket}{suffix}"
+        )
+
+    def _click(self, team, block, bucket):
+        """The action a click on one card number returns."""
+        team = team.with_user(self.viewer).with_context(request_bucket=bucket)
+        return getattr(team, f"action_open_{block}_requests")()
+
+    def _context(self, context, team):
+        return safe_eval(context, {"active_id": team.id})
 
     def test_queue_counts(self):
         self.assertEqual(
@@ -290,8 +310,121 @@ class TestMaintenanceTeamCard(TransactionCase):
         ).action_open_queue_requests()
         self.assertEqual(
             safe_eval(action["context"], {"active_id": self.vast.id}),
-            {"default_maintenance_team_id": self.vast.id},
+            {"default_maintenance_team_id": self.vast.id, "group_by": ["user_id"]},
         )
+
+    def test_plain_queue_actions_group_on_resource(self):
+        for bucket in QUEUE_ACTION_BUCKETS:
+            with self.subTest(bucket=bucket):
+                self.assertEqual(
+                    self._context(self._card_action("queue", bucket).context, self.vast),
+                    {
+                        "default_maintenance_team_id": self.vast.id,
+                        "group_by": ["user_id"],
+                    },
+                )
+
+    def test_plain_ordered_actions_group_on_orderer(self):
+        for bucket in ORDERED_ACTION_BUCKETS:
+            with self.subTest(bucket=bucket):
+                self.assertEqual(
+                    self._context(
+                        self._card_action("ordered", bucket).context, self.vast
+                    ),
+                    {"group_by": ["owner_user_id"]},
+                )
+
+    def test_district_queue_actions_group_on_kvv_area(self):
+        for bucket in QUEUE_ACTION_BUCKETS:
+            with self.subTest(bucket=bucket):
+                action = self._card_action("queue", bucket, "_district")
+                self.assertEqual(
+                    self._context(action.context, self.vast),
+                    {
+                        "default_maintenance_team_id": self.vast.id,
+                        "group_by": ["kvv_area_code"],
+                    },
+                )
+
+    def test_district_ordered_actions_group_on_orderer(self):
+        for bucket in ORDERED_ACTION_BUCKETS:
+            with self.subTest(bucket=bucket):
+                action = self._card_action("ordered", bucket, "_district")
+                self.assertEqual(
+                    self._context(action.context, self.vast),
+                    {"group_by": ["owner_user_id"]},
+                )
+
+    def test_district_actions_list_the_same_requests_under_their_own_path(self):
+        for block, bucket in CARD_ACTIONS:
+            with self.subTest(block=block, bucket=bucket):
+                plain = self._card_action(block, bucket)
+                district = self._card_action(block, bucket, "_district")
+                self.assertEqual(district.name, plain.name)
+                self.assertEqual(district.res_model, plain.res_model)
+                self.assertEqual(district.domain, plain.domain)
+                self.assertEqual(district.path, f"{plain.path}-district")
+
+    def test_card_actions_open_as_list_also_on_phones(self):
+        for suffix in ("", "_district"):
+            for block, bucket in CARD_ACTIONS:
+                with self.subTest(block=block, bucket=bucket, suffix=suffix):
+                    action = self._card_action(block, bucket, suffix)
+                    self.assertEqual(
+                        action.view_mode,
+                        "list,kanban,form,pivot,graph,calendar,activity",
+                    )
+                    self.assertEqual(action.mobile_view_mode, "list")
+
+    def test_district_team_numbers_open_the_district_actions(self):
+        self.vast.cost_center_code = "61999"
+        for block, bucket in CARD_ACTIONS:
+            with self.subTest(block=block, bucket=bucket):
+                self.assertEqual(
+                    self._click(self.vast, block, bucket)["id"],
+                    self._card_action(block, bucket, "_district").id,
+                )
+
+    def test_team_without_district_numbers_open_the_plain_actions(self):
+        for block, bucket in CARD_ACTIONS:
+            with self.subTest(block=block, bucket=bucket):
+                action = self._click(self.vast, block, bucket)
+                self.assertEqual(action["id"], self._card_action(block, bucket).id)
+                self.assertEqual(
+                    self._context(action["context"], self.vast).get("group_by"),
+                    ["user_id"] if block == "queue" else ["owner_user_id"],
+                )
+
+    def test_district_team_new_info_list_holds_the_counted_requests(self):
+        self.vast.cost_center_code = "61999"
+        self.assertEqual(
+            self._click(self.vast, "queue", "new_info")["id"],
+            self._card_action("queue", "new_info", "_district").id,
+        )
+        opened = self._opened(self.vast, "action_open_queue_requests", "new_info")
+        self.assertEqual(
+            opened, self.ost_message_at_vast | self.vast_new_tenant_at_vast
+        )
+        self.assertEqual(self._counts(self.vast, QUEUE_FIELDS)["new_info"], 2)
+
+    def test_district_and_plain_teams_open_24_distinct_paths(self):
+        self.vast.cost_center_code = "61999"
+        paths = [
+            self._click(team, block, bucket)["path"]
+            for team in (self.vast, self.ost)
+            for block, bucket in CARD_ACTIONS
+        ]
+        self.assertEqual(len(paths), 24)
+        self.assertEqual(len(set(paths)), 24)
+
+    def test_district_list_is_titled_after_the_number(self):
+        self.vast.cost_center_code = "61999"
+        action = self._click(self.vast, "queue", "active")
+        self.assertEqual(
+            action["id"], self._card_action("queue", "active", "_district").id
+        )
+        self.assertEqual(action["display_name"], "Väst (test): Aktiva")
+        self.assertEqual(action["name"], action["display_name"])
 
     def test_opened_list_is_titled_after_the_number(self):
         """The breadcrumb reads display_name first, so both must be set."""
