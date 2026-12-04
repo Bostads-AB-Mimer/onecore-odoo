@@ -1,0 +1,257 @@
+import base64
+
+from odoo.exceptions import AccessError, UserError
+from odoo.tests import tagged
+from odoo.tests.common import TransactionCase
+
+from ..utils.test_utils import (
+    create_external_contractor_user,
+    create_internal_user,
+    create_maintenance_request,
+    create_maintenance_team,
+)
+
+
+def _unlink_error(*requests):
+    ids = ", ".join(f"od-{i}" for i in sorted({r.id for r in requests}))
+    return (
+        f"Du kan inte ta bort bilagor på ärende {ids}. "
+        "Be en handläggare att ta bort bilagan."
+    )
+
+
+def _write_error(*requests):
+    ids = ", ".join(f"od-{i}" for i in sorted({r.id for r in requests}))
+    return (
+        f"Du kan inte flytta eller ersätta bilagor på ärende {ids}. "
+        "Be en handläggare om hjälp."
+    )
+
+
+@tagged("onecore")
+class TestAttachmentDelete(TransactionCase):
+    def setUp(self):
+        super().setUp()
+        self.contractor = create_external_contractor_user(self.env)
+        self.team = create_maintenance_team(
+            self.env, member_ids=[(4, self.contractor.id)]
+        )
+        self.other_team = create_maintenance_team(self.env)
+        self.request = create_maintenance_request(
+            self.env, maintenance_team_id=self.team.id
+        )
+        self.second_request = create_maintenance_request(
+            self.env, maintenance_team_id=self.team.id
+        )
+        self.other_request = create_maintenance_request(
+            self.env, maintenance_team_id=self.other_team.id
+        )
+        self.handlaggare = create_internal_user(self.env)
+        self.attachment = self._attach(self.env, self.request)
+
+    def _attach(self, env, request, name="photo.png"):
+        return env["ir.attachment"].create(
+            {
+                "name": name,
+                "raw": b"image-bytes",
+                "res_model": "maintenance.request",
+                "res_id": request.id,
+            }
+        )
+
+    def _pending(self, user, name="pending.png"):
+        return (
+            self.env["ir.attachment"]
+            .with_user(user)
+            .create(
+                {
+                    "name": name,
+                    "raw": b"pending-bytes",
+                    "res_model": "mail.compose.message",
+                    "res_id": 0,
+                }
+            )
+        )
+
+    def _post_with_attachment(self, user):
+        """Post a comment with one composer file, as the chatter does."""
+        pending = self._pending(user)
+        message = self.request.with_user(user).message_post(
+            body="Bild från platsen",
+            message_type="comment",
+            attachment_ids=[pending.id],
+        )
+        return message, pending
+
+    # Contractor: deleting is refused
+
+    def test_contractor_unlink_on_team_request_is_refused(self):
+        with self.assertRaises(UserError) as cm:
+            self.attachment.with_user(self.contractor).unlink()
+        self.assertEqual(str(cm.exception), _unlink_error(self.request))
+        self.assertTrue(self.attachment.exists())
+
+    def test_contractor_unlink_of_own_upload_is_refused(self):
+        attachment = self._attach(self.env(user=self.contractor), self.request)
+        self.assertEqual(attachment.create_uid, self.contractor)
+        with self.assertRaises(UserError) as cm:
+            attachment.unlink()
+        self.assertEqual(str(cm.exception), _unlink_error(self.request))
+        self.assertTrue(attachment.exists())
+
+    def test_contractor_message_update_without_attachments_is_refused(self):
+        # /mail/message/update_content passes the message in sudo, the thread
+        # as the user.
+        message, attachment = self._post_with_attachment(self.contractor)
+        with self.assertRaises(UserError) as cm:
+            self.request.with_user(self.contractor)._message_update_content(
+                message.with_user(self.contractor).sudo(), body="", attachment_ids=[]
+            )
+        self.assertEqual(str(cm.exception), _unlink_error(self.request))
+        self.assertTrue(attachment.exists())
+        self.assertEqual(message.attachment_ids, attachment)
+
+    def test_contractor_controller_delete_is_refused(self):
+        message, attachment = self._post_with_attachment(self.contractor)
+        as_contractor = attachment.with_user(self.contractor)
+        self.assertTrue(as_contractor._has_attachments_ownership([None]))
+        with self.assertRaises(UserError) as cm:
+            as_contractor.sudo()._delete_and_notify(message)
+        self.assertEqual(str(cm.exception), _unlink_error(self.request))
+        self.assertTrue(attachment.exists())
+        self.assertEqual(message.attachment_ids, attachment)
+
+    def test_contractor_mixed_batch_is_refused_whole(self):
+        pending = self._pending(self.contractor)
+        batch = (self.attachment | pending).with_user(self.contractor)
+        with self.assertRaises(UserError) as cm:
+            batch.unlink()
+        self.assertEqual(str(cm.exception), _unlink_error(self.request))
+        self.assertTrue(self.attachment.exists())
+        self.assertTrue(pending.exists())
+
+    def test_contractor_unlink_on_several_requests_names_each_once(self):
+        second = self._attach(self.env, self.second_request)
+        extra = self._attach(self.env, self.request, name="extra.png")
+        batch = (second | self.attachment | extra).with_user(self.contractor)
+        with self.assertRaises(UserError) as cm:
+            batch.unlink()
+        self.assertEqual(
+            str(cm.exception), _unlink_error(self.request, self.second_request)
+        )
+        self.assertTrue(second.exists())
+        self.assertTrue(self.attachment.exists())
+        self.assertTrue(extra.exists())
+
+    def test_contractor_unlink_on_other_team_request_is_access_error(self):
+        attachment = self._attach(self.env, self.other_request)
+        with self.assertRaises(AccessError) as cm:
+            attachment.with_user(self.contractor).unlink()
+        self.assertNotIn(f"od-{self.other_request.id}", str(cm.exception))
+        self.assertTrue(attachment.exists())
+
+    # Contractor: adding files and composer files still work
+
+    def test_contractor_post_with_attachment_moves_it_to_request(self):
+        message, attachment = self._post_with_attachment(self.contractor)
+        self.assertEqual(attachment.res_model, "maintenance.request")
+        self.assertEqual(attachment.res_id, self.request.id)
+        self.assertEqual(message.attachment_ids, attachment)
+
+    def test_contractor_can_create_attachment_on_request(self):
+        attachment = self._attach(
+            self.env(user=self.contractor), self.request, name="new.png"
+        )
+        self.assertEqual(attachment.res_model, "maintenance.request")
+        self.assertEqual(attachment.res_id, self.request.id)
+        self.assertEqual(attachment.sudo().raw, b"image-bytes")
+
+    def test_contractor_can_unlink_own_pending_composer_attachment(self):
+        pending = self._pending(self.contractor)
+        pending.unlink()
+        self.assertFalse(pending.exists())
+
+    # Handläggare and root delete as before
+
+    def test_handlaggare_unlink_deletes(self):
+        self.attachment.with_user(self.handlaggare).unlink()
+        self.assertFalse(self.attachment.exists())
+
+    def test_handlaggare_message_update_removes_attachments(self):
+        message, attachment = self._post_with_attachment(self.handlaggare)
+        self.request.with_user(self.handlaggare)._message_update_content(
+            message.with_user(self.handlaggare).sudo(), body="", attachment_ids=[]
+        )
+        self.assertFalse(attachment.exists())
+
+    def test_root_unlink_deletes(self):
+        self.attachment.unlink()
+        self.assertFalse(self.attachment.exists())
+
+    # Contractor: moving or replacing is refused, other edits are allowed
+
+    def test_contractor_move_to_other_request_is_refused(self):
+        with self.assertRaises(UserError) as cm:
+            self.attachment.with_user(self.contractor).write(
+                {"res_id": self.second_request.id}
+            )
+        self.assertEqual(str(cm.exception), _write_error(self.request))
+        self.assertEqual(self.attachment.res_model, "maintenance.request")
+        self.assertEqual(self.attachment.res_id, self.request.id)
+
+    def test_contractor_move_to_own_partner_is_refused(self):
+        with self.assertRaises(UserError) as cm:
+            self.attachment.with_user(self.contractor).write(
+                {
+                    "res_model": "res.partner",
+                    "res_id": self.contractor.partner_id.id,
+                }
+            )
+        self.assertEqual(str(cm.exception), _write_error(self.request))
+        self.assertEqual(self.attachment.res_model, "maintenance.request")
+        self.assertEqual(self.attachment.res_id, self.request.id)
+
+    def test_contractor_move_to_composer_is_refused(self):
+        # A composer file is removable, so moving one there would open a way
+        # around the delete guard.
+        attachment = self._attach(self.env(user=self.contractor), self.request)
+        with self.assertRaises(UserError) as cm:
+            attachment.write({"res_model": "mail.compose.message", "res_id": 0})
+        self.assertEqual(str(cm.exception), _write_error(self.request))
+        self.assertEqual(attachment.res_model, "maintenance.request")
+        self.assertEqual(attachment.res_id, self.request.id)
+
+    def test_contractor_replace_content_is_refused(self):
+        with self.assertRaises(UserError) as cm:
+            self.attachment.with_user(self.contractor).write({"raw": b"other"})
+        self.assertEqual(str(cm.exception), _write_error(self.request))
+        self.assertEqual(self.attachment.raw, b"image-bytes")
+
+    def test_contractor_replace_datas_is_refused(self):
+        with self.assertRaises(UserError) as cm:
+            self.attachment.with_user(self.contractor).write(
+                {"datas": base64.b64encode(b"other")}
+            )
+        self.assertEqual(str(cm.exception), _write_error(self.request))
+        self.assertEqual(self.attachment.raw, b"image-bytes")
+
+    def test_contractor_rename_is_allowed(self):
+        self.attachment.with_user(self.contractor).write({"name": "renamed.png"})
+        self.assertEqual(self.attachment.name, "renamed.png")
+
+    def test_contractor_write_same_res_model_and_res_id_is_allowed(self):
+        self.attachment.with_user(self.contractor).write(
+            {
+                "res_model": "maintenance.request",
+                "res_id": self.request.id,
+                "name": "same-place.png",
+            }
+        )
+        self.assertEqual(self.attachment.res_id, self.request.id)
+        self.assertEqual(self.attachment.name, "same-place.png")
+
+    def test_handlaggare_move_is_allowed(self):
+        self.attachment.with_user(self.handlaggare).write(
+            {"res_id": self.second_request.id}
+        )
+        self.assertEqual(self.attachment.res_id, self.second_request.id)
