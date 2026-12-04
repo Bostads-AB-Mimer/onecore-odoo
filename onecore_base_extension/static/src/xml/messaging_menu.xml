@@ -4,5 +4,17 @@
         <xpath expr="//t[@t-if='installationRequest.isShown and !store.discuss.searchTerm']" position="attributes">
             <attribute name="t-if">false</attribute>
         </xpath>
+        <xpath expr="//button[hasclass('o-mail-MessagingMenu-headerFilter')][contains(@t-on-click, &quot;activeTab = 'chat'&quot;)]" position="attributes">
+            <attribute name="t-if">onecoreCanChat</attribute>
+        </xpath>
+        <xpath expr="//button[hasclass('o-mail-MessagingMenu-headerFilter')][contains(@t-on-click, &quot;activeTab = 'channel'&quot;)]" position="attributes">
+            <attribute name="t-if">onecoreCanChat</attribute>
+        </xpath>
+        <xpath expr="//button[@t-on-click.stop='onClickNewMessage']" position="attributes">
+            <attribute name="t-if">!ui.isSmall and onecoreCanChat</attribute>
+        </xpath>
+        <xpath expr="//DiscussSearch" position="attributes">
+            <attribute name="t-if">onecoreCanChat and !['inbox', 'starred'].includes(store.discuss.activeTab)</attribute>
+        </xpath>
     </t>
 </templates>
