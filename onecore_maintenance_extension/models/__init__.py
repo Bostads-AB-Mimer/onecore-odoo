@@ -20,3 +20,5 @@ from . import backfill_wizard
 from . import close_request_decline_wizard
 from . import maintenance_time_report_wizard
 from . import ir_attachment
+from . import ir_http
+from . import mail_message

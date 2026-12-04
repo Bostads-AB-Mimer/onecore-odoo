@@ -9,8 +9,9 @@ import { patch } from "@web/core/utils/patch";
 const EXTERNAL_CONTRACTOR_GROUP =
     "onecore_maintenance_extension.group_external_contractor";
 
-// Resolves the group once at startup, so getters can read it synchronously.
-// The server refuses the removal anyway; this only hides the buttons.
+// Reads the group once at startup, so getters can read it synchronously. The
+// server sends it with the session, so this makes no call of its own. The
+// server refuses the removal anyway; this only hides the buttons.
 export const externalContractorService = {
     async start() {
         let contractor = false;
@@ -33,16 +34,17 @@ export function isExternalContractor(env) {
     );
 }
 
-// External contractors cannot remove files attached to an ärende, so the
-// Remove action is hidden on them. Files still in the composer keep their
-// remove button (the attachment list shows it there regardless).
+// External contractors cannot remove files shown on an ärende, so the Remove
+// action is hidden on them: files of the ärende and files of its log messages
+// (a completed activity's files belong to the message). Files still in the
+// composer keep their remove button (the attachment list shows it there
+// regardless).
 patch(Attachment.prototype, {
     get isDeletable() {
-        const model = this.thread?.model ?? this.message?.thread?.model;
-        if (
-            model === "maintenance.request" &&
-            isExternalContractor(this.store.env)
-        ) {
+        const onRequest = [this.thread, this.message?.thread].some(
+            (thread) => thread?.model === "maintenance.request"
+        );
+        if (onRequest && isExternalContractor(this.store.env)) {
             return false;
         }
         return super.isDeletable;
