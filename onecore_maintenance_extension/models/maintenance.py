@@ -1595,11 +1595,18 @@ class OneCoreMaintenanceRequest(
                 and record.due_date
                 == fields.Date.add(base_date, days=record.priority_days)
             )
+            removes_priority = bool(record.priority_expanded) and not default_vals
             record.priority_expanded = default_vals.get("priority_expanded", False)
             record.priority_weeks = default_vals.get("priority_weeks", 0)
             record.priority_from_category_default = bool(default_vals)
             if drop_due_date:
                 record.due_date = False
+            if removes_priority:
+                updates = MaintenanceStageManager(self.env).handle_priority_removed(
+                    record
+                )
+                if "stage_id" in updates:
+                    record.stage_id = updates["stage_id"]
 
     @api.onchange("priority_expanded", "priority_weeks")
     def _onchange_priority_follows_category(self):
@@ -1801,13 +1808,17 @@ class OneCoreMaintenanceRequest(
         without_priority = maintenance_requests.filtered(
             lambda r: not r.priority_expanded
         )
-        requests_by_default = without_priority.grouped(
-            lambda r: tuple(
-                r.maintenance_request_category_id._default_priority_vals().items()
-            )
-            if r.maintenance_request_category_id
-            else ()
-        )
+
+        def default_vals_for(request):
+            category = request.maintenance_request_category_id
+            default_vals = category._default_priority_vals() if category else {}
+            if default_vals and request.due_date:
+                # A due date sent without a priority is kept: written along
+                # with the priority, it is not computed from it.
+                default_vals["due_date"] = request.due_date
+            return tuple(default_vals.items())
+
+        requests_by_default = without_priority.grouped(default_vals_for)
         for default_vals, requests in requests_by_default.items():
             if default_vals:
                 requests.write(dict(default_vals))

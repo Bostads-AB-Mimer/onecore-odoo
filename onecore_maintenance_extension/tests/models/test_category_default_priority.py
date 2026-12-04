@@ -5,13 +5,19 @@ sent is never overwritten, and saved ärenden are not changed.
 from datetime import timedelta
 from unittest.mock import patch
 
+from odoo import fields
+from odoo.exceptions import UserError
 from odoo.tests import Form, tagged
 from odoo.tests.common import TransactionCase
 
 from ...models.services import management_area_service as mas_module
 from ...models.services import onecore_flag_sync_service as sync_module
 from ...models.services.record_management_service import RecordManagementService
-from ..utils.test_utils import create_internal_user, create_maintenance_request
+from ..utils.test_utils import (
+    create_internal_user,
+    create_maintenance_request,
+    create_maintenance_team,
+)
 
 
 class CategoryDefaultPriorityFixture:
@@ -201,6 +207,34 @@ class TestCategoryDefaultPriorityCreate(
 
         self.assertEqual(request.priority_expanded, "5")
 
+    def test_sent_due_date_is_kept_with_the_category_default(self):
+        due_date = fields.Date.today() + timedelta(days=90)
+
+        request = self._request(self.cat_7, due_date=due_date)
+
+        self.assertEqual(request.priority_expanded, "7")
+        self.assertEqual(request.due_date, due_date)
+
+    def test_batch_create_keeps_only_the_sent_due_date(self):
+        due_date = fields.Date.today() + timedelta(days=90)
+        vals = {
+            "maintenance_request_category_id": self.cat_7.id,
+            "space_caption": "Övrigt",
+        }
+
+        dated, undated = self.env["maintenance.request"].create(
+            [
+                {**vals, "name": "Batch med datum", "due_date": due_date},
+                {**vals, "name": "Batch utan datum"},
+            ]
+        )
+
+        self.assertEqual((dated.priority_expanded, dated.due_date), ("7", due_date))
+        self.assertEqual(
+            (undated.priority_expanded, undated.due_date),
+            ("7", undated.request_date + timedelta(days=7)),
+        )
+
     def test_batch_create_gives_each_request_its_category_default(self):
         requests = self.env["maintenance.request"].create(
             [
@@ -360,6 +394,61 @@ class TestCategoryDefaultPriorityForm(CategoryDefaultPriorityFixture, Transactio
 
         self.assertEqual(form.due_date, typed)
         self.assertEqual(form.save().due_date, typed)
+
+    def test_typed_due_date_is_saved_with_the_category_default(self):
+        form = self._new_form()
+        form.maintenance_request_category_id = self.cat_7
+        form.priority_expanded = False
+        typed = fields.Date.today() + timedelta(days=90)
+        form.due_date = typed
+
+        request = form.save()
+
+        self.assertEqual(request.priority_expanded, "7")
+        self.assertEqual(request.due_date, typed)
+
+    def _new_form_with_resource(self):
+        """A new ärende on cat_7 with a resource picked from its group."""
+        user = self.user_env.user
+        team = create_maintenance_team(self.env, member_ids=[(4, user.id)])
+        form = self._new_form()
+        form.maintenance_request_category_id = self.cat_7
+        form.maintenance_team_id = team
+        form.user_id = user
+        self.assertEqual(form.stage_id, self.env.ref("maintenance.stage_1"))
+        return form
+
+    def test_stage_goes_back_when_the_default_priority_is_cleared(self):
+        form = self._new_form_with_resource()
+
+        form.maintenance_request_category_id = self.cat_none
+
+        self.assertIs(form.priority_expanded, False)
+        self.assertEqual(form.stage_id, self.env.ref("maintenance.stage_0"))
+
+    def test_resource_without_priority_is_refused_on_save(self):
+        form = self._new_form_with_resource()
+        form.maintenance_request_category_id = self.cat_none
+
+        with self.assertRaises(UserError) as caught:
+            form.save()
+
+        self.assertEqual(
+            str(caught.exception),
+            "Prioritet måste anges innan ärendet flyttas till 'Resurs tilldelad'.",
+        )
+
+    def test_priority_picked_after_the_clearing_moves_on_at_save(self):
+        form = self._new_form_with_resource()
+        form.maintenance_request_category_id = self.cat_none
+        self.assertEqual(form.stage_id, self.env.ref("maintenance.stage_0"))
+
+        form.priority_expanded = "5"
+        request = form.save()
+
+        self.assertEqual(request.priority_expanded, "5")
+        self.assertEqual(request.user_id, self.user_env.user)
+        self.assertEqual(request.stage_id, self.env.ref("maintenance.stage_1"))
 
     def test_priority_chosen_before_the_category_is_kept(self):
         form = self._new_form()
