@@ -35,6 +35,7 @@ from .constants import (
     CREATION_ORIGINS,
     FORM_STATES,
     COMPONENT_SYNC_GRACE,
+    LOCATION_LINK_FIELDS,
 )
 from .mixins import (
     SearchFieldsMixin,
@@ -1887,6 +1888,12 @@ class OneCoreMaintenanceRequest(
         }
         option_vals_list = []
         for vals in vals_list:
+            # OneCore sends Many2one ids as strings. create() does not keep
+            # a link given as a string, so the ids are made ints here.
+            for link_field in LOCATION_LINK_FIELDS:
+                value = vals.get(link_field)
+                if isinstance(value, str) and value.isdigit():
+                    vals[link_field] = int(value)
             option_vals_list.append({f: vals.pop(f, False) for f in _option_fields})
 
         # Create maintenance requests
@@ -1903,6 +1910,8 @@ class OneCoreMaintenanceRequest(
             vals = {**vals_list[idx], **option_vals_list[idx]}
 
             create_service.create_related_records(request, vals)
+            # A link sent as a string id reads back empty until re-read
+            request.invalidate_recordset(list(LOCATION_LINK_FIELDS))
 
             if images[idx]:
                 create_service.handle_images(request, images[idx])
