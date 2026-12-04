@@ -340,6 +340,27 @@ class TestCategoryDefaultPriorityForm(CategoryDefaultPriorityFixture, Transactio
         self.assertIs(form.priority_expanded, False)
         self.assertIs(form.save().priority_expanded, False)
 
+    def test_due_date_from_the_default_is_cleared_with_the_priority(self):
+        form = self._new_form()
+        form.maintenance_request_category_id = self.cat_7
+        self.assertTrue(form.due_date)
+
+        form.maintenance_request_category_id = self.cat_none
+
+        self.assertIs(form.due_date, False)
+        self.assertIs(form.save().due_date, False)
+
+    def test_typed_due_date_survives_a_category_without_default(self):
+        form = self._new_form()
+        form.maintenance_request_category_id = self.cat_7
+        typed = form.due_date + timedelta(days=30)
+        form.due_date = typed
+
+        form.maintenance_request_category_id = self.cat_none
+
+        self.assertEqual(form.due_date, typed)
+        self.assertEqual(form.save().due_date, typed)
+
     def test_priority_chosen_before_the_category_is_kept(self):
         form = self._new_form()
         form.priority_expanded = "5"

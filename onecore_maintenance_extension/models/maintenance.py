@@ -1585,9 +1585,21 @@ class OneCoreMaintenanceRequest(
                 continue
             category = record.maintenance_request_category_id
             default_vals = category._default_priority_vals() if category else {}
+            # A due date that came from the priority goes with it; a typed one
+            # stays. Read before the priority changes.
+            base_date = record.start_date or record.request_date
+            drop_due_date = (
+                not default_vals
+                and base_date
+                and record._has_priority_days()
+                and record.due_date
+                == fields.Date.add(base_date, days=record.priority_days)
+            )
             record.priority_expanded = default_vals.get("priority_expanded", False)
             record.priority_weeks = default_vals.get("priority_weeks", 0)
             record.priority_from_category_default = bool(default_vals)
+            if drop_due_date:
+                record.due_date = False
 
     @api.onchange("priority_expanded", "priority_weeks")
     def _onchange_priority_follows_category(self):
