@@ -403,7 +403,7 @@ class ComponentOneCoreService:
             _room_components_cache[cache_key] = (now + ROOM_COMPONENTS_CACHE_TTL, result)
         return result
 
-    def link_values(self, result, component_ids, source_id):
+    def link_values(self, result, component_ids, source_id, notes=None):
         """Values for maintenance.request.component rows, one per component id.
 
         The same values the room grid writes when a component is checked
@@ -414,6 +414,7 @@ class ComponentOneCoreService:
             component_ids: OneCore component ids, in the order to create
             source_id: The OneCore id of the object the rooms were loaded
                 for, stored in the rows' rental_id
+            notes: Optional {component_id: note} for the rows' note
 
         Returns:
             tuple: (vals_list, missing_ids). An id is missing when no loaded
@@ -443,6 +444,7 @@ class ComponentOneCoreService:
                 'subtype_name': component.get('subtype_name') or False,
                 'subtype_xpand_code': component.get('subtype_xpand_code') or False,
                 'category_type': component.get('category_type') or False,
+                'note': (notes or {}).get(component_id) or False,
             })
         return vals_list, missing_ids
 

@@ -985,35 +985,66 @@ class OneCoreMaintenanceRequest(
         external_contractor_service = ExternalContractorService(self.env)
         return external_contractor_service.is_external_contractor()
 
-    def _link_onecore_components(self, component_ids):
+    def _onecore_component_entries(self, component_ids, components):
+        """The components an integration call names, from the values of its
+        onecore_component_ids (ids) and onecore_components (ids, or dicts
+        with an id and a note) keys.
+
+        Returns:
+            list: (component_id, note) tuples, note stripped or False, in the
+            order given and with repeats kept. None when neither key was sent.
+            Values that are not lists, and items without an id, are ignored.
+        """
+        if component_ids is None and components is None:
+            return None
+        values = {
+            "onecore_component_ids": component_ids,
+            "onecore_components": components,
+        }
+        for key, value in values.items():
+            if value is not None and not isinstance(value, (list, tuple)):
+                _logger.warning(
+                    "Ignoring %s %r on maintenance request %s: not a list",
+                    key,
+                    value,
+                    self.ids,
+                )
+                values[key] = None
+
+        entries = [
+            (component_id, False)
+            for component_id in values["onecore_component_ids"] or []
+            if isinstance(component_id, str) and component_id
+        ]
+        for item in values["onecore_components"] or []:
+            component_id, note = item, False
+            if isinstance(item, dict):
+                component_id, note = item.get("id"), item.get("note")
+            if isinstance(component_id, str) and component_id:
+                note = (note.strip() if isinstance(note, str) else "") or False
+                entries.append((component_id, note))
+        return entries
+
+    def _link_onecore_components(self, entries):
         """Add a component row for each OneCore component id not yet linked.
 
-        Rows get the same values as when the component is checked in the room
-        grid. Ids OneCore doesn't return for the ärende's object (apartment,
-        maintenance unit or facility) are skipped with a note in the chatter;
-        a later call tries them again. Never
-        raises because of OneCore. Runs as the calling user, so the
-        component rules apply as for a component_ids write.
+        entries are (component_id, note) tuples from
+        _onecore_component_entries. A repeated id gives one row, with its
+        first non-empty note. Linked rows are never written, so their notes
+        are kept. Rows otherwise get the same values as when the component is
+        checked in the room grid. Ids OneCore doesn't return for the ärende's
+        object (apartment, maintenance unit or facility) are skipped with a
+        note in the chatter; a later call tries them again. Never raises
+        because of OneCore. Runs as the calling user, so the component rules
+        apply as for a component_ids write.
         """
         self.ensure_one()
-        if not isinstance(component_ids, (list, tuple)):
-            _logger.warning(
-                "Ignoring onecore_component_ids %r on maintenance request %s: not a list",
-                component_ids,
-                self.id,
-            )
-            return
-
         linked = set(self.component_ids.mapped("onecore_component_id"))
-        new_ids = []
-        for component_id in component_ids:
-            if (
-                isinstance(component_id, str)
-                and component_id
-                and component_id not in linked
-                and component_id not in new_ids
-            ):
-                new_ids.append(component_id)
+        notes = {}
+        for component_id, note in entries:
+            if component_id not in linked:
+                notes[component_id] = notes.get(component_id) or note
+        new_ids = list(notes)
         if not new_ids:
             return
 
@@ -1023,7 +1054,9 @@ class OneCoreMaintenanceRequest(
             return
 
         service = ComponentOneCoreService(self.env)
-        vals_list, missing_ids = service.link_values(result, new_ids, source_id)
+        vals_list, missing_ids = service.link_values(
+            result, new_ids, source_id, notes=notes
+        )
         if vals_list:
             self._create_component_rows(
                 [{"maintenance_request_id": self.id, **vals} for vals in vals_list]
@@ -1818,17 +1851,29 @@ class OneCoreMaintenanceRequest(
 
     @api.model_create_multi
     def create(self, vals_list):
-        _logger.info(f"Creating maintenance requests: {vals_list}")
+        # onecore_components holds free-text notes, which can be personal data
+        _logger.info(
+            "Creating maintenance requests: %s",
+            [
+                {k: v for k, v in vals.items() if k != "onecore_components"}
+                for vals in vals_list
+            ],
+        )
 
         images = []
-        # Not a field: OneCore component ids to add as rows after create
-        onecore_component_ids = []
+        # Not fields: OneCore components to add as rows after create
+        onecore_components = []
         for vals in vals_list:
             if "images" in vals:
                 images.append(vals.pop("images"))
             else:
                 images.append([])
-            onecore_component_ids.append(vals.pop("onecore_component_ids", None))
+            onecore_components.append(
+                (
+                    vals.pop("onecore_component_ids", None),
+                    vals.pop("onecore_components", None),
+                )
+            )
 
             # if not vals.get("space_caption"):
             #     vals["space_caption"] = "Tvättstuga"
@@ -1849,6 +1894,17 @@ class OneCoreMaintenanceRequest(
         }
         option_vals_list = []
         for vals in vals_list:
+            # OneCore sends Many2one ids as strings. create() does not keep
+            # a many2one given as a string, so the ids are made ints here.
+            for name, value in vals.items():
+                field = self._fields.get(name)
+                if (
+                    field
+                    and field.type == "many2one"
+                    and isinstance(value, str)
+                    and value.isdecimal()
+                ):
+                    vals[name] = int(value)
             option_vals_list.append({f: vals.pop(f, False) for f in _option_fields})
 
         # Create maintenance requests
@@ -1895,16 +1951,13 @@ class OneCoreMaintenanceRequest(
                     }
                 )
 
-            component_ids = onecore_component_ids[idx]
-            if component_ids is not None:
-                request._link_onecore_components(component_ids)
+            entries = request._onecore_component_entries(*onecore_components[idx])
+            if entries is not None:
+                request._link_onecore_components(entries)
 
             # A Mina sidor fault report without component ids: tick the
             # components its equipment code stands for
-            ids_came = isinstance(component_ids, (list, tuple)) and any(
-                isinstance(component_id, str) and component_id
-                for component_id in component_ids
-            )
+            ids_came = bool(entries)
             if (
                 request.creation_origin == "mimer-nu"
                 and request.equipment_code
@@ -1925,9 +1978,10 @@ class OneCoreMaintenanceRequest(
         return MaintenanceStageManager(self.env).handle_stage_change(self, stage_id, vals)
 
     def write(self, vals):
-        # Not a field: OneCore component ids to add as rows after the write.
+        # Not fields: OneCore components to add as rows after the write.
         # Popped first, before anything reads the keys of vals.
         onecore_component_ids = vals.pop("onecore_component_ids", None)
+        onecore_components = vals.pop("onecore_components", None)
 
         # Check if we're in the initial creation phase
         skip_tracking = self.env.context.get("creating_records")
@@ -2032,9 +2086,12 @@ class OneCoreMaintenanceRequest(
             self._post_loan_product_messages(loan_product_messages)
             change_tracker.post_change_notifications(self, changes_by_record)
 
-        if onecore_component_ids is not None:
+        entries = self._onecore_component_entries(
+            onecore_component_ids, onecore_components
+        )
+        if entries is not None:
             for record in self:
-                record._link_onecore_components(onecore_component_ids)
+                record._link_onecore_components(entries)
 
         # MIM-486: hand returned requests back to the orderer's team. Resolved
         # here, after super().write(), so a write that changes owner_user_id

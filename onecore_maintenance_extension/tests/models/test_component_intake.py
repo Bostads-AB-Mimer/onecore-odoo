@@ -10,6 +10,7 @@ from odoo.exceptions import AccessError
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase
 
+from odoo.addons.onecore_maintenance_extension.models import maintenance
 from odoo.addons.onecore_maintenance_extension.models.services import (
     component_onecore_service,
 )
@@ -427,6 +428,43 @@ class TestComponentIntake(TransactionCase):
         self.api.fetch_rooms_by_facility_id.assert_called_once_with(FACILITY_ID)
         self.api.fetch_rooms.assert_not_called()
 
+    def test_unit_request_puts_the_note_on_its_row(self):
+        self.api.fetch_components_by_room.return_value = [
+            _component("comp-tvatt", "Tvättmaskin", "Tvättmaskin 8 kg"),
+        ]
+
+        request = self._create(
+            onecore_components=[{"id": "comp-tvatt", "note": "Läcker"}],
+            **self._unit_vals(),
+        )
+
+        row = request.component_ids
+        self.assertEqual(
+            (row.onecore_component_id, row.rental_id, row.note),
+            ("comp-tvatt", UNIT_ID, "Läcker"),
+        )
+
+    def test_facility_request_puts_the_note_on_its_row(self):
+        facility = create_facility(self.env, facility_id=FACILITY_ID)
+        self.api.fetch_rooms_by_facility_id.return_value = [_room("room-kontor", "KONTOR", 1)]
+        self.api.parallel_get_json.return_value = [
+            [_component("comp-golv", "Golv", "Linoleum", "SURFACE")]
+        ]
+
+        request = self._create(
+            onecore_components=[{"id": "comp-golv", "note": "Spricka"}],
+            space_caption="Lokal",
+            rental_property_id=False,
+            # A string id, as core sends it
+            facility_id=str(facility.id),
+        )
+
+        row = request.component_ids
+        self.assertEqual(
+            (row.onecore_component_id, row.rental_id, row.note),
+            ("comp-golv", FACILITY_ID, "Spricka"),
+        )
+
     def test_request_without_the_room_grid_gets_a_note(self):
         # A rental object alone isn't enough: the Utrymme decides
         with self.assertLogs(MAINTENANCE_LOGGER, "WARNING") as logs:
@@ -587,6 +625,231 @@ class TestComponentIntake(TransactionCase):
 
         row.invalidate_recordset(["auto_matched"])
         self.assertTrue(row.auto_matched)
+
+    # onecore_components: component ids with a note for each new row
+
+    def _row_notes(self, request):
+        return sorted(
+            (row.onecore_component_id, row.note) for row in request.component_ids
+        )
+
+    def test_create_puts_each_note_on_its_row(self):
+        request = self._create(
+            onecore_components=[
+                {"id": "comp-frys", "note": "Dörren sluter inte"},
+                {"id": "comp-golv", "note": None},
+            ]
+        )
+
+        self.assertEqual(
+            self._row_notes(request),
+            [("comp-frys", "Dörren sluter inte"), ("comp-golv", False)],
+        )
+        self.assertFalse(self._notes(request))
+
+    def test_component_notes_are_stripped_and_blank_or_non_text_is_empty(self):
+        request = self._create(
+            onecore_components=[
+                {"id": "comp-frys", "note": "  Isig \n"},
+                {"id": "comp-spis", "note": "   "},
+                {"id": "comp-golv", "note": 5},
+            ]
+        )
+
+        self.assertEqual(
+            self._row_notes(request),
+            [("comp-frys", "Isig"), ("comp-golv", False), ("comp-spis", False)],
+        )
+
+    def test_component_ids_and_components_are_both_linked(self):
+        request = self._create(
+            ["comp-spis"], onecore_components=[{"id": "comp-frys", "note": "Isig"}]
+        )
+
+        self.assertEqual(self._linked(request), ["comp-frys", "comp-spis"])
+        self.assertEqual(
+            self._row_notes(request), [("comp-frys", "Isig"), ("comp-spis", False)]
+        )
+
+    def test_component_sent_under_both_keys_is_one_row_with_the_note(self):
+        request = self._create(
+            ["comp-frys"], onecore_components=[{"id": "comp-frys", "note": "Isig"}]
+        )
+
+        self.assertEqual(self._row_notes(request), [("comp-frys", "Isig")])
+
+    def test_repeated_component_keeps_its_first_non_empty_note(self):
+        request = self._create(
+            onecore_components=[
+                {"id": "comp-frys", "note": None},
+                {"id": "comp-frys", "note": "Isig"},
+                {"id": "comp-frys", "note": "Dörren sluter inte"},
+            ]
+        )
+
+        self.assertEqual(self._row_notes(request), [("comp-frys", "Isig")])
+
+    def test_create_of_several_requests_puts_each_its_own_note(self):
+        requests = self.env["maintenance.request"].with_user(self.manager).create(
+            [
+                self._vals(name="Besiktning 123 – Utan komponenter"),
+                self._vals(
+                    name="Besiktning 123 – Kök",
+                    onecore_components=[{"id": "comp-frys", "note": "Isig"}],
+                ),
+                self._vals(
+                    name="Besiktning 123 – Golv",
+                    onecore_components=[{"id": "comp-golv", "note": "Spricka"}],
+                ),
+            ]
+        )
+
+        self.assertEqual(
+            [self._row_notes(request) for request in requests],
+            [[], [("comp-frys", "Isig")], [("comp-golv", "Spricka")]],
+        )
+
+    def test_component_entries_without_an_id_are_ignored(self):
+        request = self._create(
+            onecore_components=[
+                None,
+                5,
+                "",
+                {"id": 5},
+                {"note": "x"},
+                {"id": ""},
+                {"id": "comp-frys"},
+                "comp-spis",
+            ]
+        )
+
+        self.assertEqual(self._linked(request), ["comp-frys", "comp-spis"])
+        self.assertFalse(self._notes(request))
+
+    def test_resubmit_keeps_a_changed_note_and_notes_the_new_row(self):
+        request = self._create(onecore_components=[{"id": "comp-frys", "note": "Isig"}])
+        request.component_ids.write({"note": "Ändrad av handläggare"})
+
+        request.write(
+            {
+                "onecore_components": [
+                    {"id": "comp-frys", "note": "Isig"},
+                    {"id": "comp-spis", "note": "Plattan värmer inte"},
+                ]
+            }
+        )
+
+        self.assertEqual(
+            self._row_notes(request),
+            [
+                ("comp-frys", "Ändrad av handläggare"),
+                ("comp-spis", "Plattan värmer inte"),
+            ],
+        )
+
+    def test_resubmit_does_not_fill_an_empty_note_on_a_linked_row(self):
+        request = self._create()
+        request.write(
+            {
+                "component_ids": [
+                    Command.create(
+                        {
+                            "onecore_component_id": "comp-golv",
+                            "component_name": "Golv",
+                            "rental_id": RENTAL_ID,
+                        }
+                    )
+                ]
+            }
+        )
+
+        request.write({"onecore_components": [{"id": "comp-golv", "note": "Spricka"}]})
+
+        self.assertEqual(self._row_notes(request), [("comp-golv", False)])
+
+    def test_write_adds_a_row_with_its_note(self):
+        request = self._create()
+
+        request.write(
+            {"onecore_components": [{"id": "comp-spis", "note": "Plattan värmer inte"}]}
+        )
+
+        self.assertEqual(
+            self._row_notes(request), [("comp-spis", "Plattan värmer inte")]
+        )
+
+    def test_write_on_several_requests_puts_the_note_on_each(self):
+        first = self._create()
+        second = self._create()
+
+        (first | second).write({"onecore_components": [{"id": "comp-spis", "note": "N"}]})
+
+        self.assertEqual(self._row_notes(first), [("comp-spis", "N")])
+        self.assertEqual(self._row_notes(second), [("comp-spis", "N")])
+
+    def test_unknown_component_with_a_note_gets_a_chatter_note(self):
+        request = self._create(onecore_components=[{"id": "comp-okand", "note": "x"}])
+
+        self.assertFalse(request.component_ids)
+        self.assertIn("1 komponent hittades inte i OneCore", self._notes(request).body)
+
+    def test_onecore_down_with_component_notes_still_creates_the_request(self):
+        self.api.fetch_rooms.side_effect = Exception("503 Service Unavailable")
+
+        request = self._create(onecore_components=[{"id": "comp-frys", "note": "Isig"}])
+
+        self.assertTrue(request.exists())
+        self.assertFalse(request.component_ids)
+        self.assertIn(
+            "1 komponent kunde inte kopplas till ärendet eftersom OneCore inte svarade.",
+            self._notes(request).body,
+        )
+
+    def test_components_that_are_not_a_list_are_ignored_with_a_warning(self):
+        with self.assertLogs(MAINTENANCE_LOGGER, "WARNING") as logs:
+            request = self._create(None, onecore_components="comp-frys")
+
+        self.assertIn(
+            "Ignoring onecore_components 'comp-frys' on maintenance request",
+            "\n".join(logs.output),
+        )
+        self.assertFalse(request.component_ids)
+        self.assertFalse(self._notes(request))
+        self.api.fetch_rooms.assert_not_called()
+
+    def test_a_value_that_is_not_a_list_is_warned_about_once_per_write(self):
+        first = self._create()
+        second = self._create()
+
+        with self.assertLogs(MAINTENANCE_LOGGER, "WARNING") as logs:
+            (first | second).write({"onecore_components": "comp-spis"})
+
+        self.assertEqual(
+            [
+                record.getMessage()
+                for record in logs.records
+                if "not a list" in record.getMessage()
+            ],
+            [
+                "Ignoring onecore_components 'comp-spis' on maintenance request "
+                f"{[first.id, second.id]}: not a list"
+            ],
+        )
+        self.assertFalse((first | second).component_ids)
+
+    def test_the_create_log_leaves_out_component_notes(self):
+        note = "Hyresgästen har en hund"
+
+        # Patched rather than assertLogs, which captures no INFO line from
+        # this logger on Odoo 19.0-20260324
+        with patch.object(maintenance._logger, "info") as info:
+            request = self._create(onecore_components=[{"id": "comp-frys", "note": note}])
+
+        output = str(info.call_args_list)
+        self.assertIn("Creating maintenance requests", output)
+        self.assertNotIn(note, output)
+        # The note itself is still saved
+        self.assertEqual(self._row_notes(request), [("comp-frys", note)])
 
     # A Mina sidor fault report: the equipment code ticks the flat's components
 
@@ -755,6 +1018,33 @@ class TestComponentIntake(TransactionCase):
         self._kitchen(_component("comp-disk", "Diskmaskin", "Diskmaskin 60 cm"))
 
         request = self._create_mina_sidor("DM", onecore_component_ids=[])
+
+        self.assertEqual(self._rows(request), [("comp-disk", "Diskmaskin", "Kök", True)])
+
+    def test_components_from_core_win_over_the_equipment_code(self):
+        self._kitchen(
+            _component("comp-frys", "Frys", "Frysskåp"),
+            _component("comp-disk", "Diskmaskin", "Diskmaskin 60 cm"),
+        )
+
+        request = self._create_mina_sidor(
+            "DM", onecore_components=[{"id": "comp-frys", "note": "Isig"}]
+        )
+
+        self.assertEqual(self._rows(request), [("comp-frys", "Frys", "Kök", False)])
+        self.assertEqual(request.component_ids.note, "Isig")
+
+    def test_components_without_an_id_still_tick_by_equipment_code(self):
+        self._kitchen(_component("comp-disk", "Diskmaskin", "Diskmaskin 60 cm"))
+
+        request = self._create_mina_sidor("DM", onecore_components=[{"id": ""}])
+
+        self.assertEqual(self._rows(request), [("comp-disk", "Diskmaskin", "Kök", True)])
+
+    def test_empty_components_still_tick_by_equipment_code(self):
+        self._kitchen(_component("comp-disk", "Diskmaskin", "Diskmaskin 60 cm"))
+
+        request = self._create_mina_sidor("DM", onecore_components=[])
 
         self.assertEqual(self._rows(request), [("comp-disk", "Diskmaskin", "Kök", True)])
 
