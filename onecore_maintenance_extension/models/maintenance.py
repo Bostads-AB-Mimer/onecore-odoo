@@ -1569,6 +1569,62 @@ class OneCoreMaintenanceRequest(
                 if record.user_id.id not in member_ids:
                     record.user_id = False
 
+    # Form only: whether the unsaved ärende's priority is its category's
+    # default, so that it keeps following the category.
+    priority_from_category_default = fields.Boolean(
+        store=False, string="Prioritet från kategori"
+    )
+
+    @api.onchange("maintenance_request_category_id")
+    def _onchange_category_default_priority(self):
+        # Saved ärenden never follow a category change.
+        for record in self:
+            if record._origin.id:
+                continue
+            if record.priority_expanded and not record.priority_from_category_default:
+                continue
+            category = record.maintenance_request_category_id
+            default_vals = category._default_priority_vals() if category else {}
+            # A due date that came from the priority goes with it; a typed one
+            # stays. Read before the priority changes.
+            base_date = record.start_date or record.request_date
+            drop_due_date = (
+                not default_vals
+                and base_date
+                and record._has_priority_days()
+                and record.due_date
+                == fields.Date.add(base_date, days=record.priority_days)
+            )
+            removes_priority = bool(record.priority_expanded) and not default_vals
+            record.priority_expanded = default_vals.get("priority_expanded", False)
+            record.priority_weeks = default_vals.get("priority_weeks", 0)
+            record.priority_from_category_default = bool(default_vals)
+            if drop_due_date:
+                record.due_date = False
+            if removes_priority:
+                updates = MaintenanceStageManager(self.env).handle_priority_removed(
+                    record
+                )
+                if "stage_id" in updates:
+                    record.stage_id = updates["stage_id"]
+
+    @api.onchange("priority_expanded", "priority_weeks")
+    def _onchange_priority_follows_category(self):
+        # Derived from the values rather than cleared on edit: this onchange
+        # also runs when the category onchange sets the priority.
+        for record in self:
+            if record._origin.id:
+                continue
+            category = record.maintenance_request_category_id
+            default_vals = category._default_priority_vals() if category else {}
+            record.priority_from_category_default = bool(default_vals) and (
+                record.priority_expanded == default_vals["priority_expanded"]
+                and (
+                    record.priority_expanded != PRIORITY_CUSTOM
+                    or record.priority_weeks == default_vals["priority_weeks"]
+                )
+            )
+
     # ============================================================================
     # CRUD OPERATIONS
     # ============================================================================
@@ -1746,6 +1802,26 @@ class OneCoreMaintenanceRequest(
         maintenance_requests = super(
             OneCoreMaintenanceRequest, self.with_context(creating_records=True)
         ).create(vals_list)
+
+        # An ärende created without a priority gets its category's default,
+        # before the initial resource assignment, which needs a priority.
+        without_priority = maintenance_requests.filtered(
+            lambda r: not r.priority_expanded
+        )
+
+        def default_vals_for(request):
+            category = request.maintenance_request_category_id
+            default_vals = category._default_priority_vals() if category else {}
+            if default_vals and request.due_date:
+                # A due date sent without a priority is kept: written along
+                # with the priority, it is not computed from it.
+                default_vals["due_date"] = request.due_date
+            return tuple(default_vals.items())
+
+        requests_by_default = without_priority.grouped(default_vals_for)
+        for default_vals, requests in requests_by_default.items():
+            if default_vals:
+                requests.write(dict(default_vals))
 
         create_service = RecordManagementService(self.env)
         stage_manager = MaintenanceStageManager(self.env)

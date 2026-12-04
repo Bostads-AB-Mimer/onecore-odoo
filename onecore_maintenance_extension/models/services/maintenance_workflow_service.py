@@ -127,6 +127,15 @@ class MaintenanceStageManager:
                 % new_stage.name
             )
 
+    def handle_priority_removed(self, record):
+        """Send an unsaved ärende whose stage needs the priority it just lost
+        back to "Väntar på handläggning". Returns dict of field updates."""
+        if record.stage_id and self._priority_missing(record, record.stage_id.id):
+            initial_stage = self._get_stage_by_name("Väntar på handläggning")
+            if initial_stage:
+                return {"stage_id": initial_stage.id}
+        return {}
+
     def handle_initial_user_assignment(self, request):
         """Handle stage transition when user is assigned during request creation."""
         if request.user_id and request.stage_id.name == "Väntar på handläggning":
@@ -238,6 +247,7 @@ class FieldChangeTracker:
         "close_request_resolved_at",
         "close_request_pending",
         "recently_added_tenant",  # technical flag, English label — never log
+        "priority_from_category_default",  # form-only flag, not stored
         # OneCore management-area snapshot (ManagementAreaService) — written
         # lazily from the button/backfill; not a user change worth a note
         "kvv_area_code",

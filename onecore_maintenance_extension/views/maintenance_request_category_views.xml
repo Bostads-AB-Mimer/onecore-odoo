@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <data>
+        <record id="view_maintenance_request_category_list" model="ir.ui.view">
+            <field name="name">maintenance.request.category.list</field>
+            <field name="model">maintenance.request.category</field>
+            <field name="arch" type="xml">
+                <list>
+                    <field name="name" />
+                    <field name="default_priority_expanded" />
+                    <field name="default_priority_weeks" />
+                    <field name="kundcenter_orders" />
+                </list>
+            </field>
+        </record>
+
+        <record id="view_maintenance_request_category_form" model="ir.ui.view">
+            <field name="name">maintenance.request.category.form</field>
+            <field name="model">maintenance.request.category</field>
+            <field name="arch" type="xml">
+                <form>
+                    <sheet>
+                        <group>
+                            <field name="name" />
+                            <field name="kundcenter_orders" />
+                            <field name="color" />
+                            <field name="active" invisible="1" />
+                            <label for="default_priority_expanded" />
+                            <div class="d-flex align-items-baseline gap-2">
+                                <field
+                                    name="default_priority_expanded"
+                                    class="oe_inline" />
+                                <field
+                                    name="default_priority_weeks"
+                                    nolabel="1"
+                                    class="oe_inline o_input_4ch"
+                                    invisible="default_priority_expanded != 'custom'"
+                                    required="default_priority_expanded == 'custom'" />
+                                <span invisible="default_priority_expanded != 'custom'">
+                                    veckor</span>
+                            </div>
+                        </group>
+                    </sheet>
+                </form>
+            </field>
+        </record>
+
+        <!-- The form's onchanges only keep the flag between calls when the
+             field is in the view. -->
+        <record id="view_maintenance_request_form_category_priority" model="ir.ui.view">
+            <field name="name">maintenance.request.form.category.priority</field>
+            <field name="model">maintenance.request</field>
+            <field name="inherit_id"
+                ref="onecore_maintenance_extension.hr_equipment_request_view_form_extension" />
+            <field name="arch" type="xml">
+                <xpath expr="//field[@name='priority_weeks']" position="after">
+                    <field name="priority_from_category_default" invisible="1" />
+                </xpath>
+            </field>
+        </record>
+    </data>
+</odoo>
