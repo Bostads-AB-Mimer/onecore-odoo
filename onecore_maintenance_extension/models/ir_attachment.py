@@ -25,7 +25,7 @@ class IrAttachment(models.Model):
         """Whether the real user may not remove files from ärenden. Controllers
         delete under sudo, so this keys on the uid, not on ``env.su``.
         """
-        if self.env.uid == SUPERUSER_ID:
+        if not self.env.uid or self.env.uid == SUPERUSER_ID:
             return False
         return ExternalContractorService(self.env).is_external_contractor()
 

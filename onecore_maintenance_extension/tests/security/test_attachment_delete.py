@@ -1,5 +1,6 @@
 import base64
 
+from odoo import api
 from odoo.exceptions import AccessError, UserError
 from odoo.tests import tagged
 from odoo.tests.common import HttpCase, TransactionCase
@@ -186,6 +187,13 @@ class TestAttachmentDelete(TransactionCase):
             message.with_user(self.handlaggare).sudo(), body="", attachment_ids=[]
         )
         self.assertFalse(attachment.exists())
+
+    def test_unlink_without_a_user_deletes(self):
+        # Server code can work on files before anyone is logged in.
+        self.env.flush_all()
+        env = api.Environment(self.env.cr, None, {}, su=True)
+        env["ir.attachment"].browse(self.attachment.id).unlink()
+        self.assertFalse(self.attachment.exists())
 
     def test_root_unlink_deletes(self):
         self.attachment.unlink()
