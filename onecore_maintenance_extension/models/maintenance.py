@@ -1784,13 +1784,17 @@ class OneCoreMaintenanceRequest(
         }
         option_vals_list = []
         for vals in vals_list:
-            # OneCore sends Many2one ids as strings. create() stores them but
-            # the stored address/estate computes read the link as empty, so
-            # the ids are made ints here.
-            for link_field in LOCATION_LINK_FIELDS:
-                value = vals.get(link_field)
-                if isinstance(value, str) and value.isdigit():
-                    vals[link_field] = int(value)
+            # OneCore sends Many2one ids as strings. create() does not keep
+            # a many2one given as a string, so the ids are made ints here.
+            for name, value in vals.items():
+                field = self._fields.get(name)
+                if (
+                    field
+                    and field.type == "many2one"
+                    and isinstance(value, str)
+                    and value.isdecimal()
+                ):
+                    vals[name] = int(value)
             option_vals = {f: vals.pop(f, False) for f in _option_fields}
             for option_field, link_field in _link_for_option.items():
                 if option_vals[option_field]:
@@ -1834,7 +1838,6 @@ class OneCoreMaintenanceRequest(
                 request, {**vals_list[idx], **option_vals_list[idx]}
             )
         # Every new ärende has its place before any core call or SMS.
-        maintenance_requests.invalidate_recordset(list(LOCATION_LINK_FIELDS))
         create_service.check_places(maintenance_requests)
 
         for idx, request in enumerate(maintenance_requests):
