@@ -89,23 +89,15 @@ class TestOneCoreCreateIds(TransactionCase):
             (rental_property.id, self.lease.id, self.tenant.id, unit.id),
         )
 
-    def test_tenant_sent_as_a_string_id_is_readable_during_create(self):
+    def test_creation_sms_goes_to_the_tenant_sent_as_a_string_id(self):
         self.tenant.phone_number = PHONE_NUMBER
         vals, _rental_property, _unit = self._residence_vals()
-        phone_numbers = []
 
-        def capture_phone_number(request):
-            phone_numbers.append(request.tenant_id.phone_number)
-
-        with patch.object(
-            type(self.env["maintenance.request"]),
-            "_send_creation_sms",
-            autospec=True,
-            side_effect=capture_phone_number,
-        ):
+        with patch.object(type(self.env["mail.message"]), "_send_sms") as send_sms:
             self._create(vals)
 
-        self.assertEqual(phone_numbers, [PHONE_NUMBER])
+        send_sms.assert_called_once()
+        self.assertEqual(send_sms.call_args.args[0], PHONE_NUMBER)
 
     def test_parking_space_report_saves_every_string_id(self):
         parking_space = create_parking_space(self.env)
