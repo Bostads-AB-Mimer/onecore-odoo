@@ -72,8 +72,8 @@ class TestCategoryDefaultPriorityCreate(
         sync_module._pest_set_cache.clear()
         self.addCleanup(mas_module._district_cache.clear)
         self.addCleanup(sync_module._pest_set_cache.clear)
-        # The lease and tenant ids read back empty inside create(), so reading
-        # the ärende would ask OneCore for a lease; that is not what is tested.
+        # A besiktning ärende has no lease, so reading it would ask OneCore
+        # for one (RecordManagementService.handle_empty_tenant_logic).
         patcher = patch.object(
             RecordManagementService, "_create_missing_lease_and_tenant"
         )
