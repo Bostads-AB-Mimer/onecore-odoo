@@ -17,6 +17,7 @@ from .handlers import HandlerFactory, BaseMaintenanceHandler
 from .utils import validators
 from .utils.helpers import close_request_reason_html
 from .utils.priority import priority_days_from, priority_label_for
+from .utils.sql_collation import ensure_column_collation
 from .maintenance_time_report_wizard import WORK_ORDER_PREFIX
 from .services import (
     FieldChangeTracker,
@@ -45,6 +46,8 @@ from .constants import (
     SUPPLIER_MESSAGE_SORT_FIELD,
     SERVER_SET_SUPPLIER_FIELDS,
     OPEN_ALL_GROUPS_CONTEXT_KEY,
+    ADDRESS_COLLATION,
+    ADDRESS_COLLATION_ICU_LOCALE,
 )
 from .mixins import (
     SearchFieldsMixin,
@@ -455,7 +458,8 @@ class OneCoreMaintenanceRequest(
     # snapshot on the ärende. Stored so the list can search, sort and group on
     # them. Kept out of the create form, where the location links don't point
     # at the ärende's snapshots yet (FormFieldService); the form shows
-    # rental_property_address / rental_property_estate instead.
+    # rental_property_address / rental_property_estate instead. The address
+    # column sorts with the Swedish, number-aware collation that init() sets.
     address = fields.Char(
         "Adress",
         compute="_compute_location",
@@ -471,6 +475,16 @@ class OneCoreMaintenanceRequest(
     # ============================================================================
     # HELPER METHODS
     # ============================================================================
+
+    def init(self):
+        super().init()
+        ensure_column_collation(
+            self.env.cr,
+            self._table,
+            "address",
+            ADDRESS_COLLATION,
+            ADDRESS_COLLATION_ICU_LOCALE,
+        )
 
     def get_core_api(self):
         return core_api.CoreApi(self.env)
