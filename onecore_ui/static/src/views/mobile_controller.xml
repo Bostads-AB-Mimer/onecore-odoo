@@ -32,7 +32,7 @@
           <t t-component="searchBarToggler.component" t-props="searchBarToggler.props"/>
         </t>
         <!-- Render the main content using the Renderer component -->
-        <t t-component="props.Renderer" list="model.root" archInfo="props.archInfo" openRecord.bind="openRecord"/>
+        <t t-component="props.Renderer" list="model.root" archInfo="props.archInfo" openRecord.bind="openRecord" noContentHelp="props.info.noContentHelp"/>
       </Layout>
     </div>
   </t>

@@ -2,7 +2,10 @@
   <t t-name="onecore_ui.MobileRenderer">
     <div t-ref="root">
       <div class="container">
-        <t t-if="!selectedGroup">
+        <t t-if="showNoContentHelper">
+          <ActionHelper noContentHelp="props.noContentHelp"/>
+        </t>
+        <t t-elif="!selectedGroup">
           <t t-foreach="getGroupsOrRecords()" t-as="groupOrRecord" t-key="groupOrRecord.key">
             <t t-if="groupOrRecord.group">
               <t t-set="group" t-value="groupOrRecord.group" />

@@ -5,6 +5,7 @@ import { View } from "@web/views/view";
 import { Field } from "@web/views/fields/field";
 import { isNull } from "@web/views/utils";
 import { Record } from "@web/model/record";
+import { ActionHelper } from "@web/views/action_helper";
 import { isRelational } from "@web/model/relational_model/utils";
 import { ViewScaleSelector } from "@web/views/view_components/view_scale_selector";
 import { MobileGroup } from "./mobile_group";
@@ -16,7 +17,7 @@ import {
   writeMobileState,
 } from "./mobile_view_state";
 export class MobileRenderer extends Component {
-  static props = ["archInfo", "list", "openRecord"];
+  static props = ["archInfo", "list", "openRecord", "noContentHelp?"];
   setup() {
     this.actionId = this.env.config.actionId;
     this.state = useState({
@@ -62,6 +63,10 @@ export class MobileRenderer extends Component {
     return _t("None");
   }
 
+  get showNoContentHelper() {
+    return !this.props.list.model.hasData();
+  }
+
   get selectedGroup() {
     if (!this.state.selectedGroupKey || !this.props.list.isGrouped) {
       return false;
@@ -99,4 +104,5 @@ MobileRenderer.components = {
   ViewScaleSelector,
   MobileGroup,
   MobileRecord,
+  ActionHelper,
 };

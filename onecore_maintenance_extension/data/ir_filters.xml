@@ -12,7 +12,8 @@
 
          No action_id: a favorite bound to an action only lists under that
          action. Unbound, they list under every request action — the stock
-         list, "Mitt distrikt" and the resource-group cards.
+         list, "Mitt distrikt", "Mitt område" and the resource-group
+         cards.
 
          noupdate: users may rename or tweak them; a release must not undo
          that, so a release that changes one does it in a migration.
