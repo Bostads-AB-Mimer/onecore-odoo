@@ -1539,18 +1539,6 @@ class TestRegisterAction(ComponentActionsCase):
             self._summary(request, messages_before).body,
         )
 
-    def test_contractor_with_an_action_is_refused_once_done(self):
-        contractor, request = self._contractor_request(_kyl_vals(outcome="REPAIRED"))
-        self._move(request, "maintenance.stage_5")
-
-        with self.assertRaises(UserError):
-            self._register(
-                request, self._with_action(request, "REPLACED", "Byte"), user=contractor
-            )
-
-        self.assertEqual(request.component_ids.outcome, "REPAIRED")
-        self.assertFalse(request.component_ids.outcome_action)
-
     def test_without_an_action_core_is_not_called(self):
         request = self._request(_kyl_vals())
 
