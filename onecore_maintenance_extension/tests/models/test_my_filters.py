@@ -1,5 +1,5 @@
 """Tests for the per-user search fields, the shipped
-favorites built on them and the "Mitt distrikt" menu.
+favorites built on them and the "Mitt distrikt" and "Mitt område" menus.
 
 Each field is a search-only boolean on maintenance.request that resolves to
 a domain for the *current* user: their AD department, the resource groups
@@ -12,6 +12,7 @@ client does (domain, group-by, sort) for all three profiles.
 import json
 
 from lxml import etree
+from odoo.fields import Domain
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase
 from odoo.tools.safe_eval import safe_eval
@@ -22,6 +23,7 @@ from ..utils.test_utils import (
     create_maintenance_request,
     create_maintenance_team,
 )
+from .test_status_filters import GROUP_BREAKS
 
 
 class MyFiltersFixture:
@@ -412,8 +414,9 @@ FAVORITE_NAMES = {
 
 @tagged("onecore")
 class TestShippedFavorites(MyFiltersFixture, TransactionCase):
-    """The ir.filters records in data/ir_filters.xml and the
-    "Mitt distrikt" action + menu in views/my_district_views.xml."""
+    """The ir.filters records in data/ir_filters.xml, the "Mitt distrikt"
+    action + menu in views/my_district_views.xml and the "Mitt område" ones in
+    views/my_kvv_area_views.xml."""
 
     def _favorite(self, xml_id):
         return self.env.ref(f"onecore_maintenance_extension.{xml_id}")
@@ -455,11 +458,12 @@ class TestShippedFavorites(MyFiltersFixture, TransactionCase):
 
     def test_favorites_list_under_every_request_action(self):
         """The favorites dropdown only lists filters bound to the current
-        action or to none. The stock list and "Mitt distrikt" must both show
-        all of them."""
+        action or to none. The stock list, "Mitt distrikt" and "Mitt område"
+        must all show all of them."""
         for action_xml_id in (
             "maintenance.hr_equipment_request_action",
             "onecore_maintenance_extension.action_my_district_requests",
+            "onecore_maintenance_extension.action_my_kvv_area_requests",
         ):
             with self.subTest(action=action_xml_id):
                 action = self.env.ref(action_xml_id)
@@ -634,6 +638,106 @@ class TestShippedFavorites(MyFiltersFixture, TransactionCase):
             action.view_ids.sorted("sequence").mapped("view_mode"), ["kanban", "mobile"]
         )
 
+    # ------------------------------------------------------------------
+    # "Mitt område" menu
+    # ------------------------------------------------------------------
+    def _my_kvv_area_action(self):
+        return self.env.ref("onecore_maintenance_extension.action_my_kvv_area_requests")
+
+    def _open_my_kvv_area(self, user):
+        """What the menu lists for ``user``: the domains of the filters the
+        action switches on, ORed within a group of the search view and ANDed
+        across groups, as the web client does."""
+        arch = etree.fromstring(
+            self.env["maintenance.request"].get_view(view_type="search")["arch"]
+        )
+        defaults = {
+            key[len("search_default_"):]
+            for key in safe_eval(self._my_kvv_area_action().context)
+            if key.startswith("search_default_")
+        }
+        groups = [[]]
+        for node in arch:
+            if node.tag in GROUP_BREAKS:
+                groups.append([])
+            elif node.tag == "filter":
+                groups[-1].append(node)
+        domain = Domain.TRUE
+        applied = set()
+        for group in groups:
+            active = [node for node in group if node.get("name") in defaults]
+            if active:
+                applied.update(node.get("name") for node in active)
+                domain &= Domain.OR(
+                    Domain(safe_eval(node.get("domain"), {"uid": user.id}))
+                    for node in active
+                )
+        self.assertEqual(applied, defaults, "not filters in the search view")
+        return self._search(user, list(domain))
+
+    def test_my_kvv_area_menu_is_listed_after_my_district(self):
+        menu = self.env.ref("onecore_maintenance_extension.menu_my_kvv_area_requests")
+        district = self.env.ref("onecore_maintenance_extension.menu_my_district_requests")
+
+        self.assertEqual(menu.name, "Mitt område")
+        self.assertEqual(menu.action, self._my_kvv_area_action())
+        self.assertEqual(menu.parent_id, self.env.ref("maintenance.menu_m_request"))
+        self.assertEqual(
+            menu.group_ids, self.env.ref("maintenance.group_equipment_manager")
+        )
+        self.assertGreater(menu.sequence, district.sequence)
+
+    def test_my_kvv_area_action_is_wired_for_desktop_and_phone(self):
+        action = self._my_kvv_area_action()
+        views = action.view_ids.sorted("sequence")
+
+        self.assertEqual(action.res_model, "maintenance.request")
+        self.assertEqual(action.mobile_view_mode, "mobile")
+        self.assertEqual(views.mapped("view_mode"), ["kanban", "mobile"])
+        self.assertEqual(
+            [view.view_id for view in views],
+            [
+                self.env.ref("maintenance.hr_equipment_request_view_kanban"),
+                self.env.ref(
+                    "onecore_maintenance_extension.hr_equipment_request_view_mobile"
+                ),
+            ],
+        )
+
+    def test_my_kvv_area_lists_the_active_and_performed_requests_of_my_areas(self):
+        """done is Utförd: not active, but listed all the same."""
+        self.assertEqual(
+            self._open_my_kvv_area(self.district_user),
+            self.own_here | self.other_here | self.done,
+        )
+
+    def test_my_kvv_area_leaves_closed_requests_out(self):
+        Request = self.env["maintenance.request"]
+        closed = Request.browse(self.other_here.id).with_user(self.district_user)
+        closed.write({"stage_id": self.env.ref("maintenance.stage_6").id})
+
+        self.assertEqual(
+            self._open_my_kvv_area(self.district_user), self.own_here | self.done
+        )
+
+    def test_my_kvv_area_is_empty_and_explained_without_an_area(self):
+        for user in (self.kundcenter_user, self.blank_user):
+            with self.subTest(user=user.login):
+                self.assertEqual(
+                    self._open_my_kvv_area(user), self.env["maintenance.request"]
+                )
+        help_text = " ".join(self._my_kvv_area_action().help.split())
+        self.assertIn("kvartersvärd", help_text)
+        self.assertIn("Inga aktiva eller utförda ärenden", help_text)
+        self.assertIn("Här visas aktiva och utförda ärenden", help_text)
+
+    def test_my_kvv_area_can_be_the_home_action(self):
+        action = self._my_kvv_area_action()
+
+        self.district_user.sudo().write({"action_id": action.id})
+
+        self.assertEqual(self.district_user.sudo().action_id.id, action.id)
+
 
 MY_FILTER_NAMES = (
     "ordered_by_me",
@@ -648,7 +752,8 @@ MY_FILTER_NAMES = (
 @tagged("onecore")
 class TestMyFiltersSearchView(MyFiltersFixture, TransactionCase):
     """The filters in hr_equipment_request_view_search_extension that the
-    favorites and the "Mitt distrikt" menu depend on by name."""
+    favorites and the "Mitt distrikt" and "Mitt område" menus depend on by
+    name."""
 
     def _search_arch(self):
         arch = self.env["maintenance.request"].get_view(view_type="search")["arch"]
@@ -723,6 +828,20 @@ class TestMyFiltersSearchView(MyFiltersFixture, TransactionCase):
         names = {node.get("name") for node in self._search_arch().iter("filter")}
 
         self.assertEqual(set(defaults), {"in_my_district", "active"})
+        self.assertTrue(set(defaults) <= names, names)
+
+    def test_my_kvv_area_menu_defaults_to_an_existing_filter(self):
+        action = self.env.ref("onecore_maintenance_extension.action_my_kvv_area_requests")
+        defaults = [
+            key[len("search_default_"):]
+            for key in safe_eval(action.context)
+            if key.startswith("search_default_")
+        ]
+        names = {node.get("name") for node in self._search_arch().iter("filter")}
+
+        self.assertEqual(
+            set(defaults), {"in_my_kvv_areas", "active", "status_active", "performed"}
+        )
         self.assertTrue(set(defaults) <= names, names)
 
     def test_group_by_resource_group_and_request_category(self):

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- "Mitt område" — the request list opened on the active and Utförda
+         requests (the status_active and performed filters, so Avslutade are
+         hidden) in the current user's own kvartersvärdsområden, resolved per
+         user by the in_my_kvv_areas field
+         (models/mixins/search_fields_mixin.py). -->
+    <record id="action_my_kvv_area_requests" model="ir.actions.act_window">
+        <field name="name">Mitt område</field>
+        <field name="res_model">maintenance.request</field>
+        <field name="view_mode">kanban,mobile,list,form,pivot,graph,calendar,activity</field>
+        <field name="mobile_view_mode">mobile</field>
+        <field name="context">{'search_default_in_my_kvv_areas': 1, 'search_default_active': 1, 'search_default_status_active': 1, 'search_default_performed': 1}</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">Inga aktiva eller utförda ärenden i dina kvartersvärdsområden</p>
+            <p>
+                Här visas aktiva och utförda ärenden i de kvartersvärdsområden där du är
+                kvartersvärd enligt OneCore. Är du inte kvartersvärd för något
+                område blir listan tom.
+            </p>
+        </field>
+    </record>
+
+    <!-- Kanban first on desktop, the mobile view resolvable on phones. -->
+    <record id="action_my_kvv_area_requests_view_kanban" model="ir.actions.act_window.view">
+        <field name="sequence" eval="0" />
+        <field name="view_mode">kanban</field>
+        <field name="view_id" ref="maintenance.hr_equipment_request_view_kanban" />
+        <field name="act_window_id" ref="action_my_kvv_area_requests" />
+    </record>
+    <record id="action_my_kvv_area_requests_view_mobile" model="ir.actions.act_window.view">
+        <field name="sequence" eval="1" />
+        <field name="view_mode">mobile</field>
+        <field name="view_id" ref="hr_equipment_request_view_mobile" />
+        <field name="act_window_id" ref="action_my_kvv_area_requests" />
+    </record>
+
+    <menuitem
+        id="menu_my_kvv_area_requests"
+        name="Mitt område"
+        parent="maintenance.menu_m_request"
+        action="action_my_kvv_area_requests"
+        groups="maintenance.group_equipment_manager"
+        sequence="3"
+    />
+</odoo>
