@@ -19,3 +19,21 @@
 .mimer-mark-done-summary-item {
     text-align: left;
 }
+
+// Action left, the outcome it gives right
+.mimer-mark-done-action {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    text-align: left;
+}
+
+.mimer-mark-done-action-outcome {
+    color: var(--bs-secondary-color, #6c757d);
+    white-space: nowrap;
+}
+
+.btn-primary .mimer-mark-done-action-outcome {
+    color: rgba(255, 255, 255, 0.85);
+}

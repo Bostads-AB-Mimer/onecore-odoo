@@ -890,3 +890,56 @@ class TestManagementAreaEndpoints:
         with patch.object(api, "_get_json", return_value={"kvvAreas": []}) as mock_get_json:
             assert api.fetch_cost_center_tree("a/b") == {"kvvAreas": []}
         mock_get_json.assert_called_once_with("/cost-centers/a%2Fb/tree")
+
+
+class TestFetchComponentActions:
+    """The actions core offers for several components, read in one GET per
+    100 ids."""
+
+    @staticmethod
+    def _response(content):
+        response = Mock()
+        response.status_code = 200
+        response.json.return_value = {"content": content}
+        return response
+
+    @staticmethod
+    def _entry(component_id, *actions):
+        return {
+            "componentId": component_id,
+            "actions": list(actions),
+            "actionOutcomes": [{"name": name, "outcome": "REPAIRED"} for name in actions],
+        }
+
+    def test_fetch_component_actions_reads_the_ids_in_one_get(self, api):
+        content = [self._entry("a", "Reparation"), self._entry("b", "Byte")]
+        with patch.object(api, "request", return_value=self._response(content)) as mock_request:
+            result = api.fetch_component_actions(["a", "b"], timeout=(2, 3))
+
+        assert result == content
+        mock_request.assert_called_once()
+        assert mock_request.call_args.args == ("GET", "/component-actions")
+        assert mock_request.call_args.kwargs["params"] == {"componentIds": "a,b"}
+        assert mock_request.call_args.kwargs["timeout"] == (2, 3)
+
+    def test_fetch_component_actions_chunks_101_ids_into_two_calls(self, api):
+        ids = [f"comp-{n:03d}" for n in range(101)]
+        first = [self._entry(component_id, "Byte") for component_id in ids[:100]]
+        second = [self._entry(ids[100], "Reparation")]
+        with patch.object(
+            api, "request", side_effect=[self._response(first), self._response(second)]
+        ) as mock_request:
+            result = api.fetch_component_actions(ids)
+
+        assert result == first + second
+        assert mock_request.call_count == 2
+        sent = [c.kwargs["params"]["componentIds"] for c in mock_request.call_args_list]
+        assert sent == [",".join(ids[:100]), ids[100]]
+
+    def test_fetch_component_actions_http_error_reaches_the_caller(self, api):
+        response = self._response(None)
+        response.status_code = 500
+        response.raise_for_status.side_effect = requests.HTTPError("500")
+        with patch.object(api, "request", return_value=response):
+            with pytest.raises(requests.HTTPError):
+                api.fetch_component_actions(["a"])

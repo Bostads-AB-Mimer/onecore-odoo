@@ -38,18 +38,65 @@
                         <span class="fw-bold">Felanmält:</span> <t t-esc="component.note" />
                     </div>
 
-                    <div class="d-grid gap-2 my-3" role="group" aria-label="Utfall">
-                        <t t-foreach="component.outcomes" t-as="option" t-key="option[0]">
-                            <t t-set="selected" t-value="answer.outcome === option[0]" />
-                            <button type="button" class="btn btn-lg mimer-mark-done-outcome"
-                                t-att-class="selected ? 'btn-primary' : 'btn-outline-primary'"
-                                t-att-aria-pressed="selected ? 'true' : 'false'"
-                                t-on-click="() => this.selectOutcome(component, option[0])">
-                                <i t-if="selected" class="fa fa-check me-2" />
-                                <t t-esc="option[1]" />
-                            </button>
-                        </t>
-                    </div>
+                    <!-- The actions OneCore offers, each with the outcome it gives -->
+                    <t t-if="showsActions(component)">
+                        <div class="d-grid gap-2 mt-3 mb-2" role="group" aria-label="Åtgärd">
+                            <t t-foreach="component.actions" t-as="action" t-key="action[0]">
+                                <t t-set="chosen" t-value="answer.action === action[0]" />
+                                <button type="button"
+                                    class="btn btn-lg mimer-mark-done-outcome mimer-mark-done-action"
+                                    t-att-class="chosen ? 'btn-primary' : 'btn-outline-primary'"
+                                    t-att-aria-pressed="chosen ? 'true' : 'false'"
+                                    t-on-click="() => this.selectAction(component, action)">
+                                    <span>
+                                        <i t-if="chosen" class="fa fa-check me-2" />
+                                        <t t-esc="action[0]" />
+                                    </span>
+                                    <span class="small mimer-mark-done-action-outcome"
+                                        t-esc="action[2]" />
+                                </button>
+                            </t>
+                            <hr class="my-1" />
+                            <t t-set="noAction" t-value="noActionOption(component)" />
+                            <t t-if="noAction">
+                                <t t-set="selected" t-value="answer.outcome === noAction[0] and !answer.action" />
+                                <button type="button" class="btn btn-lg mimer-mark-done-outcome"
+                                    t-att-class="selected ? 'btn-primary' : 'btn-outline-primary'"
+                                    t-att-aria-pressed="selected ? 'true' : 'false'"
+                                    t-on-click="() => this.selectOutcome(component, noAction[0])">
+                                    <i t-if="selected" class="fa fa-check me-2" />
+                                    <t t-esc="noAction[1]" />
+                                </button>
+                            </t>
+                        </div>
+                        <button type="button" class="btn btn-link p-0 mb-3"
+                            t-on-click="() => this.showOtherOutcomes(component)">
+                            Annat utfall
+                        </button>
+                    </t>
+                    <t t-else="">
+                        <div t-if="!props.actionsOk" class="alert alert-warning mt-3 mb-0"
+                            role="alert">
+                            Åtgärder kunde inte hämtas. Välj utfall – du kan fortsätta.
+                        </div>
+                        <div class="d-grid gap-2 my-3" role="group" aria-label="Utfall">
+                            <t t-foreach="component.outcomes" t-as="option" t-key="option[0]">
+                                <t t-set="selected" t-value="answer.outcome === option[0]" />
+                                <button type="button" class="btn btn-lg mimer-mark-done-outcome"
+                                    t-att-class="selected ? 'btn-primary' : 'btn-outline-primary'"
+                                    t-att-aria-pressed="selected ? 'true' : 'false'"
+                                    t-on-click="() => this.selectOutcome(component, option[0])">
+                                    <i t-if="selected" class="fa fa-check me-2" />
+                                    <t t-esc="option[1]" />
+                                </button>
+                            </t>
+                        </div>
+                        <button t-if="component.actions.length" type="button"
+                            class="btn btn-link p-0 mb-3 mt-n2"
+                            t-on-click="() => this.showActions(component)">
+                            Tillbaka till åtgärder
+                        </button>
+                    </t>
 
                     <label class="form-label" t-att-for="'mimer_mark_done_note_' + component.id">
                         Vad som gjordes (valfritt)

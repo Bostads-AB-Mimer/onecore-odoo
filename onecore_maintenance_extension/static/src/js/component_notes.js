@@ -8,7 +8,8 @@ import { linkFields } from "./component_link_fields";
 
 /**
  * "Komponent (Rum): note" for every selected component, under the ärende's
- * description, so whoever opens the ärende sees them first. Read-only: the
+ * description, so whoever opens the ärende sees them first, with its outcome
+ * on a second line. Read-only: the
  * components and their notes are edited in the room grid ("Rum och
  * komponenter").
  */
@@ -29,5 +30,8 @@ export class ComponentNotes extends Component {
 registry.category("fields").add("component_notes", {
     component: ComponentNotes,
     supportedTypes: ["one2many"],
-    relatedFields: linkFields,
+    relatedFields: () => [
+        ...linkFields(),
+        { name: "outcome_line", type: "char", readonly: true },
+    ],
 });

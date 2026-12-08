@@ -12,6 +12,8 @@
                     <span t-if="link.data.space_name" class="fw-normal text-muted"> (<t t-esc="link.data.space_name" />)</span><t t-if="link.data.note">:</t>
                 </span>
                 <span t-if="link.data.note" class="ms-1" t-esc="link.data.note" />
+                <div t-if="link.data.outcome_line" class="mimer-component-note-outcome small text-muted"
+                    style="white-space: pre-line;" t-esc="link.data.outcome_line" />
             </div>
         </div>
     </t>

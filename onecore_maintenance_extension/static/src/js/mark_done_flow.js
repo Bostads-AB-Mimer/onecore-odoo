@@ -17,6 +17,7 @@ import { Component, status, useEffect, useRef, useState } from "@odoo/owl";
 const DRAFT_PREFIX = "onecore_mark_done:";
 const DRAFT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const RENEWED = "RENEWED";
+const NO_ACTION = "NO_ACTION";
 const NCS_MAX = 15;
 const NO_RENEWAL = { ncsCode: "", subtypeId: false, subtypeName: "" };
 
@@ -52,8 +53,8 @@ function removeOldDrafts() {
 }
 
 /**
- * "Markera som utförd": a step per component (outcome and note), a "Nytt
- * ytskikt" step after each surface marked Förnyad (colour and material), then a
+ * "Markera som utförd": a step per component (an action from OneCore with its
+ * outcome, or an outcome, and a note), a "Nytt ytskikt" step after each surface marked Förnyad (colour and material), then a
  * summary whose Spara registers the outcomes and moves the ärende to Utförd.
  */
 export class MarkDoneDialog extends Component {
@@ -63,10 +64,12 @@ export class MarkDoneDialog extends Component {
         close: Function,
         resId: Number,
         // [{id, name, subtype_name, space_name, note, outcomes: [[key, label]],
-        //   outcome, outcome_note, renewal_ncs_code, renewal_subtype_id,
-        //   renewal_subtype_name}]
+        //   actions: [[name, key, label]], action, outcome, outcome_note,
+        //   renewal_ncs_code, renewal_subtype_id, renewal_subtype_name}]
         components: Array,
         contractor: Boolean,
+        // False when OneCore's actions could not be read
+        actionsOk: Boolean,
         onSaved: Function,
         // Called with the server's message; resolves to true when the ärende
         // can no longer be marked as utförd
@@ -87,7 +90,20 @@ export class MarkDoneDialog extends Component {
             // {componentId: {status: "loading" | "ready" | "error", ncsCode,
             //   current: {id, name}, subtypes: [{id, name}]}}, not in the draft
             renewalOptions: {},
+            // {componentId: true} where today's outcomes show instead of the actions
+            otherOutcome: {},
         });
+        for (const component of this.props.components) {
+            const answer = this.answerFor(component);
+            if (
+                component.actions.length &&
+                answer.outcome &&
+                answer.outcome !== NO_ACTION &&
+                !answer.action
+            ) {
+                this.state.otherOutcome[component.id] = true;
+            }
+        }
         this.state.index = this.firstOpenStepIndex();
         this.writeDraftSoon = useDebounced(this.writeDraft, 300, { execBeforeUnmount: true });
 
@@ -151,7 +167,23 @@ export class MarkDoneDialog extends Component {
     }
 
     answerFor(component) {
-        return this.state.answers[component.id] || { outcome: false, note: "", ...NO_RENEWAL };
+        return (
+            this.state.answers[component.id] || {
+                outcome: false,
+                action: "",
+                note: "",
+                ...NO_RENEWAL,
+            }
+        );
+    }
+
+    /** The actions show unless the component has none or Annat utfall was chosen. */
+    showsActions(component) {
+        return component.actions.length > 0 && !this.state.otherOutcome[component.id];
+    }
+
+    noActionOption(component) {
+        return component.outcomes.find(([key]) => key === NO_ACTION);
     }
 
     stepIndexOf(component) {
@@ -176,10 +208,14 @@ export class MarkDoneDialog extends Component {
         return parts.join(" · ");
     }
 
+    /** The outcome's label with the action, e.g. "Utbytt (Byte)". */
     outcomeLabel(component) {
-        const outcome = this.answerFor(component).outcome;
+        const { outcome, action } = this.answerFor(component);
         const option = component.outcomes.find(([key]) => key === outcome);
-        return option ? option[1] : "Inget utfall valt";
+        if (!option) {
+            return "Inget utfall valt";
+        }
+        return action ? `${option[1]} (${action})` : option[1];
     }
 
     firstOpenStepIndex() {
@@ -189,11 +225,23 @@ export class MarkDoneDialog extends Component {
         return index === -1 ? this.steps.length - 1 : index;
     }
 
-    selectOutcome(component, outcome) {
-        const answer = { ...this.answerFor(component), outcome };
+    selectOutcome(component, outcome, action = "") {
+        const answer = { ...this.answerFor(component), outcome, action };
         this.state.answers[component.id] =
             outcome === RENEWED ? answer : { ...answer, ...NO_RENEWAL };
         this.writeDraft();
+    }
+
+    selectAction(component, [name, outcome]) {
+        this.selectOutcome(component, outcome, name);
+    }
+
+    showOtherOutcomes(component) {
+        this.state.otherOutcome[component.id] = true;
+    }
+
+    showActions(component) {
+        this.state.otherOutcome[component.id] = false;
     }
 
     setNcs(component, ncsCode) {
@@ -277,7 +325,12 @@ export class MarkDoneDialog extends Component {
         const { components, resId } = this.props;
         const outcomes = components.map((component) => {
             const answer = this.answerFor(component);
-            const outcome = { id: component.id, outcome: answer.outcome, note: answer.note || "" };
+            const outcome = {
+                id: component.id,
+                outcome: answer.outcome,
+                action: answer.action || "",
+                note: answer.note || "",
+            };
             if (answer.outcome === RENEWED) {
                 outcome.renewal = {
                     ncs_code: answer.ncsCode || "",
@@ -339,6 +392,7 @@ export class MarkDoneDialog extends Component {
     storedOf(component) {
         return JSON.stringify([
             component.outcome || false,
+            component.action || "",
             component.outcome_note || "",
             component.renewal_ncs_code || "",
             component.renewal_subtype_id || "",
@@ -352,6 +406,13 @@ export class MarkDoneDialog extends Component {
         }
         const offered = component.outcomes.some(([key]) => key === saved.outcome);
         const outcome = offered ? saved.outcome : false;
+        // Kept only while OneCore still offers it with the same outcome
+        const action =
+            outcome &&
+            typeof saved.action === "string" &&
+            component.actions.some(([name, key]) => name === saved.action && key === outcome)
+                ? saved.action
+                : "";
         const renewal =
             outcome === RENEWED
                 ? {
@@ -363,6 +424,7 @@ export class MarkDoneDialog extends Component {
                 : NO_RENEWAL;
         return {
             outcome,
+            action,
             note: typeof saved.note === "string" ? saved.note : "",
             ...renewal,
             subtypeName: renewal.subtypeId ? renewal.subtypeName : "",
@@ -375,6 +437,7 @@ export class MarkDoneDialog extends Component {
             if (component.outcome || component.outcome_note) {
                 answers[component.id] = this.validAnswer(component, {
                     outcome: component.outcome,
+                    action: component.action,
                     note: component.outcome_note,
                     ncsCode: component.renewal_ncs_code,
                     subtypeId: component.renewal_subtype_id || false,
@@ -493,6 +556,7 @@ export class MarkDoneButton extends Component {
             resId,
             components: check.components,
             contractor: check.contractor,
+            actionsOk: check.actions_ok !== false,
             onSaved: () => this.onSaved(resId),
             onRefused: (message) => this.onRefused(resId, message),
         });

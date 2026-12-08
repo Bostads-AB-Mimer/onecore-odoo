@@ -54,6 +54,7 @@ _logger = logging.getLogger(__name__)
 # components.ncsCode in OneCore is NVARCHAR(15)
 RENEWAL_NCS_MAX = 15
 RENEWAL_OPTIONS_TIMEOUT = (2, 5)
+ACTION_OPTIONS_TIMEOUT = (2, 3)
 
 # Per-worker cache so the pest control badge doesn't trigger a OneCore call on
 # every form read (web_save re-reads included). Worst-case staleness = TTL.
@@ -1233,9 +1234,11 @@ class OneCoreMaintenanceRequest(
             except UserError as refused:
                 error = refused.args[0]
         components = self.env["maintenance.request.component"] if error else self.component_ids
+        actions = self._component_actions(components) if components else {}
         return {
             "error": error or False,
             "contractor": ExternalContractorService(self.env).is_external_contractor(),
+            "actions_ok": actions is not None,
             "components": [
                 {
                     "id": component.id,
@@ -1249,19 +1252,59 @@ class OneCoreMaintenanceRequest(
                     "renewal_ncs_code": component.renewal_ncs_code or "",
                     "renewal_subtype_id": component.renewal_subtype_id or "",
                     "renewal_subtype_name": component.renewal_subtype_name or "",
+                    "actions": [
+                        (name, outcome, dict(component._outcome_options())[outcome])
+                        for name, outcome in (actions or {}).get(component.id, [])
+                    ],
+                    "action": component.outcome_action or "",
                 }
                 for component in components
             ],
         }
+
+    def _component_actions(self, components):
+        """{row id: [(action name, outcome)]} of the actions OneCore offers
+        for the components, each with its outcome in Odoo. Empty when OneCore
+        is not configured, None when it could not be read."""
+        if not ManagementAreaService(self.env).is_configured():
+            return {}
+        try:
+            content = core_api.CoreApi(self.env).fetch_component_actions(
+                components.mapped("onecore_component_id"),
+                timeout=ACTION_OPTIONS_TIMEOUT,
+            )
+            if not isinstance(content, list):
+                raise ValueError("component actions are not a list")
+            entries = {
+                entry["componentId"].casefold(): entry
+                for entry in content
+                if isinstance(entry, dict) and isinstance(entry.get("componentId"), str)
+            }
+        except (requests.RequestException, ValueError, KeyError, TypeError) as err:
+            _logger.warning("Component actions for %s not read: %s", self.id, err)
+            return None
+        actions = {}
+        for component in components:
+            entry = entries.get(component.onecore_component_id.casefold(), {})
+            action_outcomes = entry.get("actionOutcomes")
+            actions[component.id] = [
+                (item["name"], outcome)
+                for item in (action_outcomes if isinstance(action_outcomes, list) else [])
+                if isinstance(item, dict) and isinstance(item.get("name"), str)
+                for outcome in [component._outcome_from_core(item.get("outcome"))]
+                if outcome
+            ]
+        return actions
 
     def action_register_outcomes(self, outcomes):
         """Store an outcome on every component, post a summary to the chatter
         and move the ärende to Utförd, all in one transaction.
 
         :param outcomes: [{"id": component id, "outcome": key, "note": text,
-            "renewal": {"ncs_code", "subtype_id", "subtype_name"}}], one per
-            component on the ärende; renewal is optional and read only for
-            RENEWED
+            "action": name, "renewal": {"ncs_code", "subtype_id",
+            "subtype_name"}}], one per component on the ärende; action and
+            renewal are optional, renewal is read only for RENEWED. An action
+            OneCore offers sets the outcome; any other is dropped.
         """
         self.ensure_one()
         self.check_access("write")
@@ -1285,11 +1328,24 @@ class OneCoreMaintenanceRequest(
                 "öppna Markera som utförd igen."
             )
 
-        # Components with the same outcome and note, written together
+        chosen = {
+            component_id: answer["action"]
+            for component_id, answer in answers.items()
+            if isinstance(answer.get("action"), str) and answer["action"]
+        }
+        offered = self._component_actions(components) if chosen else {}
+
+        # Components with the same outcome, action and note, written together
         groups = {}
         for component in components:
             answer = answers[component.id]
             outcome = answer.get("outcome")
+            action = chosen.get(component.id)
+            action_outcome = dict((offered or {}).get(component.id, [])).get(action)
+            if action_outcome:
+                outcome = action_outcome
+            else:
+                action = False
             if not outcome:
                 raise UserError(f"Välj ett utfall för {component._summary_name()}.")
             if not isinstance(outcome, str) or outcome not in dict(
@@ -1306,6 +1362,7 @@ class OneCoreMaintenanceRequest(
             )
             key = (
                 outcome,
+                action,
                 (note.strip() if isinstance(note, str) else "") or False,
                 *renewal,
             )
@@ -1314,11 +1371,19 @@ class OneCoreMaintenanceRequest(
         # One unit: a refused move to Utförd also undoes the outcomes and the
         # note, for callers that catch the error too
         with self.env.cr.savepoint():
-            for (outcome, note, ncs_code, subtype_id, subtype_name), group in groups.items():
+            for (
+                outcome,
+                action,
+                note,
+                ncs_code,
+                subtype_id,
+                subtype_name,
+            ), group in groups.items():
                 # outcome_user_id is set by the component model
                 group.write(
                     {
                         "outcome": outcome,
+                        "outcome_action": action,
                         "outcome_note": note,
                         "renewal_ncs_code": ncs_code,
                         "renewal_subtype_id": subtype_id,
