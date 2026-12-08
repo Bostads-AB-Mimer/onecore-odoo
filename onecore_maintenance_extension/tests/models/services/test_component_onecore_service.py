@@ -4,9 +4,10 @@
 import json
 import time
 from datetime import date
-from unittest.mock import Mock
+from unittest.mock import Mock, call, patch
 
 import psycopg2
+import requests
 
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase
@@ -482,6 +483,7 @@ class TestLoadRoomComponents(TransactionCase):
                         'subtype_name': 'Frysskåp fristående 190-225 liter',
                         'subtype_xpand_code': 'FRY01',
                         'category_type': 'EQUIPMENT', 'installation_id': 'inst-comp-frys',
+                        'type_name': 'Frys',
                     }],
                 },
                 {
@@ -490,6 +492,7 @@ class TestLoadRoomComponents(TransactionCase):
                         'id': 'comp-golv', 'label': 'Golv', 'number': None,
                         'subtype_name': 'Parkettgolv', 'subtype_xpand_code': None,
                         'category_type': 'SURFACE', 'installation_id': 'inst-comp-golv',
+                        'type_name': 'Golv',
                     }],
                 },
             ],
@@ -946,3 +949,274 @@ class TestLoadUnitAndFacilityComponents(TransactionCase):
             (self.env.cr.dbname, 'facility', FACILITY_ID, None),
             component_onecore_service._room_components_cache,
         )
+
+
+@tagged("onecore")
+class TestEquipmentTypeNames(TransactionCase):
+    """The OneCore component types a Mina sidor equipment code stands for."""
+
+    def test_one_code_gives_its_type_names(self):
+        names = ComponentOneCoreService.equipment_type_names
+        self.assertEqual(names('DM'), {'diskmaskin'})
+        self.assertEqual(names('MU'), {'mikro'})
+        self.assertEqual(names('SP'), {'spis', 'ugn'})
+        self.assertEqual(names('KF'), {'kyl', 'frys', 'kombiskåp'})
+
+    def test_several_codes_give_the_union(self):
+        self.assertEqual(
+            ComponentOneCoreService.equipment_type_names('DM, SP'),
+            {'diskmaskin', 'spis', 'ugn'},
+        )
+
+    def test_codes_are_stripped_uppercased_and_deduped(self):
+        names = ComponentOneCoreService.equipment_type_names
+        self.assertEqual(names(' dm ,DM'), {'diskmaskin'})
+        self.assertEqual(names('tå'), {'torkskåp'})
+        self.assertEqual(names(' tå '), {'torkskåp'})
+
+    def test_unmapped_or_empty_codes_give_nothing(self):
+        for code in ('SD', 'DJUR', '', False, None, 'XX'):
+            with self.subTest(code=code):
+                self.assertEqual(ComponentOneCoreService.equipment_type_names(code), set())
+
+
+@tagged("onecore")
+class TestMatchEquipmentComponents(TransactionCase):
+    """The components in an apartment's rooms that an equipment code ticks."""
+
+    RENTAL_ID = '406-096-04-0101'
+
+    def setUp(self):
+        super().setUp()
+        component_onecore_service._room_components_cache.clear()
+        self.addCleanup(component_onecore_service._room_components_cache.clear)
+        self.mock_api = Mock()
+        self.service = ComponentOneCoreService(self.env)
+        self.service._api = self.mock_api
+
+    def _load(self, rooms, components_per_room):
+        self.mock_api.fetch_rooms.return_value = rooms
+        self.mock_api.parallel_get_json.return_value = components_per_room
+        return self.service.load_room_components('rental', self.RENTAL_ID)
+
+    def test_component_without_a_type_is_never_matched(self):
+        result = self._load(
+            [_room('room-kok', 'Kök', 1)],
+            [[_component('comp-disk', None, 'Diskmaskin 60 cm')]],
+        )
+
+        option = result['rooms'][0]['components'][0]
+        self.assertIsNone(option['type_name'])
+        # The label falls back to the subtype, which must not be matched on
+        self.assertEqual(
+            self.service.match_values(result, {'diskmaskin'}, self.RENTAL_ID), []
+        )
+
+    def test_matches_only_the_components_of_the_type(self):
+        result = self._load(
+            [_room('room-kok', 'KÖK', 1)],
+            [[
+                _component('comp-disk', 'Diskmaskin', 'Diskmaskin 60 cm', xpand_code='DM01'),
+                _component('comp-spis', 'Spis', 'Elspis'),
+            ]],
+        )
+
+        matched = self.service.match_values(result, {'diskmaskin'}, self.RENTAL_ID)
+
+        expected, _missing = self.service.link_values(result, ['comp-disk'], self.RENTAL_ID)
+        self.assertEqual(matched, expected)
+        self.assertEqual(
+            matched,
+            [{
+                'onecore_component_id': 'comp-disk',
+                'installation_id': 'inst-comp-disk',
+                'rental_id': self.RENTAL_ID,
+                'space_id': 'room-kok',
+                'space_name': 'Kök',
+                'space_sequence': 0,
+                'component_name': 'Diskmaskin',
+                'subtype_name': 'Diskmaskin 60 cm',
+                'subtype_xpand_code': 'DM01',
+                'category_type': 'EQUIPMENT',
+                'note': False,
+            }],
+        )
+
+    def test_matches_in_several_rooms_follow_room_order(self):
+        # OneCore returns Badrum first; Kök sorts first
+        result = self._load(
+            [_room('room-bad', 'Badrum', 2), _room('room-kok', 'Kök', 1)],
+            [
+                [_component('comp-disk-kok', 'Diskmaskin', 'Diskmaskin 60 cm')],
+                [_component('comp-disk-bad', 'Diskmaskin', 'Diskmaskin 45 cm')],
+            ],
+        )
+
+        matched = self.service.match_values(result, {'diskmaskin'}, self.RENTAL_ID)
+
+        self.assertEqual(
+            [(m['onecore_component_id'], m['space_name'], m['space_sequence'])
+             for m in matched],
+            [('comp-disk-kok', 'Kök', 0), ('comp-disk-bad', 'Badrum', 1)],
+        )
+
+    def test_component_reached_through_two_codes_is_matched_once(self):
+        result = self._load(
+            [_room('room-kok', 'Kök', 1)],
+            [[_component('comp-kombi', 'Kombiskåp', 'Kyl- och frysskåp')]],
+        )
+        type_names = ComponentOneCoreService.equipment_type_names('KY, FR')
+
+        matched = self.service.match_values(result, type_names, self.RENTAL_ID)
+
+        self.assertEqual([m['onecore_component_id'] for m in matched], ['comp-kombi'])
+
+    def test_room_that_failed_to_load_is_skipped(self):
+        result = self._load(
+            [_room('room-kok', 'Kök', 1), _room('room-bad', 'Badrum', 2)],
+            [[_component('comp-disk', 'Diskmaskin', 'Diskmaskin 60 cm')], None],
+        )
+        self.assertFalse(result['rooms'][1]['loaded'])
+
+        matched = self.service.match_values(result, {'diskmaskin'}, self.RENTAL_ID)
+
+        self.assertEqual([m['onecore_component_id'] for m in matched], ['comp-disk'])
+
+
+@tagged("onecore")
+class TestLinkValues(TransactionCase):
+    """The row values for chosen OneCore component ids, with their notes."""
+
+    RENTAL_ID = '406-096-04-0101'
+
+    def setUp(self):
+        super().setUp()
+        component_onecore_service._room_components_cache.clear()
+        self.addCleanup(component_onecore_service._room_components_cache.clear)
+        self.mock_api = Mock()
+        self.service = ComponentOneCoreService(self.env)
+        self.service._api = self.mock_api
+
+    def _load(self, rooms, components_per_room):
+        self.mock_api.fetch_rooms.return_value = rooms
+        self.mock_api.parallel_get_json.return_value = components_per_room
+        return self.service.load_room_components('rental', self.RENTAL_ID)
+
+    def _load_kitchen(self):
+        return self._load(
+            [_room('room-kok', 'Kök', 1)],
+            [[
+                _component('comp-disk', 'Diskmaskin', 'Diskmaskin 60 cm'),
+                _component('comp-spis', 'Spis', 'Elspis'),
+            ]],
+        )
+
+    def test_each_row_gets_the_note_of_its_component(self):
+        vals_list, missing_ids = self.service.link_values(
+            self._load_kitchen(),
+            ['comp-disk', 'comp-spis'],
+            self.RENTAL_ID,
+            notes={'comp-disk': 'Läcker under'},
+        )
+
+        self.assertEqual(
+            [(vals['onecore_component_id'], vals['note']) for vals in vals_list],
+            [('comp-disk', 'Läcker under'), ('comp-spis', False)],
+        )
+        self.assertIs(vals_list[1]['note'], False)
+        self.assertEqual(missing_ids, [])
+
+    def test_without_notes_the_note_is_false(self):
+        vals_list, _missing_ids = self.service.link_values(
+            self._load_kitchen(), ['comp-disk'], self.RENTAL_ID
+        )
+
+        self.assertEqual(len(vals_list), 1)
+        self.assertIs(vals_list[0].get('note'), False)
+
+    def test_a_note_for_an_unknown_component_gives_no_row(self):
+        vals_list, missing_ids = self.service.link_values(
+            self._load_kitchen(),
+            ['comp-okand'],
+            self.RENTAL_ID,
+            notes={'comp-okand': 'x'},
+        )
+
+        self.assertEqual(vals_list, [])
+        self.assertEqual(missing_ids, ['comp-okand'])
+
+
+@tagged("onecore")
+class TestWarnMissingEquipmentTypes(TransactionCase):
+    """A warning when a mapped type name is not a component type in OneCore."""
+
+    def setUp(self):
+        super().setUp()
+        component_onecore_service._component_type_names_cache.clear()
+        self.addCleanup(component_onecore_service._component_type_names_cache.clear)
+        self.mock_api = Mock()
+        # The network boundary, however the service builds its client
+        patcher = patch.object(
+            component_onecore_service.core_api, 'CoreApi', return_value=self.mock_api
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.service = ComponentOneCoreService(self.env)
+        self.service._api = self.mock_api
+
+    def _types(self, *names):
+        return [{'id': f'type-{name}', 'typeName': name} for name in names]
+
+    def test_a_name_onecore_lacks_is_logged(self):
+        self.mock_api.fetch_component_types.return_value = self._types('Diskmaskin', 'Spis')
+
+        with self.assertLogs(component_onecore_service._logger, 'WARNING') as logs:
+            self.service.warn_missing_equipment_types({'diskmaskin', 'mikro'})
+
+        self.assertEqual(len(logs.records), 1)
+        self.assertIn('mikro', logs.output[0])
+        self.assertNotIn('diskmaskin', logs.output[0])
+
+    def test_every_name_present_logs_nothing(self):
+        self.mock_api.fetch_component_types.return_value = self._types('DISKMASKIN', 'Spis')
+
+        with self.assertNoLogs(component_onecore_service._logger, 'WARNING'):
+            self.service.warn_missing_equipment_types({'diskmaskin', 'spis'})
+
+        self.mock_api.fetch_component_types.assert_called_once_with(None, page=1, limit=100)
+
+    def test_a_full_page_fetches_the_next(self):
+        self.mock_api.fetch_component_types.side_effect = [
+            self._types(*[f'Typ {i}' for i in range(100)]),
+            self._types('Diskmaskin'),
+        ]
+
+        with self.assertNoLogs(component_onecore_service._logger, 'WARNING'):
+            self.service.warn_missing_equipment_types({'diskmaskin'})
+
+        self.assertEqual(
+            self.mock_api.fetch_component_types.call_args_list,
+            [call(None, page=1, limit=100), call(None, page=2, limit=100)],
+        )
+
+    def test_onecore_down_never_raises_and_caches_nothing(self):
+        self.mock_api.fetch_component_types.side_effect = requests.ConnectionError('down')
+
+        with self.assertLogs(component_onecore_service._logger, 'WARNING'):
+            self.service.warn_missing_equipment_types({'diskmaskin'})
+        self.mock_api.fetch_component_types.side_effect = None
+        self.mock_api.fetch_component_types.return_value = self._types('Diskmaskin')
+        self.service.warn_missing_equipment_types({'diskmaskin'})
+
+        # Nothing was cached: the second call asks OneCore again
+        self.assertEqual(self.mock_api.fetch_component_types.call_count, 2)
+
+    def test_a_successful_load_is_cached(self):
+        self.mock_api.fetch_component_types.return_value = self._types('Diskmaskin')
+        self.service.warn_missing_equipment_types({'diskmaskin'})
+
+        with self.assertLogs(component_onecore_service._logger, 'WARNING') as logs:
+            ComponentOneCoreService(self.env).warn_missing_equipment_types({'mangel'})
+
+        self.mock_api.fetch_component_types.assert_called_once_with(None, page=1, limit=100)
+        self.assertIn('mangel', logs.output[0])

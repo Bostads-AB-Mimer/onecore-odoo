@@ -1,7 +1,7 @@
 /** @odoo-module **/
 
 // Fields of maintenance.request.component that the room grid and the notes
-// under the description read and write.
+// under the description read and write; those marked readonly they only read.
 const LINK_FIELDS = [
     ["onecore_component_id", "char"],
     ["installation_id", "char"],
@@ -14,6 +14,8 @@ const LINK_FIELDS = [
     ["subtype_xpand_code", "char"],
     ["category_type", "char"],
     ["note", "text"],
+    // Set by the server only, so never sent with the save
+    ["auto_matched", "boolean", true],
 ];
 
 /**
@@ -21,8 +23,9 @@ const LINK_FIELDS = [
  *
  * readonly: false is required. Odoo makes relatedFields readonly by default
  * and leaves readonly fields out of the save, so a new link would be sent
- * without its values and note edits would be dropped.
+ * without its values and note edits would be dropped. The server-set fields
+ * stay readonly for that same reason.
  */
 export function linkFields() {
-    return LINK_FIELDS.map(([name, type]) => ({ name, type, readonly: false }));
+    return LINK_FIELDS.map(([name, type, readonly = false]) => ({ name, type, readonly }));
 }

@@ -3,6 +3,7 @@ from .parking_space_handler import ParkingSpaceHandler
 from .property_handler import PropertyHandler
 from .building_handler import BuildingHandler
 from .facility_handler import FacilityHandler
+from ....onecore_api.core_api import MAINTENANCE_UNIT_TYPES
 
 
 class HandlerFactory:
@@ -19,9 +20,7 @@ class HandlerFactory:
         ("propertyName", "Fastighet"): PropertyHandler,
         ("propertyName", "Byggnad"): PropertyHandler,
         ("propertyName", "Övrigt"): PropertyHandler,
-        ("propertyName", "Tvättstuga"): PropertyHandler,
-        ("propertyName", "Miljöbod"): PropertyHandler,
-        ("propertyName", "Lekplats"): PropertyHandler,
+        **{("propertyName", unit): PropertyHandler for unit in MAINTENANCE_UNIT_TYPES},
         # ============================================================================
         # DESSA RETURNERAR ALLTID BARA EN BYGGNAD
         # ============================================================================
@@ -32,9 +31,7 @@ class HandlerFactory:
         ("buildingCode", "Cykelförråd"): BuildingHandler,
         ("buildingCode", "Gården/Utomhus"): BuildingHandler,
         ("buildingCode", "Övrigt"): BuildingHandler,
-        ("buildingCode", "Tvättstuga"): BuildingHandler,
-        ("buildingCode", "Miljöbod"): BuildingHandler,
-        ("buildingCode", "Lekplats"): BuildingHandler,
+        **{("buildingCode", unit): BuildingHandler for unit in MAINTENANCE_UNIT_TYPES},
         # Tenant/lease-based searches
         # ============================================================================
         # I ALLA DESSA HÄMTAS LEASE FÖRST.
@@ -56,9 +53,7 @@ class HandlerFactory:
         ("pnr", "Gården/Utomhus"): BuildingHandler,
         ("pnr", "Övrigt"): BuildingHandler,
         ("pnr", "Lägenhet"): RentalPropertyHandler,
-        ("pnr", "Tvättstuga"): RentalPropertyHandler,
-        ("pnr", "Miljöbod"): RentalPropertyHandler,
-        ("pnr", "Lekplats"): RentalPropertyHandler,
+        **{("pnr", unit): RentalPropertyHandler for unit in MAINTENANCE_UNIT_TYPES},
         ("pnr", "Lokal"): FacilityHandler,
         ("pnr", "Bilplats"): ParkingSpaceHandler,
         # ============================================================================
@@ -71,9 +66,7 @@ class HandlerFactory:
         ("contactCode", "Gården/Utomhus"): BuildingHandler,
         ("contactCode", "Övrigt"): BuildingHandler,
         ("contactCode", "Lägenhet"): RentalPropertyHandler,
-        ("contactCode", "Tvättstuga"): RentalPropertyHandler,
-        ("contactCode", "Miljöbod"): RentalPropertyHandler,
-        ("contactCode", "Lekplats"): RentalPropertyHandler,
+        **{("contactCode", unit): RentalPropertyHandler for unit in MAINTENANCE_UNIT_TYPES},
         ("contactCode", "Lokal"): FacilityHandler,
         ("contactCode", "Bilplats"): ParkingSpaceHandler,
         # ============================================================================
@@ -86,9 +79,7 @@ class HandlerFactory:
         ("leaseId", "Gården/Utomhus"): BuildingHandler,
         ("leaseId", "Övrigt"): BuildingHandler,
         ("leaseId", "Lägenhet"): RentalPropertyHandler,
-        ("leaseId", "Tvättstuga"): RentalPropertyHandler,
-        ("leaseId", "Miljöbod"): RentalPropertyHandler,
-        ("leaseId", "Lekplats"): RentalPropertyHandler,
+        **{("leaseId", unit): RentalPropertyHandler for unit in MAINTENANCE_UNIT_TYPES},
         ("leaseId", "Lokal"): FacilityHandler,
         ("leaseId", "Bilplats"): ParkingSpaceHandler,
         # ===========================================================================
@@ -101,9 +92,7 @@ class HandlerFactory:
         ("rentalObjectId", "Gården/Utomhus"): BuildingHandler,
         ("rentalObjectId", "Övrigt"): BuildingHandler,
         ("rentalObjectId", "Lägenhet"): RentalPropertyHandler,
-        ("rentalObjectId", "Tvättstuga"): RentalPropertyHandler,
-        ("rentalObjectId", "Miljöbod"): RentalPropertyHandler,
-        ("rentalObjectId", "Lekplats"): RentalPropertyHandler,
+        **{("rentalObjectId", unit): RentalPropertyHandler for unit in MAINTENANCE_UNIT_TYPES},
         ("rentalObjectId", "Lokal"): FacilityHandler,
         ("rentalObjectId", "Bilplats"): ParkingSpaceHandler,
     }
