@@ -23,7 +23,8 @@
                     </span>
                 </div>
                 <div t-if="record.special_attention.raw_value">
-                    <span class="mimer-badge bg-danger text-white">
+                    <span class="mimer-badge bg-danger text-white"
+                        title="Åk aldrig ensam till kund. Ta alltid med dig en kollega vid hembesök.">
                         Viktig kundinfo
                     </span>
                 </div>
