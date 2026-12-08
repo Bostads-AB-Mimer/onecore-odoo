@@ -154,3 +154,7 @@ SERVER_SET_SUPPLIER_FIELDS = (
     "supplier_message_unread",
     "supplier_dialog_ack_at",
 )
+
+# Context key on the resource group card's actions: their grouped views open
+# every group on the page (maintenance.request._open_groups).
+OPEN_ALL_GROUPS_CONTEXT_KEY = "onecore_open_all_groups"

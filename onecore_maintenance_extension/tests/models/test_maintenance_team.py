@@ -1,5 +1,7 @@
 from datetime import timedelta
 
+from lxml import etree
+
 from odoo import fields
 from odoo.tests.common import TransactionCase
 from odoo.tests import tagged
@@ -310,7 +312,11 @@ class TestMaintenanceTeamCard(TransactionCase):
         ).action_open_queue_requests()
         self.assertEqual(
             safe_eval(action["context"], {"active_id": self.vast.id}),
-            {"default_maintenance_team_id": self.vast.id, "group_by": ["user_id"]},
+            {
+                "default_maintenance_team_id": self.vast.id,
+                "group_by": ["user_id"],
+                "onecore_open_all_groups": True,
+            },
         )
 
     def test_plain_queue_actions_group_on_resource(self):
@@ -321,6 +327,7 @@ class TestMaintenanceTeamCard(TransactionCase):
                     {
                         "default_maintenance_team_id": self.vast.id,
                         "group_by": ["user_id"],
+                        "onecore_open_all_groups": True,
                     },
                 )
 
@@ -331,7 +338,7 @@ class TestMaintenanceTeamCard(TransactionCase):
                     self._context(
                         self._card_action("ordered", bucket).context, self.vast
                     ),
-                    {"group_by": ["owner_user_id"]},
+                    {"group_by": ["owner_user_id"], "onecore_open_all_groups": True},
                 )
 
     def test_district_queue_actions_group_on_kvv_area(self):
@@ -343,6 +350,7 @@ class TestMaintenanceTeamCard(TransactionCase):
                     {
                         "default_maintenance_team_id": self.vast.id,
                         "group_by": ["kvv_area_code"],
+                        "onecore_open_all_groups": True,
                     },
                 )
 
@@ -352,7 +360,7 @@ class TestMaintenanceTeamCard(TransactionCase):
                 action = self._card_action("ordered", bucket, "_district")
                 self.assertEqual(
                     self._context(action.context, self.vast),
-                    {"group_by": ["owner_user_id"]},
+                    {"group_by": ["owner_user_id"], "onecore_open_all_groups": True},
                 )
 
     def test_district_actions_list_the_same_requests_under_their_own_path(self):
@@ -375,6 +383,54 @@ class TestMaintenanceTeamCard(TransactionCase):
                         "list,kanban,form,pivot,graph,calendar,activity",
                     )
                     self.assertEqual(action.mobile_view_mode, "list")
+
+    def _card_list_view(self):
+        return self.env.ref(
+            "onecore_maintenance_extension.maintenance_request_list_team_card"
+        )
+
+    def _list_view_id(self, action):
+        return next(view_id for view_id, mode in action.views if mode == "list")
+
+    def test_card_actions_open_the_team_card_list(self):
+        card_view = self._card_list_view()
+        for suffix in ("", "_district"):
+            for block, bucket in CARD_ACTIONS:
+                with self.subTest(block=block, bucket=bucket, suffix=suffix):
+                    action = self._card_action(block, bucket, suffix)
+                    self.assertEqual(self._list_view_id(action), card_view.id)
+
+    def test_team_card_list_opens_its_groups_and_keeps_multi_edit(self):
+        card_view = self._card_list_view()
+        views = (
+            self.env["maintenance.request"]
+            .with_user(self.viewer)
+            .get_views([(card_view.id, "list")])
+        )
+        root = etree.fromstring(views["views"]["list"]["arch"])
+        self.assertEqual(root.tag, "list")
+        self.assertEqual(root.get("expand"), "1")
+        self.assertEqual(root.get("groups_limit"), "80")
+        self.assertEqual(root.get("multi_edit"), "1")
+
+    def test_default_list_is_not_the_team_card_list(self):
+        card_view = self._card_list_view()
+        default = (
+            self.env["maintenance.request"]
+            .with_user(self.viewer)
+            .get_view(view_type="list")
+        )
+        self.assertNotEqual(default["id"], card_view.id)
+        self.assertEqual(
+            default["id"],
+            self.env.ref("maintenance.hr_equipment_request_view_tree").id,
+        )
+        self.assertIsNone(etree.fromstring(default["arch"]).get("expand"))
+
+    def test_menu_list_is_not_the_team_card_list(self):
+        card_view = self._card_list_view()
+        menu_action = self.env.ref("maintenance.hr_equipment_request_action")
+        self.assertNotEqual(self._list_view_id(menu_action), card_view.id)
 
     def test_district_team_numbers_open_the_district_actions(self):
         self.vast.cost_center_code = "61999"
@@ -781,3 +837,121 @@ class TestMaintenanceTeamSupplierMessage(TransactionCase):
             ),
             ordered,
         )
+
+
+@tagged("onecore")
+class TestMaintenanceTeamCardOpenGroups(TransactionCase):
+    """The groups that arrive with their rows when a card number opens."""
+
+    def setUp(self):
+        super().setUp()
+        self.vast_user = create_internal_user(
+            self.env, ad_office_location="Testavdelning Utfälld Väst"
+        )
+        self.vast = create_maintenance_team(
+            self.env, name="Väst utfälld (test)", member_ids=[(4, self.vast_user.id)]
+        )
+        self.ost = create_maintenance_team(self.env, name="Öst utfälld (test)")
+        self.viewer = create_internal_user(self.env)
+
+    def _request(self, team, resource=None):
+        """A request ordered by the Väst user and sitting with ``team``,
+        waiting unless ``resource`` is assigned."""
+        request = create_maintenance_request(
+            self.env(user=self.vast_user), maintenance_team_id=team.id
+        )
+        # Re-browsed: the recordset from create() carries creating_records.
+        request = self.env["maintenance.request"].browse(request.id)
+        if resource:
+            request.with_user(self.viewer).write({"user_id": resource.id})
+        self.env.invalidate_all()
+        return request
+
+    def _action(self, name, team):
+        """The domain and context of a card action, evaluated for ``team``."""
+        action = self.env.ref(f"onecore_maintenance_extension.{name}")
+        values = {"active_id": team.id}
+        return safe_eval(action.domain, values), safe_eval(action.context, values)
+
+    def _groups(self, domain, context, auto_unfold=True, opening_info=None):
+        """The groups as the list loads them: {group value or False: group}."""
+        groupby = context["group_by"][0]
+        result = (
+            self.env["maintenance.request"]
+            .with_user(self.viewer)
+            .with_context(read_group_expand=True, **context)
+            .web_read_group(
+                domain,
+                [groupby],
+                auto_unfold=auto_unfold,
+                opening_info=opening_info,
+                unfold_read_specification={"id": {}},
+            )
+        )
+        return {
+            group[groupby][0] if group[groupby] else False: group
+            for group in result["groups"]
+        }
+
+    def _waiting_without_resource(self):
+        """One unassigned request and the Väntar action that lists it, with the
+        empty group checked to arrive open as the action is."""
+        request = self._request(self.vast)
+        domain, context = self._action("action_team_queue_waiting", self.vast)
+        self.assertEqual(
+            self._groups(domain, context)[False].get("__records"),
+            [{"id": request.id}],
+        )
+        return domain, context
+
+    def test_group_without_resource_is_open(self):
+        self._waiting_without_resource()
+
+    def test_group_without_resource_stays_folded_without_the_flag(self):
+        domain, context = self._waiting_without_resource()
+        del context["onecore_open_all_groups"]
+
+        groups = self._groups(domain, context)
+
+        self.assertNotIn("__records", groups[False])
+
+    def test_group_the_user_folded_stays_folded(self):
+        domain, context = self._waiting_without_resource()
+
+        groups = self._groups(
+            domain, context, opening_info=[{"value": False, "folded": True}]
+        )
+
+        self.assertNotIn("__records", groups[False])
+
+    def test_group_without_resource_stays_folded_without_auto_unfold(self):
+        domain, context = self._waiting_without_resource()
+
+        groups = self._groups(domain, context, auto_unfold=False)
+
+        self.assertNotIn("__records", groups[False])
+
+    def test_more_than_ten_groups_all_open(self):
+        expected = {}
+        for _number in range(11):
+            resource = create_internal_user(self.env)
+            request = self._request(self.vast, resource=resource)
+            expected[resource.id] = [{"id": request.id}]
+        domain, context = self._action("action_team_queue_active", self.vast)
+
+        groups = self._groups(domain, context)
+
+        self.assertEqual(
+            {value: group.get("__records") for value, group in groups.items()},
+            expected,
+        )
+
+    def test_group_without_orderer_is_open(self):
+        request = self._request(self.ost, resource=self.viewer)
+        request.sudo().write({"owner_user_id": False})
+        self.env.invalidate_all()
+        domain, context = self._action("action_team_ordered_active", self.vast)
+
+        groups = self._groups(domain, context)
+
+        self.assertEqual(groups[False].get("__records"), [{"id": request.id}])

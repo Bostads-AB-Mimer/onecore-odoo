@@ -14,224 +14,267 @@
     where Att göra is grouped on kvartersvärdsområde code. They are separate
     records because the client evaluates the context with only active_id, so
     the context cannot depend on the team.
+
+    All of them use their own list view, which opens with its groups expanded.
     -->
+    <!-- Priority above the default keeps every other request list as it is.
+         groups_limit keeps 80 groups per page: the client pages an expanded
+         list 10 groups at a time without it. -->
+    <record id="maintenance_request_list_team_card" model="ir.ui.view">
+        <field name="name">maintenance.request.list.team.card</field>
+        <field name="model">maintenance.request</field>
+        <field name="inherit_id" ref="maintenance.hr_equipment_request_view_tree"/>
+        <field name="mode">primary</field>
+        <field name="priority">100</field>
+        <field name="arch" type="xml">
+            <xpath expr="//list" position="attributes">
+                <attribute name="expand">1</attribute>
+                <attribute name="groups_limit">80</attribute>
+            </xpath>
+        </field>
+    </record>
+
     <record id="action_team_queue_waiting" model="ir.actions.act_window">
         <field name="name">Väntar på handläggning</field>
         <field name="res_model">maintenance.request</field>
+        <field name="view_id" ref="maintenance_request_list_team_card"/>
         <field name="path">team-queue-waiting</field>
         <field name="view_mode">list,kanban,form,pivot,graph,calendar,activity</field>
         <field name="mobile_view_mode">list</field>
         <field name="domain">[('maintenance_team_id', '=', active_id), ('archive', '=', False), ('card_bucket', '=', 'queue:waiting')]</field>
-        <field name="context">{'default_maintenance_team_id': active_id, 'group_by': ['user_id']}</field>
+        <field name="context">{'default_maintenance_team_id': active_id, 'group_by': ['user_id'], 'onecore_open_all_groups': True}</field>
     </record>
     <record id="action_team_queue_active" model="ir.actions.act_window">
         <field name="name">Aktiva</field>
         <field name="res_model">maintenance.request</field>
+        <field name="view_id" ref="maintenance_request_list_team_card"/>
         <field name="path">team-queue-active</field>
         <field name="view_mode">list,kanban,form,pivot,graph,calendar,activity</field>
         <field name="mobile_view_mode">list</field>
         <field name="domain">[('maintenance_team_id', '=', active_id), ('archive', '=', False), ('card_bucket', '=', 'queue:active')]</field>
-        <field name="context">{'default_maintenance_team_id': active_id, 'group_by': ['user_id']}</field>
+        <field name="context">{'default_maintenance_team_id': active_id, 'group_by': ['user_id'], 'onecore_open_all_groups': True}</field>
     </record>
     <record id="action_team_queue_performed" model="ir.actions.act_window">
         <field name="name">Utförda</field>
         <field name="res_model">maintenance.request</field>
+        <field name="view_id" ref="maintenance_request_list_team_card"/>
         <field name="path">team-queue-performed</field>
         <field name="view_mode">list,kanban,form,pivot,graph,calendar,activity</field>
         <field name="mobile_view_mode">list</field>
         <field name="domain">[('maintenance_team_id', '=', active_id), ('archive', '=', False), ('card_bucket', '=', 'queue:performed')]</field>
-        <field name="context">{'default_maintenance_team_id': active_id, 'group_by': ['user_id']}</field>
+        <field name="context">{'default_maintenance_team_id': active_id, 'group_by': ['user_id'], 'onecore_open_all_groups': True}</field>
     </record>
     <record id="action_team_queue_returned" model="ir.actions.act_window">
         <field name="name">Återsända</field>
         <field name="res_model">maintenance.request</field>
+        <field name="view_id" ref="maintenance_request_list_team_card"/>
         <field name="path">team-queue-returned</field>
         <field name="view_mode">list,kanban,form,pivot,graph,calendar,activity</field>
         <field name="mobile_view_mode">list</field>
         <field name="domain">[('maintenance_team_id', '=', active_id), ('archive', '=', False), ('card_bucket', '=', 'queue:returned')]</field>
-        <field name="context">{'default_maintenance_team_id': active_id, 'group_by': ['user_id']}</field>
+        <field name="context">{'default_maintenance_team_id': active_id, 'group_by': ['user_id'], 'onecore_open_all_groups': True}</field>
     </record>
     <record id="action_team_queue_new_info" model="ir.actions.act_window">
         <field name="name">Ny kundinfo</field>
         <field name="res_model">maintenance.request</field>
+        <field name="view_id" ref="maintenance_request_list_team_card"/>
         <field name="path">team-queue-new-info</field>
         <field name="view_mode">list,kanban,form,pivot,graph,calendar,activity</field>
         <field name="mobile_view_mode">list</field>
         <field name="domain">[('maintenance_team_id', '=', active_id), ('archive', '=', False), ('card_bucket', '=', 'queue:new_info')]</field>
-        <field name="context">{'default_maintenance_team_id': active_id, 'group_by': ['user_id']}</field>
+        <field name="context">{'default_maintenance_team_id': active_id, 'group_by': ['user_id'], 'onecore_open_all_groups': True}</field>
     </record>
     <record id="action_team_ordered_active" model="ir.actions.act_window">
         <field name="name">Beställda, aktiva</field>
         <field name="res_model">maintenance.request</field>
+        <field name="view_id" ref="maintenance_request_list_team_card"/>
         <field name="path">team-orders-active</field>
         <field name="view_mode">list,kanban,form,pivot,graph,calendar,activity</field>
         <field name="mobile_view_mode">list</field>
         <field name="domain">[('ordered_by_team_id', '=', active_id), ('maintenance_team_id', '!=', active_id), ('archive', '=', False), ('card_bucket', '=', 'ordered:active')]</field>
-        <field name="context">{'group_by': ['owner_user_id']}</field>
+        <field name="context">{'group_by': ['owner_user_id'], 'onecore_open_all_groups': True}</field>
     </record>
     <record id="action_team_ordered_performed" model="ir.actions.act_window">
         <field name="name">Beställda, utförda</field>
         <field name="res_model">maintenance.request</field>
+        <field name="view_id" ref="maintenance_request_list_team_card"/>
         <field name="path">team-orders-performed</field>
         <field name="view_mode">list,kanban,form,pivot,graph,calendar,activity</field>
         <field name="mobile_view_mode">list</field>
         <field name="domain">[('ordered_by_team_id', '=', active_id), ('maintenance_team_id', '!=', active_id), ('archive', '=', False), ('card_bucket', '=', 'ordered:performed')]</field>
-        <field name="context">{'group_by': ['owner_user_id']}</field>
+        <field name="context">{'group_by': ['owner_user_id'], 'onecore_open_all_groups': True}</field>
     </record>
     <record id="action_team_ordered_new_info" model="ir.actions.act_window">
         <field name="name">Beställda, ny kundinfo</field>
         <field name="res_model">maintenance.request</field>
+        <field name="view_id" ref="maintenance_request_list_team_card"/>
         <field name="path">team-orders-new-info</field>
         <field name="view_mode">list,kanban,form,pivot,graph,calendar,activity</field>
         <field name="mobile_view_mode">list</field>
         <field name="domain">[('ordered_by_team_id', '=', active_id), ('maintenance_team_id', '!=', active_id), ('archive', '=', False), ('card_bucket', '=', 'ordered:new_info')]</field>
-        <field name="context">{'group_by': ['owner_user_id']}</field>
+        <field name="context">{'group_by': ['owner_user_id'], 'onecore_open_all_groups': True}</field>
     </record>
     <record id="action_team_queue_overdue" model="ir.actions.act_window">
         <field name="name">Förfallna</field>
         <field name="res_model">maintenance.request</field>
+        <field name="view_id" ref="maintenance_request_list_team_card"/>
         <field name="path">team-queue-overdue</field>
         <field name="view_mode">list,kanban,form,pivot,graph,calendar,activity</field>
         <field name="mobile_view_mode">list</field>
         <field name="domain">[('maintenance_team_id', '=', active_id), ('archive', '=', False), ('card_bucket', '=', 'queue:overdue')]</field>
-        <field name="context">{'default_maintenance_team_id': active_id, 'group_by': ['user_id']}</field>
+        <field name="context">{'default_maintenance_team_id': active_id, 'group_by': ['user_id'], 'onecore_open_all_groups': True}</field>
     </record>
     <record id="action_team_ordered_overdue" model="ir.actions.act_window">
         <field name="name">Beställda, förfallna</field>
         <field name="res_model">maintenance.request</field>
+        <field name="view_id" ref="maintenance_request_list_team_card"/>
         <field name="path">team-orders-overdue</field>
         <field name="view_mode">list,kanban,form,pivot,graph,calendar,activity</field>
         <field name="mobile_view_mode">list</field>
         <field name="domain">[('ordered_by_team_id', '=', active_id), ('maintenance_team_id', '!=', active_id), ('archive', '=', False), ('card_bucket', '=', 'ordered:overdue')]</field>
-        <field name="context">{'group_by': ['owner_user_id']}</field>
+        <field name="context">{'group_by': ['owner_user_id'], 'onecore_open_all_groups': True}</field>
     </record>
     <record id="action_team_queue_supplier_message" model="ir.actions.act_window">
         <field name="name">Meddelande från leverantör</field>
         <field name="res_model">maintenance.request</field>
+        <field name="view_id" ref="maintenance_request_list_team_card"/>
         <field name="path">team-queue-supplier-message</field>
         <field name="view_mode">list,kanban,form,pivot,graph,calendar,activity</field>
         <field name="mobile_view_mode">list</field>
         <field name="domain">[('maintenance_team_id', '=', active_id), ('archive', '=', False), ('card_bucket', '=', 'queue:supplier_message')]</field>
-        <field name="context">{'default_maintenance_team_id': active_id, 'group_by': ['user_id']}</field>
+        <field name="context">{'default_maintenance_team_id': active_id, 'group_by': ['user_id'], 'onecore_open_all_groups': True}</field>
     </record>
     <record id="action_team_ordered_supplier_message" model="ir.actions.act_window">
         <field name="name">Beställda, meddelande från leverantör</field>
         <field name="res_model">maintenance.request</field>
+        <field name="view_id" ref="maintenance_request_list_team_card"/>
         <field name="path">team-orders-supplier-message</field>
         <field name="view_mode">list,kanban,form,pivot,graph,calendar,activity</field>
         <field name="mobile_view_mode">list</field>
         <field name="domain">[('ordered_by_team_id', '=', active_id), ('maintenance_team_id', '!=', active_id), ('archive', '=', False), ('card_bucket', '=', 'ordered:supplier_message')]</field>
-        <field name="context">{'group_by': ['owner_user_id']}</field>
+        <field name="context">{'group_by': ['owner_user_id'], 'onecore_open_all_groups': True}</field>
     </record>
 
     <!-- The same lists for district teams -->
     <record id="action_team_queue_waiting_district" model="ir.actions.act_window">
         <field name="name">Väntar på handläggning</field>
         <field name="res_model">maintenance.request</field>
+        <field name="view_id" ref="maintenance_request_list_team_card"/>
         <field name="path">team-queue-waiting-district</field>
         <field name="view_mode">list,kanban,form,pivot,graph,calendar,activity</field>
         <field name="mobile_view_mode">list</field>
         <field name="domain">[('maintenance_team_id', '=', active_id), ('archive', '=', False), ('card_bucket', '=', 'queue:waiting')]</field>
-        <field name="context">{'default_maintenance_team_id': active_id, 'group_by': ['kvv_area_code']}</field>
+        <field name="context">{'default_maintenance_team_id': active_id, 'group_by': ['kvv_area_code'], 'onecore_open_all_groups': True}</field>
     </record>
     <record id="action_team_queue_active_district" model="ir.actions.act_window">
         <field name="name">Aktiva</field>
         <field name="res_model">maintenance.request</field>
+        <field name="view_id" ref="maintenance_request_list_team_card"/>
         <field name="path">team-queue-active-district</field>
         <field name="view_mode">list,kanban,form,pivot,graph,calendar,activity</field>
         <field name="mobile_view_mode">list</field>
         <field name="domain">[('maintenance_team_id', '=', active_id), ('archive', '=', False), ('card_bucket', '=', 'queue:active')]</field>
-        <field name="context">{'default_maintenance_team_id': active_id, 'group_by': ['kvv_area_code']}</field>
+        <field name="context">{'default_maintenance_team_id': active_id, 'group_by': ['kvv_area_code'], 'onecore_open_all_groups': True}</field>
     </record>
     <record id="action_team_queue_performed_district" model="ir.actions.act_window">
         <field name="name">Utförda</field>
         <field name="res_model">maintenance.request</field>
+        <field name="view_id" ref="maintenance_request_list_team_card"/>
         <field name="path">team-queue-performed-district</field>
         <field name="view_mode">list,kanban,form,pivot,graph,calendar,activity</field>
         <field name="mobile_view_mode">list</field>
         <field name="domain">[('maintenance_team_id', '=', active_id), ('archive', '=', False), ('card_bucket', '=', 'queue:performed')]</field>
-        <field name="context">{'default_maintenance_team_id': active_id, 'group_by': ['kvv_area_code']}</field>
+        <field name="context">{'default_maintenance_team_id': active_id, 'group_by': ['kvv_area_code'], 'onecore_open_all_groups': True}</field>
     </record>
     <record id="action_team_queue_returned_district" model="ir.actions.act_window">
         <field name="name">Återsända</field>
         <field name="res_model">maintenance.request</field>
+        <field name="view_id" ref="maintenance_request_list_team_card"/>
         <field name="path">team-queue-returned-district</field>
         <field name="view_mode">list,kanban,form,pivot,graph,calendar,activity</field>
         <field name="mobile_view_mode">list</field>
         <field name="domain">[('maintenance_team_id', '=', active_id), ('archive', '=', False), ('card_bucket', '=', 'queue:returned')]</field>
-        <field name="context">{'default_maintenance_team_id': active_id, 'group_by': ['kvv_area_code']}</field>
+        <field name="context">{'default_maintenance_team_id': active_id, 'group_by': ['kvv_area_code'], 'onecore_open_all_groups': True}</field>
     </record>
     <record id="action_team_queue_new_info_district" model="ir.actions.act_window">
         <field name="name">Ny kundinfo</field>
         <field name="res_model">maintenance.request</field>
+        <field name="view_id" ref="maintenance_request_list_team_card"/>
         <field name="path">team-queue-new-info-district</field>
         <field name="view_mode">list,kanban,form,pivot,graph,calendar,activity</field>
         <field name="mobile_view_mode">list</field>
         <field name="domain">[('maintenance_team_id', '=', active_id), ('archive', '=', False), ('card_bucket', '=', 'queue:new_info')]</field>
-        <field name="context">{'default_maintenance_team_id': active_id, 'group_by': ['kvv_area_code']}</field>
+        <field name="context">{'default_maintenance_team_id': active_id, 'group_by': ['kvv_area_code'], 'onecore_open_all_groups': True}</field>
     </record>
     <record id="action_team_ordered_active_district" model="ir.actions.act_window">
         <field name="name">Beställda, aktiva</field>
         <field name="res_model">maintenance.request</field>
+        <field name="view_id" ref="maintenance_request_list_team_card"/>
         <field name="path">team-orders-active-district</field>
         <field name="view_mode">list,kanban,form,pivot,graph,calendar,activity</field>
         <field name="mobile_view_mode">list</field>
         <field name="domain">[('ordered_by_team_id', '=', active_id), ('maintenance_team_id', '!=', active_id), ('archive', '=', False), ('card_bucket', '=', 'ordered:active')]</field>
-        <field name="context">{'group_by': ['owner_user_id']}</field>
+        <field name="context">{'group_by': ['owner_user_id'], 'onecore_open_all_groups': True}</field>
     </record>
     <record id="action_team_ordered_performed_district" model="ir.actions.act_window">
         <field name="name">Beställda, utförda</field>
         <field name="res_model">maintenance.request</field>
+        <field name="view_id" ref="maintenance_request_list_team_card"/>
         <field name="path">team-orders-performed-district</field>
         <field name="view_mode">list,kanban,form,pivot,graph,calendar,activity</field>
         <field name="mobile_view_mode">list</field>
         <field name="domain">[('ordered_by_team_id', '=', active_id), ('maintenance_team_id', '!=', active_id), ('archive', '=', False), ('card_bucket', '=', 'ordered:performed')]</field>
-        <field name="context">{'group_by': ['owner_user_id']}</field>
+        <field name="context">{'group_by': ['owner_user_id'], 'onecore_open_all_groups': True}</field>
     </record>
     <record id="action_team_ordered_new_info_district" model="ir.actions.act_window">
         <field name="name">Beställda, ny kundinfo</field>
         <field name="res_model">maintenance.request</field>
+        <field name="view_id" ref="maintenance_request_list_team_card"/>
         <field name="path">team-orders-new-info-district</field>
         <field name="view_mode">list,kanban,form,pivot,graph,calendar,activity</field>
         <field name="mobile_view_mode">list</field>
         <field name="domain">[('ordered_by_team_id', '=', active_id), ('maintenance_team_id', '!=', active_id), ('archive', '=', False), ('card_bucket', '=', 'ordered:new_info')]</field>
-        <field name="context">{'group_by': ['owner_user_id']}</field>
+        <field name="context">{'group_by': ['owner_user_id'], 'onecore_open_all_groups': True}</field>
     </record>
     <record id="action_team_queue_overdue_district" model="ir.actions.act_window">
         <field name="name">Förfallna</field>
         <field name="res_model">maintenance.request</field>
+        <field name="view_id" ref="maintenance_request_list_team_card"/>
         <field name="path">team-queue-overdue-district</field>
         <field name="view_mode">list,kanban,form,pivot,graph,calendar,activity</field>
         <field name="mobile_view_mode">list</field>
         <field name="domain">[('maintenance_team_id', '=', active_id), ('archive', '=', False), ('card_bucket', '=', 'queue:overdue')]</field>
-        <field name="context">{'default_maintenance_team_id': active_id, 'group_by': ['kvv_area_code']}</field>
+        <field name="context">{'default_maintenance_team_id': active_id, 'group_by': ['kvv_area_code'], 'onecore_open_all_groups': True}</field>
     </record>
     <record id="action_team_ordered_overdue_district" model="ir.actions.act_window">
         <field name="name">Beställda, förfallna</field>
         <field name="res_model">maintenance.request</field>
+        <field name="view_id" ref="maintenance_request_list_team_card"/>
         <field name="path">team-orders-overdue-district</field>
         <field name="view_mode">list,kanban,form,pivot,graph,calendar,activity</field>
         <field name="mobile_view_mode">list</field>
         <field name="domain">[('ordered_by_team_id', '=', active_id), ('maintenance_team_id', '!=', active_id), ('archive', '=', False), ('card_bucket', '=', 'ordered:overdue')]</field>
-        <field name="context">{'group_by': ['owner_user_id']}</field>
+        <field name="context">{'group_by': ['owner_user_id'], 'onecore_open_all_groups': True}</field>
     </record>
     <record id="action_team_queue_supplier_message_district" model="ir.actions.act_window">
         <field name="name">Meddelande från leverantör</field>
         <field name="res_model">maintenance.request</field>
+        <field name="view_id" ref="maintenance_request_list_team_card"/>
         <field name="path">team-queue-supplier-message-district</field>
         <field name="view_mode">list,kanban,form,pivot,graph,calendar,activity</field>
         <field name="mobile_view_mode">list</field>
         <field name="domain">[('maintenance_team_id', '=', active_id), ('archive', '=', False), ('card_bucket', '=', 'queue:supplier_message')]</field>
-        <field name="context">{'default_maintenance_team_id': active_id, 'group_by': ['kvv_area_code']}</field>
+        <field name="context">{'default_maintenance_team_id': active_id, 'group_by': ['kvv_area_code'], 'onecore_open_all_groups': True}</field>
     </record>
     <record id="action_team_ordered_supplier_message_district" model="ir.actions.act_window">
         <field name="name">Beställda, meddelande från leverantör</field>
         <field name="res_model">maintenance.request</field>
+        <field name="view_id" ref="maintenance_request_list_team_card"/>
         <field name="path">team-orders-supplier-message-district</field>
         <field name="view_mode">list,kanban,form,pivot,graph,calendar,activity</field>
         <field name="mobile_view_mode">list</field>
         <field name="domain">[('ordered_by_team_id', '=', active_id), ('maintenance_team_id', '!=', active_id), ('archive', '=', False), ('card_bucket', '=', 'ordered:supplier_message')]</field>
-        <field name="context">{'group_by': ['owner_user_id']}</field>
+        <field name="context">{'group_by': ['owner_user_id'], 'onecore_open_all_groups': True}</field>
     </record>
 
     <record id="maintenance_team_kanban_extension" model="ir.ui.view">
