@@ -441,6 +441,16 @@ class OneCoreMaintenanceRequest(
         compute="_compute_user_is_external_contractor",
     )
 
+    # Links the form renders as plain anchors that open in a new tab
+    # (widget mimer_icon_link), so the ärende stays open with its unsaved
+    # changes and the user can open them in a new window themselves.
+    customer_card_url = fields.Char(
+        string="Kundkort i OneCore", compute="_compute_customer_card_url"
+    )
+    google_maps_url = fields.Char(
+        string="Google Maps", compute="_compute_google_maps_url"
+    )
+
     # Adress and Fastighet for every Utrymme, from the most exact location
     # snapshot on the ärende. Stored so the list can search, sort and group on
     # them. Kept out of the create form, where the location links don't point
@@ -1288,6 +1298,37 @@ class OneCoreMaintenanceRequest(
         is_external = external_contractor_service.is_external_contractor()
         for record in self:
             record.user_is_external_contractor = is_external
+
+    @api.depends("contact_code")
+    @api.depends_context("uid")
+    def _compute_customer_card_url(self):
+        # External contractors don't get the customer card.
+        if ExternalContractorService(self.env).is_external_contractor():
+            self.customer_card_url = False
+            return
+        base_url = (
+            self.env["ir.config_parameter"]
+            .sudo()
+            .get_param("onecore_frontend_url", "https://onecore.mimer.nu")
+            .rstrip("/")
+        )
+        for record in self:
+            code = (record.contact_code or "").strip()
+            record.customer_card_url = (
+                f"{base_url}/hyresgaster/{urllib.parse.quote(code, safe='')}"
+                if code
+                else False
+            )
+
+    @api.depends("rental_property_address")
+    def _compute_google_maps_url(self):
+        for record in self:
+            address = (record.rental_property_address or "").strip()
+            record.google_maps_url = (
+                f"https://maps.google.com/?q={urllib.parse.quote(address)}"
+                if address
+                else False
+            )
 
     @api.depends("priority_expanded", "priority_weeks")
     def _compute_priority_days(self):
@@ -2245,24 +2286,6 @@ class OneCoreMaintenanceRequest(
         # Simply return without calling super() to skip all activity operations
         return
 
-    def open_customer_card(self):
-        self.ensure_one()
-        if not self.contact_code:
-            return
-
-        base_url = self.env["ir.config_parameter"].get_param(
-            "onecore_frontend_url",
-            "https://onecore.mimer.nu",
-        )
-
-        url = f"{base_url}/hyresgaster/{self.contact_code}"
-
-        return {
-            "type": "ir.actions.act_url",
-            "url": url,
-            "target": "new",
-        }
-
     def call_phone_number(self):
         self.ensure_one()
         if not self.phone_number:
@@ -2280,21 +2303,6 @@ class OneCoreMaintenanceRequest(
             "type": "ir.actions.act_url",
             "url": f"tel:{phone}",
             "target": "self",
-        }
-
-    def open_google_maps(self):
-        self.ensure_one()
-        # The form's button shows on the same field.
-        if not self.rental_property_address:
-            return
-
-        formatted_address = urllib.parse.quote(self.rental_property_address)
-        url = f"https://maps.google.com/?q={formatted_address}"
-
-        return {
-            "type": "ir.actions.act_url",
-            "url": url,
-            "target": "new",
         }
 
     def open_component_wizard(self):

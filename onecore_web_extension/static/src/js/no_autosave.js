@@ -88,6 +88,10 @@ patch(FormController.prototype, {
               return false;
             }
           }
+          // Same tab whatever the action's target: a window.open after the
+          // awaited call above is blocked on phones and in the installed app.
+          // A link that should open in a new tab is a plain anchor in the
+          // view (widget mimer_icon_link), not an object button.
           window.location.href = result.url;
         } else {
           await this.env.services.action.doAction(result);
