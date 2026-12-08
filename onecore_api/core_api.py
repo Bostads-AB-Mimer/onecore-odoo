@@ -508,11 +508,16 @@ class CoreApi:
         content = []
         for start in range(0, len(component_ids), 100):
             chunk = component_ids[start : start + 100]
-            content += self._get_json(
+            chunk_content = self._get_json(
                 "/component-actions",
                 params={"componentIds": ",".join(chunk)},
                 **kwargs,
-            ) or []
+            )
+            if chunk_content is None:
+                continue
+            if not isinstance(chunk_content, list):
+                raise ValueError("component actions are not a list")
+            content += chunk_content
         return content
 
     def upload_document(self, file_data, component_instance_id, file_name=None):

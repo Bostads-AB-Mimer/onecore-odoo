@@ -238,10 +238,24 @@ export class MarkDoneDialog extends Component {
 
     showOtherOutcomes(component) {
         this.state.otherOutcome[component.id] = true;
+        const answer = this.answerFor(component);
+        if (answer.action) {
+            this.selectOutcome(component, answer.outcome, "");
+        }
     }
 
     showActions(component) {
         this.state.otherOutcome[component.id] = false;
+        const answer = this.answerFor(component);
+        if (answer.outcome && !answer.action) {
+            this.state.answers[component.id] = {
+                ...answer,
+                outcome: false,
+                action: "",
+                ...NO_RENEWAL,
+            };
+            this.writeDraft();
+        }
     }
 
     setNcs(component, ncsCode) {
@@ -400,17 +414,18 @@ export class MarkDoneDialog extends Component {
     }
 
     /** The answer for a component if it is still on the ärende and offered. */
-    validAnswer(component, saved) {
+    validAnswer(component, saved, actionsOk) {
         if (!saved || typeof saved !== "object") {
             return null;
         }
         const offered = component.outcomes.some(([key]) => key === saved.outcome);
         const outcome = offered ? saved.outcome : false;
-        // Kept only while OneCore still offers it with the same outcome
+        // Kept while OneCore offers it with the same outcome, or cannot be read
         const action =
             outcome &&
             typeof saved.action === "string" &&
-            component.actions.some(([name, key]) => name === saved.action && key === outcome)
+            (!actionsOk ||
+                component.actions.some(([name, key]) => name === saved.action && key === outcome))
                 ? saved.action
                 : "";
         const renewal =
@@ -442,7 +457,7 @@ export class MarkDoneDialog extends Component {
                     ncsCode: component.renewal_ncs_code,
                     subtypeId: component.renewal_subtype_id || false,
                     subtypeName: component.renewal_subtype_name,
-                });
+                }, this.props.actionsOk);
             }
         }
         return answers;
@@ -464,7 +479,11 @@ export class MarkDoneDialog extends Component {
             if (draft.stored?.[component.id] !== this.storedOf(component)) {
                 continue;
             }
-            const answer = this.validAnswer(component, draft.answers?.[component.id]);
+            const answer = this.validAnswer(
+                component,
+                draft.answers?.[component.id],
+                this.props.actionsOk
+            );
             if (answer) {
                 answers[component.id] = answer;
             }

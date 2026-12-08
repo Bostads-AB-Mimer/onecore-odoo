@@ -1424,7 +1424,8 @@ class OneCoreMaintenanceRequest(
             "action": name, "renewal": {"ncs_code", "subtype_id",
             "subtype_name"}}], one per component on the ärende; action and
             renewal are optional, renewal is read only for RENEWED. An action
-            OneCore offers sets the outcome; any other is dropped.
+            OneCore offers sets the outcome; one it does not offer is dropped.
+            When OneCore cannot be read, the action is kept as sent.
         """
         self.ensure_one()
         self.check_access("write")
@@ -1461,11 +1462,12 @@ class OneCoreMaintenanceRequest(
             answer = answers[component.id]
             outcome = answer.get("outcome")
             action = chosen.get(component.id)
-            action_outcome = dict((offered or {}).get(component.id, [])).get(action)
-            if action_outcome:
-                outcome = action_outcome
-            else:
-                action = False
+            if offered is not None:
+                action_outcome = dict(offered.get(component.id, [])).get(action)
+                if action_outcome:
+                    outcome = action_outcome
+                else:
+                    action = False
             if not outcome:
                 raise UserError(f"Välj ett utfall för {component._summary_name()}.")
             if not isinstance(outcome, str) or outcome not in dict(

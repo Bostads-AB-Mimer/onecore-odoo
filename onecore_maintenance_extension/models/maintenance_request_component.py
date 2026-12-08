@@ -287,6 +287,15 @@ class MaintenanceRequestComponent(models.Model):
         return records
 
     def write(self, vals):
+        if "outcome" in vals and "outcome_action" not in vals:
+            moved = self.filtered(
+                lambda c: c.outcome_action
+                and (c.outcome or False) != (vals["outcome"] or False)
+            )
+            if moved:
+                rest = self - moved
+                result = moved.write({**vals, "outcome_action": False})
+                return rest.write(vals) if rest else result
         requests = self.maintenance_request_id
         if vals.get("maintenance_request_id"):
             requests |= self.env["maintenance.request"].browse(

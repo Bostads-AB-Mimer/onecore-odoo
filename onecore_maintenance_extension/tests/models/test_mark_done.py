@@ -1198,6 +1198,35 @@ class TestOutcomeAction(MarkDoneCase):
 
         self.assertEqual(component.sync_state, "synced")
 
+    def test_a_new_outcome_without_an_action_clears_the_action(self):
+        request = self._request(_kyl_vals(outcome="REPLACED", outcome_action="Byte"))
+        component = request.component_ids
+
+        component.with_user(self.internal_user).write({"outcome": "NO_ACTION"})
+
+        self.assertFalse(component.outcome_action)
+        self.assertEqual(component._outcome_text(), "Ingen åtgärd")
+
+    def test_a_new_outcome_with_an_action_keeps_that_action(self):
+        request = self._request(_kyl_vals(outcome="REPLACED", outcome_action="Byte"))
+        component = request.component_ids
+
+        component.with_user(self.internal_user).write(
+            {"outcome": "REPAIRED", "outcome_action": "Reparation"}
+        )
+
+        self.assertEqual(component.outcome_action, "Reparation")
+        self.assertEqual(component._outcome_text(), "Reparerad (Reparation)")
+
+    def test_the_same_outcome_again_keeps_the_action(self):
+        request = self._request(_kyl_vals(outcome="REPLACED", outcome_action="Byte"))
+        component = request.component_ids
+
+        component.with_user(self.internal_user).write({"outcome": "REPLACED"})
+
+        self.assertEqual(component.outcome_action, "Byte")
+        self.assertEqual(component._outcome_text(), "Utbytt (Byte)")
+
 
 @tagged("onecore")
 class TestOutcomeLine(MarkDoneCase):
@@ -1231,6 +1260,12 @@ def _actions(component_id, *action_outcomes, with_outcomes=True):
             {"name": name, "outcome": outcome} for name, outcome in action_outcomes
         ]
     return entry
+
+
+def _http_error(status_code):
+    response = requests.Response()
+    response.status_code = status_code
+    return requests.HTTPError(f"{status_code} Client Error", response=response)
 
 
 KYL_ACTIONS = _actions(
@@ -1296,6 +1331,7 @@ class TestCheckCanMarkDoneActions(ComponentActionsCase):
             requests.ConnectionError("down"),
             requests.HTTPError("500 Server Error"),
             requests.Timeout("slow"),
+            _http_error(404),
         ):
             with self.subTest(error=type(error).__name__):
                 self.fetch_actions.side_effect = error
@@ -1415,14 +1451,104 @@ class TestRegisterAction(ComponentActionsCase):
         self.assertEqual(request.component_ids.outcome, "REPAIRED")
         self.assertFalse(request.component_ids.outcome_action)
 
-    def test_core_down_at_save_keeps_the_outcome_without_the_action(self):
-        self.fetch_actions.side_effect = requests.ConnectionError("down")
-        request = self._request(_kyl_vals())
+    def test_core_down_at_save_keeps_the_outcome_and_the_action(self):
+        for error in (requests.ConnectionError("down"), _http_error(404)):
+            with self.subTest(error=str(error)):
+                self.fetch_actions.side_effect = error
+                request = self._request(_kyl_vals())
+                messages_before = self._messages(request)
 
-        self._register(request, self._with_action(request, "REPLACED", "Byte"))
+                self._register(request, self._with_action(request, "REPLACED", "Byte"))
 
+                self.assertEqual(request.stage_id, self.done_stage)
+                self.assertEqual(request.component_ids.outcome, "REPLACED")
+                self.assertEqual(request.component_ids.outcome_action, "Byte")
+                self.assertIn(
+                    "Kyl (Kök):</strong> Utbytt (Byte)</li>",
+                    self._summary(request, messages_before).body,
+                )
+
+    def test_two_components_each_keep_their_own_action(self):
+        self.actions = [
+            KYL_ACTIONS,
+            _actions("comp-frys", ("Byte", "REPLACED"), ("Reparation", "REPAIRED")),
+        ]
+        request = self._request(_kyl_vals(), _link_vals())
+        kyl = request.component_ids.filtered(lambda c: c.component_name == "Kyl")
+        frys = request.component_ids - kyl
+        messages_before = self._messages(request)
+
+        self._register(
+            request,
+            [
+                {"id": kyl.id, "outcome": "REPLACED", "note": "", "action": "Byte"},
+                {"id": frys.id, "outcome": "REPAIRED", "note": "", "action": "Reparation"},
+            ],
+        )
+
+        self.assertEqual((kyl.outcome, kyl.outcome_action), ("REPLACED", "Byte"))
+        self.assertEqual((frys.outcome, frys.outcome_action), ("REPAIRED", "Reparation"))
+        body = self._summary(request, messages_before).body
+        self.assertIn("Kyl (Kök):</strong> Utbytt (Byte)</li>", body)
+        self.assertIn("Frys (Kök):</strong> Reparerad (Reparation)</li>", body)
+        self.assertEqual(self.fetch_actions.call_count, 1)
+
+    def test_surface_action_renews_with_the_new_colour_and_material(self):
+        self.actions = [
+            _actions("comp-golv", ("Läggning", "REPLACED"), ("Reparation", "REPAIRED"))
+        ]
+        request = self._request(_surface_vals())
+        floor = request.component_ids
+        messages_before = self._messages(request)
+        [answer] = self._with_action(request, "RENEWED", "Läggning")
+        answer["renewal"] = _renewal("S 1002-Y", SUBTYPE_PARKETT, "Parkett")
+
+        self._register(request, [answer])
+
+        self.assertEqual(floor.outcome, "RENEWED")
+        self.assertEqual(floor.outcome_action, "Läggning")
+        self.assertEqual(floor.renewal_ncs_code, "S 1002-Y")
+        self.assertEqual(floor.renewal_subtype_id, SUBTYPE_PARKETT)
+        self.assertEqual(floor.renewal_subtype_name, "Parkett")
+        self.assertIn(
+            "Golv – Linoleum (Kök):</strong> Förnyad (Läggning), ny färg S 1002-Y, "
+            "nytt material Parkett</li>",
+            self._summary(request, messages_before).body,
+        )
+
+    def _contractor_request(self, *link_vals):
+        contractor = create_external_contractor_user(self.env)
+        team = create_maintenance_team(self.env, member_ids=[Command.link(contractor.id)])
+        return contractor, self._request(*link_vals, maintenance_team_id=team.id)
+
+    def test_contractor_registers_an_action(self):
+        contractor, request = self._contractor_request(_kyl_vals())
+        messages_before = self._messages(request)
+
+        self._register(
+            request, self._with_action(request, "REPAIRED", "Byte"), user=contractor
+        )
+
+        component = request.component_ids
         self.assertEqual(request.stage_id, self.done_stage)
-        self.assertEqual(request.component_ids.outcome, "REPLACED")
+        self.assertEqual(component.outcome, "REPLACED")
+        self.assertEqual(component.outcome_action, "Byte")
+        self.assertEqual(component.outcome_user_id, contractor)
+        self.assertIn(
+            "Kyl (Kök):</strong> Utbytt (Byte)</li>",
+            self._summary(request, messages_before).body,
+        )
+
+    def test_contractor_with_an_action_is_refused_once_done(self):
+        contractor, request = self._contractor_request(_kyl_vals(outcome="REPAIRED"))
+        self._move(request, "maintenance.stage_5")
+
+        with self.assertRaises(UserError):
+            self._register(
+                request, self._with_action(request, "REPLACED", "Byte"), user=contractor
+            )
+
+        self.assertEqual(request.component_ids.outcome, "REPAIRED")
         self.assertFalse(request.component_ids.outcome_action)
 
     def test_without_an_action_core_is_not_called(self):
@@ -1452,3 +1578,62 @@ class TestRegisterAction(ComponentActionsCase):
         self.assertEqual(request.stage_id, self.done_stage)
         self.assertEqual(request.component_ids.outcome, "REPAIRED")
         self.assertFalse(request.component_ids.outcome_action)
+
+
+@tagged("onecore")
+class TestMalformedComponentActions(MarkDoneCase):
+    """Core answers, but not with a list of action lists. The real
+    fetch_component_actions runs; only its HTTP read is faked."""
+
+    def setUp(self):
+        super().setUp()
+        params = self.env["ir.config_parameter"].sudo()
+        params.set_param("onecore_base_url", "https://core.test")
+        params.set_param("onecore_api_token", "test-token")
+        self.content = None
+        self.get_json = self.startPatcher(
+            patch.object(
+                core_api.CoreApi,
+                "_get_json",
+                autospec=True,
+                side_effect=lambda api, url, **kwargs: self.content,
+            )
+        )
+
+    def _check(self, request):
+        return request.with_user(self.internal_user).check_can_mark_done()
+
+    def test_content_that_is_not_a_list_gives_not_ok(self):
+        for content in ({"componentId": "comp-kyl"}, "Byte", 5):
+            with self.subTest(content=content):
+                self.content = content
+                request = self._request(_kyl_vals())
+
+                result = self._check(request)
+
+                self.assertFalse(result["error"])
+                self.assertEqual(result["components"][0]["actions"], [])
+                self.assertIs(result["actions_ok"], False)
+
+    def test_entries_without_a_component_id_offer_nothing(self):
+        entry = dict(KYL_ACTIONS)
+        del entry["componentId"]
+        self.content = [entry, {**KYL_ACTIONS, "componentId": 5}]
+        request = self._request(_kyl_vals())
+
+        result = self._check(request)
+
+        self.assertEqual(result["components"][0]["actions"], [])
+        self.assertIs(result["actions_ok"], True)
+
+    def test_content_that_is_not_a_list_at_save_keeps_the_action(self):
+        self.content = {"componentId": "comp-kyl"}
+        request = self._request(_kyl_vals())
+        [answer] = self._answers(request, "REPLACED")
+        answer["action"] = "Byte"
+
+        self._register(request, [answer])
+
+        self.assertEqual(request.stage_id, self.done_stage)
+        self.assertEqual(request.component_ids.outcome, "REPLACED")
+        self.assertEqual(request.component_ids.outcome_action, "Byte")
