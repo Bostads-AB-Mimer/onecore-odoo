@@ -30,6 +30,18 @@
     border-radius: 50rem;
 }
 
+// A badge's hover text written out, for touch and narrow screens only. Keep
+// Bootstrap d-* classes off the element: their !important beats these rules.
+.mimer-touch-hint {
+    display: none;
+}
+
+@media (hover: none), (max-width: 767.98px) {
+    .mimer-touch-hint {
+        display: block;
+    }
+}
+
 // Mimer attention-orange (Material orange 50 / 300 / 900).
 $mimer-orange-bg: #FFF3E0;
 $mimer-orange-border: #FFB74D;

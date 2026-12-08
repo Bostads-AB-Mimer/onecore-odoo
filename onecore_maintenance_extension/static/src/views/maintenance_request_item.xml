@@ -50,6 +50,9 @@
                 </div>
             </div>
         </div>
+        <div t-if="record.special_attention.raw_value" class="mimer-touch-hint text-danger fw-bold mb-2">
+            Åk aldrig ensam till kund. Ta alltid med dig en kollega vid hembesök.
+        </div>
 
         <span t-if="record.id.raw_value">
             od-<t t-esc="record.id.raw_value"/>

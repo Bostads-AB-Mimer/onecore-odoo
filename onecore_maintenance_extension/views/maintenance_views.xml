@@ -297,6 +297,10 @@
                             invisible="not requires_pest_control">
                             <span>Spärr skadedjur</span>
                         </div>
+                        <div class="mimer-touch-hint text-danger fw-bold mb-3"
+                            invisible="not special_attention">
+                            Åk aldrig ensam till kund. Ta alltid med dig en kollega vid hembesök.
+                        </div>
                     </div>
 
                     <div class="d-flex items-center align-items-center fs-5">
