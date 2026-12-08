@@ -9,6 +9,7 @@ from datetime import timedelta
 from markupsafe import Markup
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, UserError, ValidationError
+from odoo.fields import Domain
 from odoo.tools import SQL, is_html_empty
 
 from ...onecore_api import core_api
@@ -43,6 +44,7 @@ from .constants import (
     MISSING_NAME_PLACEHOLDER,
     SUPPLIER_MESSAGE_SORT_FIELD,
     SERVER_SET_SUPPLIER_FIELDS,
+    OPEN_ALL_GROUPS_CONTEXT_KEY,
 )
 from .mixins import (
     SearchFieldsMixin,
@@ -1668,6 +1670,49 @@ class OneCoreMaintenanceRequest(
             defaults["space_caption"] = space_caption
 
         return defaults
+
+    def _open_groups(self, **kwargs):
+        """Open every group on the page when the context asks for it.
+
+        Stock opens at most 10 groups and leaves the empty group of a
+        relational field folded (web/models/models.py, _open_groups).
+        """
+        if not (
+            kwargs["auto_unfold"]
+            and self.env.context.get(OPEN_ALL_GROUPS_CONTEXT_KEY)
+        ):
+            return super()._open_groups(**kwargs)
+
+        groups = kwargs["groups"]
+        super(
+            OneCoreMaintenanceRequest,
+            self.with_context(max_number_opened_groups=max(len(groups), 1)),
+        )._open_groups(**kwargs)
+
+        groupby = kwargs["groupby"]
+        if len(groupby) != 1:
+            return
+        field = self._fields[groupby[0].split(":")[0].split(".")[0]]
+        if not field.relational:
+            return
+        records_opening_info = kwargs["records_opening_info"]
+        # Groups the client has already folded or unfolded stay as it says.
+        decided = [info["value"] for info in kwargs["parent_opening_info"] or ()]
+        for group in groups:
+            value = group[groupby[0]]
+            if value or value in decided:
+                continue
+            if any(opening["group"] is group for opening in records_opening_info):
+                continue
+            records_opening_info.append(
+                {
+                    "domain": kwargs["parent_group_domain"]
+                    & Domain(group["__extra_domain"]),
+                    "limit": kwargs["unfold_read_default_limit"],
+                    "offset": 0,
+                    "group": group,
+                }
+            )
 
     def _web_read_group_format(self, groupby, aggregates, groups):
         result = super()._web_read_group_format(groupby, aggregates, groups)
