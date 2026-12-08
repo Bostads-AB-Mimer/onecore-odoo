@@ -12,6 +12,7 @@ client does (domain, group-by, sort) for all three profiles.
 import json
 
 from lxml import etree
+from odoo.fields import Domain
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase
 from odoo.tools.safe_eval import safe_eval
@@ -22,6 +23,7 @@ from ..utils.test_utils import (
     create_maintenance_request,
     create_maintenance_team,
 )
+from .test_status_filters import GROUP_BREAKS
 
 
 class MyFiltersFixture:
@@ -644,17 +646,34 @@ class TestShippedFavorites(MyFiltersFixture, TransactionCase):
 
     def _open_my_kvv_area(self, user):
         """What the menu lists for ``user``: the domains of the filters the
-        action switches on, ANDed since each is in a group of its own."""
+        action switches on, ORed within a group of the search view and ANDed
+        across groups, as the web client does."""
         arch = etree.fromstring(
             self.env["maintenance.request"].get_view(view_type="search")["arch"]
         )
-        filters = {node.get("name"): node.get("domain") for node in arch.iter("filter")}
-        domain = []
-        for key in safe_eval(self._my_kvv_area_action().context):
-            if key.startswith("search_default_"):
-                name = key[len("search_default_"):]
-                domain += safe_eval(filters[name], {"uid": user.id})
-        return self._search(user, domain)
+        defaults = {
+            key[len("search_default_"):]
+            for key in safe_eval(self._my_kvv_area_action().context)
+            if key.startswith("search_default_")
+        }
+        groups = [[]]
+        for node in arch:
+            if node.tag in GROUP_BREAKS:
+                groups.append([])
+            elif node.tag == "filter":
+                groups[-1].append(node)
+        domain = Domain.TRUE
+        applied = set()
+        for group in groups:
+            active = [node for node in group if node.get("name") in defaults]
+            if active:
+                applied.update(node.get("name") for node in active)
+                domain &= Domain.OR(
+                    Domain(safe_eval(node.get("domain"), {"uid": user.id}))
+                    for node in active
+                )
+        self.assertEqual(applied, defaults, "not filters in the search view")
+        return self._search(user, list(domain))
 
     def test_my_kvv_area_menu_is_listed_after_my_district(self):
         menu = self.env.ref("onecore_maintenance_extension.menu_my_kvv_area_requests")
@@ -685,10 +704,11 @@ class TestShippedFavorites(MyFiltersFixture, TransactionCase):
             ],
         )
 
-    def test_my_kvv_area_lists_the_active_requests_of_my_areas(self):
-        """done is in the area too, but Utförd is not active."""
+    def test_my_kvv_area_lists_the_active_and_performed_requests_of_my_areas(self):
+        """done is Utförd: not active, but listed all the same."""
         self.assertEqual(
-            self._open_my_kvv_area(self.district_user), self.own_here | self.other_here
+            self._open_my_kvv_area(self.district_user),
+            self.own_here | self.other_here | self.done,
         )
 
     def test_my_kvv_area_leaves_closed_requests_out(self):
@@ -696,7 +716,9 @@ class TestShippedFavorites(MyFiltersFixture, TransactionCase):
         closed = Request.browse(self.other_here.id).with_user(self.district_user)
         closed.write({"stage_id": self.env.ref("maintenance.stage_6").id})
 
-        self.assertEqual(self._open_my_kvv_area(self.district_user), self.own_here)
+        self.assertEqual(
+            self._open_my_kvv_area(self.district_user), self.own_here | self.done
+        )
 
     def test_my_kvv_area_is_empty_and_explained_without_an_area(self):
         for user in (self.kundcenter_user, self.blank_user):
@@ -704,7 +726,10 @@ class TestShippedFavorites(MyFiltersFixture, TransactionCase):
                 self.assertEqual(
                     self._open_my_kvv_area(user), self.env["maintenance.request"]
                 )
-        self.assertIn("kvartersvärd", self._my_kvv_area_action().help)
+        help_text = " ".join(self._my_kvv_area_action().help.split())
+        self.assertIn("kvartersvärd", help_text)
+        self.assertIn("Inga aktiva eller utförda ärenden", help_text)
+        self.assertIn("Här visas aktiva och utförda ärenden", help_text)
 
     def test_my_kvv_area_can_be_the_home_action(self):
         action = self._my_kvv_area_action()
@@ -814,7 +839,9 @@ class TestMyFiltersSearchView(MyFiltersFixture, TransactionCase):
         ]
         names = {node.get("name") for node in self._search_arch().iter("filter")}
 
-        self.assertEqual(set(defaults), {"in_my_kvv_areas", "active", "status_active"})
+        self.assertEqual(
+            set(defaults), {"in_my_kvv_areas", "active", "status_active", "performed"}
+        )
         self.assertTrue(set(defaults) <= names, names)
 
     def test_group_by_resource_group_and_request_category(self):
