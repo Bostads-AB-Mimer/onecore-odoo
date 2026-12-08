@@ -5,6 +5,10 @@ import { FormController } from "@web/views/form/form_controller";
 import { _t } from "@web/core/l10n/translation";
 import { ConfirmationDialog } from "@web/core/confirmation_dialog/confirmation_dialog";
 
+// Object buttons on maintenance.request that act on what the form shows, so
+// unsaved changes are saved before they run.
+const SAVE_FIRST_BUTTONS = new Set(["action_assign_kvv_responsible"]);
+
 patch(FormController.prototype, {
   /**
    * Override to prevent autosave specifically for maintenance requests
@@ -71,6 +75,15 @@ patch(FormController.prototype, {
   async beforeExecuteActionButton(actionData) {
     // For maintenance requests, don't save automatically when clicking specific buttons
     if (this.model.root.resModel === "maintenance.request") {
+      // A form that cannot be saved stops here with its own message.
+      if (
+        SAVE_FIRST_BUTTONS.has(actionData.name) &&
+        (await this.model.root.isDirty()) &&
+        !(await this.model.root.save())
+      ) {
+        return false;
+      }
+
       // Skip save but preserve form changes
       const orm = this.env.services.orm;
       const result = await orm.call(
