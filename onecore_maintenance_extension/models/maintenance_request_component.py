@@ -14,6 +14,8 @@ OUTCOMES = [
 # Åtgärdad (mended) or Förnyad (repainted, re-papered, relaid).
 EQUIPMENT_OUTCOMES = ("REPAIRED", "REPLACED", "NO_ACTION")
 SURFACE_OUTCOMES = ("REMEDIED", "RENEWED", "NO_ACTION")
+# OneCore stores only REPAIRED and REPLACED; a surface reads them as these
+SURFACE_OUTCOMES_FROM_CORE = {"REPAIRED": "REMEDIED", "REPLACED": "RENEWED"}
 
 # Where the outcome is in the sync to OneCore. Empty: nothing to send.
 SYNC_STATES = [
@@ -88,6 +90,9 @@ class MaintenanceRequestComponent(models.Model):
     # outcome or its note, and when.
     outcome = fields.Selection(OUTCOMES, string="Utfall")
     outcome_note = fields.Text("Vad som gjordes")
+    # Snapshot of the OneCore action chosen with the outcome, e.g. "Byte"
+    outcome_action = fields.Char("Åtgärd")
+    outcome_line = fields.Char("Utfallsrad", compute="_compute_outcome_line")
     outcome_user_id = fields.Many2one("res.users", string="Utfall registrerat av")
     outcome_recorded_at = fields.Datetime("Utfall registrerat", readonly=True)
     # Only with Förnyad: what the surface got instead, empty when unchanged
@@ -121,11 +126,34 @@ class MaintenanceRequestComponent(models.Model):
         labels = dict(self._fields["outcome"]._description_selection(self.env))
         return [(key, labels[key]) for key in keys]
 
+    @api.depends("outcome", "outcome_action", "outcome_note", "category_type", *RENEWAL_FIELDS)
+    def _compute_outcome_line(self):
+        for component in self:
+            if not component.outcome:
+                component.outcome_line = False
+                continue
+            line = component._outcome_text()
+            if component.outcome_note:
+                line = f"{line} · {component.outcome_note}"
+            component.outcome_line = line
+
+    def _outcome_from_core(self, core_outcome):
+        """The Odoo outcome of a OneCore outcome for this component's
+        category type, False when it has none."""
+        self.ensure_one()
+        if core_outcome not in ("REPAIRED", "REPLACED"):
+            return False
+        if self.category_type == "SURFACE":
+            return SURFACE_OUTCOMES_FROM_CORE[core_outcome]
+        return core_outcome
+
     def _outcome_text(self):
-        """The outcome's label, with a new colour and material after Förnyad,
-        e.g. 'Förnyad, ny färg S 1002-Y, nytt material Parkett'."""
+        """The outcome's label with the action, then a new colour and
+        material after Förnyad, e.g. 'Förnyad (Målning), ny färg S 1002-Y'."""
         self.ensure_one()
         text = dict(self._outcome_options())[self.outcome]
+        if self.outcome_action:
+            text = f"{text} ({self.outcome_action})"
         if self.outcome == "RENEWED":
             if self.renewal_ncs_code:
                 text = f"{text}, ny färg {self.renewal_ncs_code}"
@@ -259,6 +287,15 @@ class MaintenanceRequestComponent(models.Model):
         return records
 
     def write(self, vals):
+        if "outcome" in vals and "outcome_action" not in vals:
+            moved = self.filtered(
+                lambda c: c.outcome_action
+                and (c.outcome or False) != (vals["outcome"] or False)
+            )
+            if moved:
+                rest = self - moved
+                result = moved.write({**vals, "outcome_action": False})
+                return rest.write(vals) if rest else result
         requests = self.maintenance_request_id
         if vals.get("maintenance_request_id"):
             requests |= self.env["maintenance.request"].browse(
@@ -287,11 +324,11 @@ class MaintenanceRequestComponent(models.Model):
         return {key: value for key, value in vals.items() if key not in SERVER_SET_FIELDS}
 
     def _outcome_changes(self, vals):
-        """Whether vals change this component's outcome or its note."""
+        """Whether vals change this component's outcome, action or note."""
         self.ensure_one()
         return any(
             field in vals and (self[field] or False) != (vals[field] or False)
-            for field in ("outcome", "outcome_note", *RENEWAL_FIELDS)
+            for field in ("outcome", "outcome_action", "outcome_note", *RENEWAL_FIELDS)
         )
 
     def unlink(self):

@@ -501,6 +501,25 @@ class CoreApi:
             f"/components/{urllib.parse.quote(str(component_id), safe='')}", **kwargs
         )
 
+    def fetch_component_actions(self, component_ids, **kwargs):
+        """GET /component-actions: the action lists of several components, in
+        one call per 100 ids."""
+        component_ids = list(component_ids)
+        content = []
+        for start in range(0, len(component_ids), 100):
+            chunk = component_ids[start : start + 100]
+            chunk_content = self._get_json(
+                "/component-actions",
+                params={"componentIds": ",".join(chunk)},
+                **kwargs,
+            )
+            if chunk_content is None:
+                continue
+            if not isinstance(chunk_content, list):
+                raise ValueError("component actions are not a list")
+            content += chunk_content
+        return content
+
     def upload_document(self, file_data, component_instance_id, file_name=None):
         """Upload a document/image to a component instance.
 
