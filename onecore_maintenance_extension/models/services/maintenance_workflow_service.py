@@ -275,6 +275,9 @@ class FieldChangeTracker:
         # already in the chatter
         "last_supplier_message_at",
         "supplier_message_unread",
+        # Link computes the form renders, never a change of their own
+        "customer_card_url",
+        "google_maps_url",
     }
 
     def __init__(self, env):

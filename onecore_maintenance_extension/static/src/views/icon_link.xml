@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+
+    <t t-name="onecore_maintenance_extension.IconLink">
+        <a t-if="href"
+           t-att-href="href"
+           target="_blank"
+           rel="noopener noreferrer"
+           class="d-inline-flex align-items-center"
+           style="line-height: 1;"
+           t-att-title="props.title"
+           t-att-aria-label="props.title"
+           t-on-click.stop=""
+           t-on-auxclick.stop="">
+            <img t-if="props.img" t-att-src="props.img" t-att-alt="props.title"
+                 style="width: 12px; height: 12px;"/>
+            <i t-elif="props.icon" t-att-class="props.icon"/>
+        </a>
+    </t>
+
+</templates>
