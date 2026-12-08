@@ -9,9 +9,14 @@ timestamp — the signal *is* the flag, so acknowledging it just clears it.
 Both audiences see it. Acknowledgement is shared and first-click-wins, the
 same rule as "Meddelande från kund" (906947cd): the first person to click,
 from Mimer or from an external contractor, clears it for everyone.
+
+The file also covers the hover text on the "Viktig kundinfo" badge.
 """
+from lxml import etree
+
 from odoo.tests.common import TransactionCase
 from odoo.tests import tagged
+from odoo.tools import file_open
 
 from ..utils.test_utils import (
     create_internal_user,
@@ -176,3 +181,81 @@ class TestRecentlyAddedTenantFormVisibility(TransactionCase):
 
     def test_external_contractor_gets_the_marker(self):
         self.assertIn(self.MARKER, self._form_arch(self.external_user))
+
+
+@tagged("onecore")
+class TestSpecialAttentionTooltip(TransactionCase):
+    """Hovering the "Viktig kundinfo" badge, on the ärende form and on the
+    kanban card, says what the flag asks of whoever visits the tenant. Both
+    places also carry the same text as a line of its own, for screens without
+    hover, shown under the same condition as the badge.
+    """
+
+    TEXT = "Åk aldrig ensam till kund. Ta alltid med dig en kollega vid hembesök."
+
+    def setUp(self):
+        super().setUp()
+        self.internal_user = create_internal_user(self.env)
+        self.external_user = create_external_contractor_user(self.env)
+
+    HINT_XPATH = (
+        "//*[contains(concat(' ', normalize-space(@class), ' '), ' mimer-touch-hint ')]"
+    )
+
+    def _form_arch(self, user):
+        arch = (
+            self.env["maintenance.request"]
+            .with_user(user)
+            .get_view(view_type="form")["arch"]
+        )
+        return etree.fromstring(arch)
+
+    def _card_template(self):
+        with file_open(
+            "onecore_maintenance_extension/static/src/views/maintenance_request_item.xml",
+            "rb",
+        ) as source:
+            return etree.parse(source)
+
+    def _hints(self, tree, condition_attribute):
+        """The text and display condition of each visible line in the tree."""
+        return [
+            (" ".join("".join(hint.itertext()).split()), hint.get(condition_attribute))
+            for hint in tree.xpath(self.HINT_XPATH)
+        ]
+
+    def _form_badge_titles(self, user):
+        badges = self._form_arch(user).xpath(
+            "//div[span[normalize-space()='Viktig kundinfo']]"
+        )
+        return [badge.get("title") for badge in badges]
+
+    def test_internal_user_gets_the_tooltip_on_the_form_badge(self):
+        self.assertEqual(self._form_badge_titles(self.internal_user), [self.TEXT])
+
+    def test_external_contractor_gets_the_tooltip_on_the_form_badge(self):
+        self.assertEqual(self._form_badge_titles(self.external_user), [self.TEXT])
+
+    def test_card_template_badge_has_the_tooltip(self):
+        badges = self._card_template().xpath(
+            "//span[normalize-space()='Viktig kundinfo']"
+        )
+        self.assertEqual([badge.get("title") for badge in badges], [self.TEXT])
+
+    def test_internal_user_gets_the_visible_line_on_the_form(self):
+        self.assertEqual(
+            self._hints(self._form_arch(self.internal_user), "invisible"),
+            [(self.TEXT, "not special_attention")],
+        )
+
+    def test_external_contractor_gets_the_visible_line_on_the_form(self):
+        self.assertEqual(
+            self._hints(self._form_arch(self.external_user), "invisible"),
+            [(self.TEXT, "not special_attention")],
+        )
+
+    def test_card_template_has_the_visible_line(self):
+        self.assertEqual(
+            self._hints(self._card_template(), "t-if"),
+            [(self.TEXT, "record.special_attention.raw_value")],
+        )

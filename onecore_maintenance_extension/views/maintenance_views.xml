@@ -288,13 +288,18 @@
                         </div>
                         <div
                             class="mimer-badge mb-3 fs-6 lh-base px-3 py-2 rounded-pill bg-danger text-white"
-                            invisible="not special_attention">
+                            invisible="not special_attention"
+                            title="Åk aldrig ensam till kund. Ta alltid med dig en kollega vid hembesök.">
                             <span>Viktig kundinfo</span>
                         </div>
                         <div
                             class="mimer-badge mb-3 fs-6 lh-base px-3 py-2 rounded-pill bg-warning text-dark"
                             invisible="not requires_pest_control">
                             <span>Spärr skadedjur</span>
+                        </div>
+                        <div class="mimer-touch-hint text-danger fw-bold mb-3"
+                            invisible="not special_attention">
+                            Åk aldrig ensam till kund. Ta alltid med dig en kollega vid hembesök.
                         </div>
                     </div>
 
