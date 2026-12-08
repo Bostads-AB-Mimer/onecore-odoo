@@ -20,7 +20,7 @@
     <!-- Priority above the default keeps every other request list as it is.
          groups_limit keeps 80 groups per page: the client pages an expanded
          list 10 groups at a time without it. limit is the rows each group loads
-         before its own pager. -->
+         before its own pager, and the page size if the grouping is removed. -->
     <record id="maintenance_request_list_team_card" model="ir.ui.view">
         <field name="name">maintenance.request.list.team.card</field>
         <field name="model">maintenance.request</field>
