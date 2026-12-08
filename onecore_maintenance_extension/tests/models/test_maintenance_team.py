@@ -411,6 +411,7 @@ class TestMaintenanceTeamCard(TransactionCase):
         self.assertEqual(root.tag, "list")
         self.assertEqual(root.get("expand"), "1")
         self.assertEqual(root.get("groups_limit"), "80")
+        self.assertEqual(root.get("limit"), "40")
         self.assertEqual(root.get("multi_edit"), "1")
 
     def test_default_list_is_not_the_team_card_list(self):
