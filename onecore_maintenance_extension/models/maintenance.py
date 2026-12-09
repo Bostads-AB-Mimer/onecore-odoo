@@ -1928,8 +1928,11 @@ class OneCoreMaintenanceRequest(
             )
 
         base = self._strip_archive_leaves(domain)
+        # The stage groups keep the client's own archive conditions (the
+        # client builds each group's domain from them); only the Makulerade
+        # column ignores them.
         result = super().web_read_group(
-            base & Domain("archive", "=", False),
+            Domain(domain) & Domain("archive", "=", False),
             groupby,
             aggregates,
             limit,

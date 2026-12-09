@@ -436,6 +436,18 @@ class TestCancelledKanbanColumn(CancelCase):
         self.fixture_ids = [self.cancelled.id, self.active.id]
         self.domain = [("archive", "=", False), ("id", "in", self.fixture_ids)]
 
+    def test_cancelled_filter_alone_keeps_the_stage_columns_empty(self):
+        # The "Makulerade ärenden" filter on its own must not fill the stage
+        # columns with active ärenden; only the Makulerade column shows.
+        groups = self._groups(
+            domain=[("archive", "=", True), ("id", "in", self.fixture_ids)]
+        )
+        for group in groups:
+            if self._value(group) == self.VALUE:
+                self.assertEqual(group["__count"], 1)
+            else:
+                self.assertEqual(group["__count"], 0, group)
+
     def test_constants(self):
         self.assertEqual(self.KEY, "onecore_cancelled_column")
         self.assertEqual(self.VALUE, -1)
