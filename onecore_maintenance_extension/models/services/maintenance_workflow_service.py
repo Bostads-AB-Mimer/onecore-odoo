@@ -290,6 +290,44 @@ class MaintenanceStageManager:
             )
         raise exceptions.UserError(message)
 
+    def validate_team_priority_on_copy(self, requests, default=None):
+        """Refuse to duplicate an ärende without a priority onto a
+        contractor's resursgrupp, naming the source. ``default`` may
+        override the copy's team and priority."""
+        if self.env.is_superuser():
+            return
+        default = default or {}
+        team_override = default.get("maintenance_team_id")
+        Team = self.env["maintenance.team"]
+        teams = {
+            request.id: (
+                Team.browse(team_override)
+                if isinstance(team_override, int)
+                and not isinstance(team_override, bool)
+                else request.maintenance_team_id
+            )
+            for request in requests
+        }
+        contractor_teams = ExternalContractorService(self.env).contractor_teams(
+            Team.union(*teams.values())
+        )
+        if not contractor_teams:
+            return
+        for request in requests:
+            priority = default.get("priority_expanded", request.priority_expanded)
+            team = teams[request.id]
+            if not priority and self.needs_team_priority(
+                request, team, Team, False, self.env["maintenance.stage"], contractor_teams
+            ):
+                raise exceptions.UserError(
+                    _(
+                        "Ärendet od-%(id)s saknar prioritet. Sätt prioritet på "
+                        "od-%(id)s innan du duplicerar det till %(team)s.",
+                        id=request.id,
+                        team=team.sudo().name,
+                    )
+                )
+
     def validate_team_priority_on_create(self, records):
         """Refuse creating an ärende without a priority on a contractor's
         resursgrupp."""

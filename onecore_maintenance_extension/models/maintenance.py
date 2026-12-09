@@ -2147,6 +2147,9 @@ class OneCoreMaintenanceRequest(
 
     def copy(self, default=None):
         RecordManagementService(self.env).check_copy_source(self, default)
+        MaintenanceStageManager(self.env).validate_team_priority_on_copy(
+            self, default
+        )
         return super().copy(default)
 
     @api.model_create_multi

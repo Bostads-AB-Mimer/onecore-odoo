@@ -480,7 +480,11 @@ class TestContractorTeamPriorityCreate(ContractorTeamPriorityFixture, Transactio
         self.assertEqual(copy.priority_expanded, "7")
         with self.assertRaises(UserError) as caught:
             source.with_user(self.handlaggare).copy()
-        self.assertEqual(str(caught.exception), create_message(CONTRACTOR_TEAM_NAME))
+        self.assertEqual(
+            str(caught.exception),
+            f"Ärendet od-{source.id} saknar prioritet. Sätt prioritet på "
+            f"od-{source.id} innan du duplicerar det till {CONTRACTOR_TEAM_NAME}.",
+        )
 
     def test_onecore_create_on_contractor_team_without_priority_is_refused(self):
         vals = self._besiktning_vals(self.contractor_team)
