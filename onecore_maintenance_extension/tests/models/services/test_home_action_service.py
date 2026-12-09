@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase
+from odoo.tools import mute_logger
 
 from ...utils.test_utils import (
     create_external_contractor_user,
@@ -104,7 +105,7 @@ class TestHomeActionService(TransactionCase):
         self.env["maintenance.cost.center"].sudo().search([]).unlink()
 
     # ------------------------------------------------------------------
-    # area_lead_keycloak_ids / home_action_for
+    # area_lead_keycloak_ids
     # ------------------------------------------------------------------
     def test_area_lead_keycloak_ids_unions_stewards_chefs_and_deputies(self):
         self.assertEqual(
@@ -117,14 +118,6 @@ class TestHomeActionService(TransactionCase):
         self._clear_masters()
 
         self.assertEqual(self.service.area_lead_keycloak_ids(), set())
-
-    def test_home_action_for_each_role(self):
-        self.assertEqual(self.service.home_action_for(self.kvv).id, self.my_area.id)
-        self.assertEqual(self.service.home_action_for(self.lead).id, self.my_district.id)
-        self.assertEqual(self.service.home_action_for(self.deputy).id, self.my_district.id)
-        self.assertEqual(self.service.home_action_for(self.both).id, self.my_area.id)
-        self.assertFalse(self.service.home_action_for(self.nobody))
-        self.assertFalse(self.service.home_action_for(self.no_keycloak))
 
     # ------------------------------------------------------------------
     # apply
@@ -234,3 +227,28 @@ class TestHomeActionService(TransactionCase):
         self.assertEqual(result, 0)
         self.assertEqual(self.kvv.action_id, self.my_area)
         self.assertEqual(self.deputy.action_id, self.my_district)
+
+    def test_cron_keeps_the_sync_when_applying_start_pages_fails(self):
+        """A database error while applying start pages aborts the
+        transaction; it must roll back only that step, so the syncs stand."""
+
+        def failing_apply_all(service):
+            service.env.cr.execute("SELECT 1 / 0")
+
+        with patch.object(
+            ManagementAreaService, "sync_kvv_areas", return_value=2
+        ), patch.object(
+            ManagementAreaService, "sync_cost_centers", return_value=1
+        ), patch.object(
+            self.HomeActionService, "apply_all", autospec=True,
+            side_effect=failing_apply_all,
+        ) as apply_all, mute_logger("odoo.sql_db"), self.assertLogs(
+            "odoo.addons.onecore_maintenance_extension.models.maintenance", "ERROR"
+        ):
+            result = self.env["maintenance.request"]._cron_sync_kvv_areas()
+
+        self.assertEqual(result, 3)
+        self.assertTrue(apply_all.called)
+        # The cursor still works after the step failed
+        self.env.cr.execute("SELECT 1")
+        self.assertEqual(self.env.cr.fetchone(), (1,))

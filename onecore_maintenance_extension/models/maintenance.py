@@ -2802,7 +2802,11 @@ class OneCoreMaintenanceRequest(
         theirs, from the stored rows even when OneCore could not be asked."""
         service = ManagementAreaService(self.env)
         synced = service.sync_kvv_areas() + service.sync_cost_centers()
-        HomeActionService(self.env).apply_all()
+        try:
+            with self.env.cr.savepoint():
+                HomeActionService(self.env).apply_all()
+        except Exception:
+            _logger.exception("Could not set start pages after the area sync")
         return synced
 
     @api.model

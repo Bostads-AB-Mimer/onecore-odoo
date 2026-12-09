@@ -5,7 +5,7 @@ depends on ``auth_oauth`` is guaranteed to load after it — and stock
 ``_auth_oauth_signin`` does not call super(), so an override that loads
 first is silently dead.
 
-One override, two jobs, in this order:
+One override, three jobs, in this order:
 
 1. MIM-2010 — get a login for the Keycloak subject. Stock only knows users
    that already carry the subject as ``oauth_uid``; an employee who has never
@@ -14,6 +14,9 @@ One override, two jobs, in this order:
 2. MIM-2011 — copy the AD department claim onto that user. Last on purpose,
    so a user created or re-linked a moment ago gets their department in the
    very same login.
+3. ``_after_keycloak_signin`` — a cooperative no-op that other modules fill
+   in (the start page in onecore_maintenance_extension). Runs last, in a
+   savepoint, and never blocks the login.
 """
 
 import logging

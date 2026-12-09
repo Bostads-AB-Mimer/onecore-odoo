@@ -68,18 +68,6 @@ class HomeActionService:
             return my_district or None
         return None
 
-    def home_action_for(self, user):
-        """The start page ``user``'s role gives, or an empty action."""
-        my_area, my_district = self._actions()
-        action = self._pick(
-            user.sudo().oauth_uid,
-            self._kvv_keycloak_ids(),
-            self._chef_keycloak_ids(),
-            my_area,
-            my_district,
-        )
-        return action or self.env["ir.actions.act_window"]
-
     # ------------------------------------------------------------------
     # Applying
     # ------------------------------------------------------------------
