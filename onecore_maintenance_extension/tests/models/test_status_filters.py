@@ -63,7 +63,7 @@ class TestStatusFilters(TransactionCase):
             "maintenance.stage_5", "maintenance.stage_6"
         )
         self.archived = self._request("maintenance.stage_0")
-        self.archived.write({"archive": True})
+        self.archived.sudo().write({"archive": True})
 
         self.requests = self.archived.union(*self.by_stage.values())
 
@@ -254,7 +254,7 @@ class TestStatusFilters(TransactionCase):
         # Not "Aktiva ärenden": the default facet lets Utförda and Avslutade
         # through, and Aktiva is the status filter.
         self.assertEqual(self.filters["active"].get("string"), "Alla ärenden")
-        self.assertEqual(self.filters["inactive"].get("string"), "Arkiverade ärenden")
+        self.assertEqual(self.filters["inactive"].get("string"), "Makulerade ärenden")
 
     # ------------------------------------------------------------------
     # Förfallna and the date filters

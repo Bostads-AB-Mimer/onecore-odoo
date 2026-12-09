@@ -21,6 +21,7 @@ class MaintenanceStageManager:
     PRIORITY_EXEMPT_STAGES = ("Väntar på handläggning", "Avslutad", "Återsänd")
 
     ATERSAND_STAGE_XML_ID = "onecore_maintenance_extension.stage_atersand"
+    CLOSED_STAGE_XML_ID = "maintenance.stage_6"
 
     def __init__(self, env):
         self.env = env
@@ -160,6 +161,15 @@ class MaintenanceStageManager:
             self._atersand_stage = stage or self._get_stage_by_name("Återsänd")
         return self._atersand_stage
 
+    def get_closed_stage(self):
+        """The "Avslutad" stage by xml-id, or an empty recordset when the
+        xml-id is missing. Memoized per manager instance."""
+        if not hasattr(self, "_closed_stage"):
+            self._closed_stage = self.env.ref(
+                self.CLOSED_STAGE_XML_ID, raise_if_not_found=False
+            ) or self.env["maintenance.stage"]
+        return self._closed_stage
+
     def is_atersand_stage(self, stage_id):
         """Check whether stage_id is the "Återsänd" stage."""
         atersand = self._get_atersand_stage()
@@ -278,6 +288,11 @@ class FieldChangeTracker:
         # Link computes the form renders, never a change of their own
         "customer_card_url",
         "google_maps_url",
+        # Makulerad and its Mina sidor flag (CancellationService), which logs
+        # its own note on cancel and reopen
+        "archive",
+        "cancel_hid_from_my_pages",
+        "can_cancel",
     }
 
     def __init__(self, env):

@@ -72,4 +72,5 @@ from .models import test_onecore_create_ids
 from .security import test_attachment_delete
 from .models import test_icon_links
 from .models import test_assign_kvv_responsible
+from .models import test_cancel
 from .models import test_contractor_followers

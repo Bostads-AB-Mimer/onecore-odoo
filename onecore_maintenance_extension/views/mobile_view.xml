@@ -11,8 +11,10 @@
          the assignee on every new request, which auto-moved the request to
          "Resurs tilldelad" during the very first onchange and raised the
          MIM-1873 priority error before the form had rendered. Keep
-         search_default_active: it is the "Alla ärenden" facet users expect. -->
-    <field name="context">{'search_default_active': True}</field>
+         search_default_active: it is the "Alla ärenden" facet users expect.
+         onecore_cancelled_column: adds the folded "Makulerade" kanban column
+         (the server only does so for the desktop kanban, never the mobile view). -->
+    <field name="context">{'search_default_active': True, 'onecore_cancelled_column': True}</field>
   </record>
 
   <!-- Extension: does the same as above but for when selecting a team from the dashboard -->

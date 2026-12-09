@@ -132,13 +132,15 @@
                         <separator />
                         <!-- Not "Aktiva ärenden": that is the Aktiva status
                              filter above, and this one lets Utförda and
-                             Avslutade through. Archiving is stock's Cancel
-                             button, which the form no longer has, so the
-                             default facet hides next to nothing. The names
-                             stay: search_default_active opens most lists. -->
+                             Avslutade through. It hides the makulerade
+                             ärenden (archive = True, set by Makulera). The
+                             names stay: search_default_active opens most
+                             lists. The desktop kanban's Makulerade column
+                             shows makulerade ärenden whatever these filters
+                             say (maintenance.request.web_read_group). -->
                         <filter string="Alla ärenden" name="active"
                             domain="[('archive', '=', False)]" />
-                        <filter string="Arkiverade ärenden" name="inactive"
+                        <filter string="Makulerade ärenden" name="inactive"
                             domain="[('archive', '=', True)]" />
                         <separator />
                         <!-- MIM-1970/2011: beställare per distrikt. Värdena är
@@ -225,8 +227,22 @@
             <field name="model">maintenance.request</field>
             <field name="inherit_id" ref="maintenance.hr_equipment_request_view_form" />
             <field name="arch" type="xml">
-                <!-- Remove the Cancel button -->
-                <xpath expr="//header/button[1]" position="replace" />
+                <!-- Stock's archive_equipment_request and
+                     reset_equipment_request buttons are replaced by Makulera
+                     (asks for a reason) and Återöppna (keeps the stage),
+                     both through CancellationService. -->
+                <xpath expr="//header/button[@name='archive_equipment_request']" position="replace" />
+                <xpath expr="//header/button[@name='reset_equipment_request']" position="replace">
+                    <field name="can_cancel" invisible="1" />
+                    <button name="action_reopen" type="object" string="Återöppna"
+                        confirm="Återöppna ärendet? Det hamnar i den status det hade."
+                        invisible="not archive or user_is_external_contractor" />
+                    <button name="action_open_cancel_wizard" type="object" string="Makulera"
+                        invisible="archive or user_is_external_contractor or not id or not can_cancel" />
+                </xpath>
+                <!-- Stock's archive badge; the Makulerad badge is with the
+                     other badges below. -->
+                <xpath expr="//sheet/div[span[hasclass('badge')]]" position="replace" />
 
                 <!-- Expose dialog-unread flags to the chatter button (see tenant_chatter.xml) -->
                 <xpath expr="//header" position="inside">
@@ -275,6 +291,10 @@
                     <field name="creation_origin" invisible="1" readonly="1"></field>
 
                     <div>
+                        <div class="mimer-badge mb-3 fs-6 lh-base px-3 py-2 rounded-pill bg-secondary text-white"
+                            invisible="not archive">
+                            <span>Makulerad</span>
+                        </div>
                         <div
                             class="mimer-badge mimer-badge-purple mb-3 fs-6 lh-base px-3 py-2 rounded-pill"
                             invisible="not close_request_pending">
@@ -1209,6 +1229,7 @@
                         <field name="stage_id" optional="show" />
                         <field name="master_key" optional="show" />
                         <field name="hidden_from_my_pages" optional="show" />
+                        <field name="archive" string="Makulerad" optional="hide" readonly="1" />
                         <field name="rental_property_id" optional="show" />
                         <field name="company_id" readonly="1" groups="base.group_multi_company" />
                         <field name="activity_exception_decoration" widget="activity_exception" />
