@@ -413,9 +413,10 @@ class OneCoreMaintenanceRequest(
         "skapare har slutat och ärenden som någon redan tagit över på det "
         "sättet.",
     )
-    # Names the empty group when grouping by Resurs; only the label is set on
-    # the stock field.
-    user_id = fields.Many2one(falsy_value_label="Ej tilldelad")
+    # copy=False: a duplicate starts without a Resurs, so it is not assigned
+    # to, and followed by, the original's Resurs. The falsy_value_label names
+    # the empty group when grouping by Resurs.
+    user_id = fields.Many2one(copy=False, falsy_value_label="Ej tilldelad")
     ordering_department = fields.Char(
         "Beställande enhet",
         readonly=True,
@@ -2052,10 +2053,12 @@ class OneCoreMaintenanceRequest(
         if entering_atersand:
             vals["user_id"] = False
             if external_contractor_service.is_external_contractor():
-                # Keep the returning contractor's access after the team
-                # switch. web_save re-reads the record in the same
-                # transaction; without follower access the read raises
-                # AccessError and rolls back the whole return.
+                # Keep the returning contractor's access until commit.
+                # web_save re-reads the record in the same transaction;
+                # without follower access the read raises AccessError and
+                # rolls back the whole return. At commit the move to the
+                # orderer's group unsubscribes them again
+                # (schedule_unfollow_outside_team).
                 self.sudo().message_subscribe(
                     partner_ids=self.env.user.partner_id.ids
                 )
@@ -2085,10 +2088,13 @@ class OneCoreMaintenanceRequest(
                     master_key_changed_ids.append(record.id)
 
         # Moving a request to another resource group makes the mover its
-        # orderer when it has none (OrderingDepartmentService.pass_on). Not
-        # for a write that enters Återsänd; the handback's own team write
-        # below runs under sudo() and passes_on() skips the superuser. The
-        # team before the write tells a move from a resend of the same team.
+        # orderer when it has none (OrderingDepartmentService.pass_on), and
+        # at commit unsubscribes contractors outside the new group
+        # (ExternalContractorService.unfollow_outside_team). Not for a write
+        # that enters Återsänd; the handback's own team write below re-enters
+        # write() under sudo(), where passes_on() skips the superuser and the
+        # unfollow is scheduled. The team before the write tells a move from
+        # a resend of the same team.
         team_before = {}
         if "maintenance_team_id" in vals and not entering_atersand:
             team_before = {record.id: record.maintenance_team_id for record in self}
@@ -2132,9 +2138,12 @@ class OneCoreMaintenanceRequest(
             change_tracker.post_change_notifications(self, changes_by_record)
 
         if team_before:
-            OrderingDepartmentService(self.env).pass_on(
-                self.filtered(lambda r: r.maintenance_team_id != team_before[r.id])
+            moved = self.filtered(
+                lambda r: r.maintenance_team_id != team_before[r.id]
             )
+            OrderingDepartmentService(self.env).pass_on(moved)
+            # At commit, contractors outside the new group stop following.
+            external_contractor_service.schedule_unfollow_outside_team(moved)
 
         # MIM-486: hand returned requests back to the orderer's team. Resolved
         # here, after super().write(), so a write that changes owner_user_id
@@ -2142,7 +2151,8 @@ class OneCoreMaintenanceRequest(
         # (chatter author stays the returning user) but bypasses the
         # contractor record rule, which would otherwise reject the
         # contractor's own write once the team no longer includes them. Must
-        # run last: after this the contractor may not see the record at all.
+        # run last: after this the contractor sees the record only as a
+        # follower, until commit unsubscribes them.
         if entering_atersand:
             team_to_record_ids = {}
             for record in self:
