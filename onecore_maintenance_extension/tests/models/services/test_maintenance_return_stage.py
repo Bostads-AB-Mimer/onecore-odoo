@@ -85,6 +85,18 @@ class TestMaintenanceReturnStage(StageTestMixin, TransactionCase):
         request.write({"stage_id": self.stage_atersand.id})
         self.assertTrue(request.returned_date)
 
+        # At commit the former Resurs, a contractor outside the orderer's
+        # team, stops following the returned request and loses access to it.
+        self.assertIn(self.external_user.partner_id, request.message_partner_ids)
+        self.env.cr.flush()
+        request.invalidate_recordset(["message_partner_ids", "message_follower_ids"])
+        self.assertNotIn(self.external_user.partner_id, request.message_partner_ids)
+        self.assertFalse(
+            self.env(user=self.external_user)["maintenance.request"].search(
+                [("id", "=", request.id)]
+            )
+        )
+
     def test_returned_date_cleared_when_leaving_atersand(self):
         """Moving out of 'Återsänd' should clear returned_date"""
         request = self._create_returnable_request()
@@ -191,8 +203,8 @@ class TestMaintenanceReturnStage(StageTestMixin, TransactionCase):
 
         # Team-based access is revoked: contractors in the team who are not
         # followers of the request no longer see it. (The returning resource
-        # themselves stays a follower via _add_followers, and core maintenance's
-        # equipment_request_rule_user still grants followers access.)
+        # stays a follower until commit, when the move to the orderer's team
+        # unsubscribes contractors outside it.)
         other_contractor_env = self.env(user=self.other_contractor)
         self.assertFalse(
             other_contractor_env["maintenance.request"].search(
@@ -216,7 +228,10 @@ class TestMaintenanceReturnStage(StageTestMixin, TransactionCase):
 
     def test_returning_contractor_keeps_access_via_follower(self):
         """A non-follower contractor is subscribed on return, so web_save's
-        re-read in the same transaction cannot AccessError-rollback the write"""
+        re-read in the same transaction cannot AccessError-rollback the write.
+        The subscription lasts until commit: the move to the orderer's team
+        unsubscribes contractors outside it then (see
+        test_returned_date_stamped_on_atersand)."""
         request = self._create_returnable_request(
             stage_id=self.stage_vantar.id, user_id=False
         )

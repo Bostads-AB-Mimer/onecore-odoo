@@ -17,6 +17,7 @@ from odoo.tests.common import TransactionCase
 from odoo.tools.sql import column_exists
 
 from ..utils.test_utils import (
+    column_collation,
     create_building,
     create_maintenance_request,
     create_legacy_request_without_place,
@@ -151,6 +152,11 @@ class TestLocationColumnsMigration(TransactionCase):
 
         self.assertEqual(self._read(request), (None, None))
         self.assertTrue(column_exists(self.cr, TABLE, "address"))
+
+    def test_upgrade_gives_the_new_address_column_the_swedish_collation(self):
+        self._upgrade()
+
+        self.assertEqual(column_collation(self.cr, TABLE, "address"), "sv_natural")
 
     def test_upgrade_keeps_the_trigram_index_on_the_new_column(self):
         if not self.env.registry.has_trigram:

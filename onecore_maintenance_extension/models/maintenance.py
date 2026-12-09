@@ -17,6 +17,7 @@ from .handlers import HandlerFactory, BaseMaintenanceHandler
 from .utils import validators
 from .utils.helpers import close_request_reason_html
 from .utils.priority import priority_days_from, priority_label_for
+from .utils.sql_collation import ensure_column_collation
 from .maintenance_time_report_wizard import WORK_ORDER_PREFIX
 from .services import (
     FieldChangeTracker,
@@ -49,6 +50,9 @@ from .constants import (
     CANCELLED_COLUMN_CONTEXT_KEY,
     CANCELLED_COLUMN_VALUE,
     CANCELLED_COLUMN_LABEL,
+
+    ADDRESS_COLLATION,
+    ADDRESS_COLLATION_ICU_LOCALE,
 )
 from .mixins import (
     SearchFieldsMixin,
@@ -348,7 +352,11 @@ class OneCoreMaintenanceRequest(
     # cron) by ManagementAreaService — never computed on read (MIM-1869).
     # kvv_area_name can be empty in OneCore and captions are not unique:
     # group and pair on the codes, show the names as labels.
-    kvv_area_code = fields.Char("Kvartersvärdsområde (kod)", readonly=True)
+    kvv_area_code = fields.Char(
+        "Kvartersvärdsområde (kod)",
+        readonly=True,
+        falsy_value_label="Inget område",
+    )
     kvv_area_name = fields.Char("Kvartersvärdsområde (namn)", readonly=True)
     kvv_area_display = fields.Char(
         "Kvartersvärdsområde", compute="_compute_kvv_area_display"
@@ -418,6 +426,7 @@ class OneCoreMaintenanceRequest(
     owner_user_id = fields.Many2one(
         string="Beställare",
         copy=False,
+        falsy_value_label="Ingen beställare",
         help="Den som beställde ärendet: den som skapade det. Saknar ärendet "
         "en beställare som kan följa upp det blir den som skickar det vidare "
         "till en annan resursgrupp beställare. Det gäller ärenden från Mina "
@@ -425,6 +434,10 @@ class OneCoreMaintenanceRequest(
         "skapare har slutat och ärenden som någon redan tagit över på det "
         "sättet.",
     )
+    # copy=False: a duplicate starts without a Resurs, so it is not assigned
+    # to, and followed by, the original's Resurs. The falsy_value_label names
+    # the empty group when grouping by Resurs.
+    user_id = fields.Many2one(copy=False, falsy_value_label="Ej tilldelad")
     ordering_department = fields.Char(
         "Beställande enhet",
         readonly=True,
@@ -481,7 +494,8 @@ class OneCoreMaintenanceRequest(
     # snapshot on the ärende. Stored so the list can search, sort and group on
     # them. Kept out of the create form, where the location links don't point
     # at the ärende's snapshots yet (FormFieldService); the form shows
-    # rental_property_address / rental_property_estate instead.
+    # rental_property_address / rental_property_estate instead. The address
+    # column sorts with the Swedish, number-aware collation that init() sets.
     address = fields.Char(
         "Adress",
         compute="_compute_location",
@@ -497,6 +511,16 @@ class OneCoreMaintenanceRequest(
     # ============================================================================
     # HELPER METHODS
     # ============================================================================
+
+    def init(self):
+        super().init()
+        ensure_column_collation(
+            self.env.cr,
+            self._table,
+            "address",
+            ADDRESS_COLLATION,
+            ADDRESS_COLLATION_ICU_LOCALE,
+        )
 
     def get_core_api(self):
         return core_api.CoreApi(self.env)
@@ -2323,10 +2347,12 @@ class OneCoreMaintenanceRequest(
         if entering_atersand:
             vals["user_id"] = False
             if external_contractor_service.is_external_contractor():
-                # Keep the returning contractor's access after the team
-                # switch. web_save re-reads the record in the same
-                # transaction; without follower access the read raises
-                # AccessError and rolls back the whole return.
+                # Keep the returning contractor's access until commit.
+                # web_save re-reads the record in the same transaction;
+                # without follower access the read raises AccessError and
+                # rolls back the whole return. At commit the move to the
+                # orderer's group unsubscribes them again
+                # (schedule_unfollow_outside_team).
                 self.sudo().message_subscribe(
                     partner_ids=self.env.user.partner_id.ids
                 )
@@ -2358,10 +2384,13 @@ class OneCoreMaintenanceRequest(
                     master_key_changed_ids.append(record.id)
 
         # Moving a request to another resource group makes the mover its
-        # orderer when it has none (OrderingDepartmentService.pass_on). Not
-        # for a write that enters Återsänd; the handback's own team write
-        # below runs under sudo() and passes_on() skips the superuser. The
-        # team before the write tells a move from a resend of the same team.
+        # orderer when it has none (OrderingDepartmentService.pass_on), and
+        # at commit unsubscribes contractors outside the new group
+        # (ExternalContractorService.unfollow_outside_team). Not for a write
+        # that enters Återsänd; the handback's own team write below re-enters
+        # write() under sudo(), where passes_on() skips the superuser and the
+        # unfollow is scheduled. The team before the write tells a move from
+        # a resend of the same team.
         team_before = {}
         if "maintenance_team_id" in vals and not entering_atersand:
             team_before = {record.id: record.maintenance_team_id for record in self}
@@ -2410,9 +2439,12 @@ class OneCoreMaintenanceRequest(
             change_tracker.post_change_notifications(self, changes_by_record)
 
         if team_before:
-            OrderingDepartmentService(self.env).pass_on(
-                self.filtered(lambda r: r.maintenance_team_id != team_before[r.id])
+            moved = self.filtered(
+                lambda r: r.maintenance_team_id != team_before[r.id]
             )
+            OrderingDepartmentService(self.env).pass_on(moved)
+            # At commit, contractors outside the new group stop following.
+            external_contractor_service.schedule_unfollow_outside_team(moved)
 
         # MIM-486: hand returned requests back to the orderer's team. Resolved
         # here, after super().write(), so a write that changes owner_user_id
@@ -2420,7 +2452,8 @@ class OneCoreMaintenanceRequest(
         # (chatter author stays the returning user) but bypasses the
         # contractor record rule, which would otherwise reject the
         # contractor's own write once the team no longer includes them. Must
-        # run last: after this the contractor may not see the record at all.
+        # run last: after this the contractor sees the record only as a
+        # follower, until commit unsubscribes them.
         if entering_atersand:
             team_to_record_ids = {}
             for record in self:

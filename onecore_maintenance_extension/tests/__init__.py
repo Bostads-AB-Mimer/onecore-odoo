@@ -60,6 +60,7 @@ from .models import test_my_filters
 from .models import test_status_filters
 from .models import test_create_location_links
 from .models import test_location_address
+from .models import test_address_collation
 from .models import test_require_place
 from .models import test_pass_on_orderer
 from .models import test_object_number
@@ -72,3 +73,5 @@ from .security import test_attachment_delete
 from .models import test_icon_links
 from .models import test_assign_kvv_responsible
 from .models import test_cancel
+
+from .models import test_contractor_followers
