@@ -18,6 +18,7 @@ from .test_mark_done import MarkDoneCase
 
 CARD_TEMPLATE = "onecore_maintenance_extension/static/src/views/maintenance_request_item.xml"
 BADGE = "Komponent ej synkad"
+MODEL_ID = "9c8b7a6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
 # The badges' titles say where to find what to do next
 NEXT_STEP = "vad du behöver göra"
 
@@ -99,16 +100,35 @@ class TestComponentSyncPending(TransactionCase):
         self.assertFalse(self.request.component_sync_pending)
 
     def test_a_row_with_nothing_to_send_shows_no_badge(self):
-        rows = self._row(False, outcome="REPLACED") | self._row(False, outcome=None)
-        _age(self.env, rows, PAST_GRACE)
+        row = self._row(False, outcome=None)
+        _age(self.env, row, PAST_GRACE)
 
-        self.assertFalse(rows.filtered("sync_state"))
+        self.assertFalse(row.sync_state)
         self.assertFalse(self.request.component_sync_pending)
+
+    def test_a_replacement_without_a_new_model_shows_the_badge(self):
+        self._row(False, outcome="REPLACED")
+
+        self.assertTrue(self.request.component_sync_pending)
+        self.assertEqual(
+            self.request.component_sync_message,
+            f"od-{self.request.id}: Ny komponent saknas för comp-1 (Kök). Bytet "
+            "skickas till OneCore när den nya komponentens modell är angiven.",
+        )
+
+    def test_a_synced_replacement_with_a_new_model_shows_no_badge(self):
+        row = self._row(
+            "synced", outcome="REPLACED", replacement_model_id=MODEL_ID
+        )
+        _age(self.env, row, PAST_GRACE)
+
+        self.assertFalse(self.request.component_sync_pending)
+        self.assertFalse(self.request.component_sync_message)
 
     def test_one_unsynced_row_among_others_shows_the_badge(self):
         rows = (
             self._row("synced")
-            | self._row(False, outcome="REPLACED")
+            | self._row(False, outcome=None)
             | self._row("pending")
         )
         _age(self.env, rows.filtered(lambda r: r.sync_state != "pending"), PAST_GRACE)
@@ -151,7 +171,7 @@ class TestComponentSyncPending(TransactionCase):
     # -- the lines under the badge ------------------------------------------
     def test_without_unsynced_rows_there_is_no_message(self):
         self._row("synced")
-        self._row(False, outcome="REPLACED")
+        self._row(False, outcome=None)
         self._row("pending")
 
         self.assertFalse(self.request.component_sync_message)

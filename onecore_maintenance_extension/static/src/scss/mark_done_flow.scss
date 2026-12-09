@@ -37,3 +37,23 @@
 .btn-primary .mimer-mark-done-action-outcome {
     color: rgba(255, 255, 255, 0.85);
 }
+
+// The model chosen in the Ny komponent step, above the search
+.mimer-mark-done-chosen-model {
+    background: var(--bs-primary-bg-subtle, #cfe2ff);
+    border-radius: 0.25rem;
+    padding: 0.6rem 0.75rem;
+    overflow-wrap: anywhere;
+}
+
+// A new component OneCore already made, shown read-only
+.mimer-mark-done-replacement-stored {
+    dt {
+        font-weight: normal;
+        color: var(--bs-secondary-color, #6c757d);
+    }
+
+    dd {
+        overflow-wrap: anywhere;
+    }
+}

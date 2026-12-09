@@ -1,6 +1,8 @@
 """Markera som utförd: an outcome for every component, a summary in the
 chatter and the move to Utförd in one call."""
 
+import inspect
+from datetime import date
 from unittest.mock import patch
 
 import requests
@@ -456,6 +458,26 @@ class TestOutcomeFields(MarkDoneCase):
 
         self.assertEqual(request.component_ids.outcome_user_id, other_user)
 
+    def test_a_new_serial_number_moves_the_author(self):
+        other_user = create_internal_user(self.env)
+        request = self._request(_link_vals())
+        request.component_ids.with_user(self.internal_user).write(
+            {
+                "outcome": "REPLACED",
+                "replacement_model_id": MODEL_BOSCH,
+                "replacement_model_name": "Bosch SMS4",
+                "replacement_serial_number": "123",
+                "replacement_installation_date": "2026-12-08",
+            }
+        )
+        self.assertEqual(request.component_ids.outcome_user_id, self.internal_user)
+
+        request.component_ids.with_user(other_user).write(
+            {"replacement_serial_number": "456"}
+        )
+
+        self.assertEqual(request.component_ids.outcome_user_id, other_user)
+
     def test_outcome_user_on_create_ignores_a_context_default(self):
         other = create_internal_user(self.env)
         request = self._request()
@@ -511,6 +533,11 @@ class TestCheckCanMarkDone(MarkDoneCase):
                     "renewal_ncs_code": "",
                     "renewal_subtype_id": "",
                     "renewal_subtype_name": "",
+                    "replacement_model_id": "",
+                    "replacement_model_name": "",
+                    "replacement_serial_number": "",
+                    "replacement_installation_date": "",
+                    "replacement_component_id": "",
                     "actions": [],
                     "action": "",
                 },
@@ -530,6 +557,11 @@ class TestCheckCanMarkDone(MarkDoneCase):
                     "renewal_ncs_code": "",
                     "renewal_subtype_id": "",
                     "renewal_subtype_name": "",
+                    "replacement_model_id": "",
+                    "replacement_model_name": "",
+                    "replacement_serial_number": "",
+                    "replacement_installation_date": "",
+                    "replacement_component_id": "",
                     "actions": [],
                     "action": "",
                 },
@@ -836,6 +868,10 @@ class TestMarkDoneFormView(TransactionCase):
 
 
 SUBTYPE_PARKETT = "7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+SUBTYPE_DISKMASKIN = "5d6e7f8a-9b0c-4d1e-8f2a-3b4c5d6e7f8a"
+MODEL_BOSCH = "9c8b7a6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+MODEL_SIEMENS = "0a1b2c3d-4e5f-4a6b-9c8d-7e6f5a4b3c2d"
+MODEL_ELECTROLUX = "6f5e4d3c-2b1a-4f9e-8d7c-6b5a4f3e2d1c"
 SUBTYPE_MALAD = "1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9"
 SUBTYPE_KAKEL = "2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d"
 SUBTYPE_VATRUM = "3b4c5d6e-7f8a-4b9c-8d1e-2f3a4b5c6d7e"
@@ -1136,7 +1172,9 @@ class TestOutcomeAction(MarkDoneCase):
     def test_outcome_text_names_the_action(self):
         request = self._request(_kyl_vals(outcome="REPLACED", outcome_action="Byte"))
 
-        self.assertEqual(request.component_ids._outcome_text(), "Utbytt (Byte)")
+        self.assertEqual(
+            request.component_ids._outcome_text(), "Utbytt (Byte), ny komponent saknas"
+        )
 
     def test_action_comes_before_the_renewal(self):
         request = self._request(
@@ -1149,6 +1187,38 @@ class TestOutcomeAction(MarkDoneCase):
 
         self.assertEqual(
             request.component_ids._outcome_text(), "Förnyad (Målning), ny färg S 1002-Y"
+        )
+
+    def test_outcome_text_names_the_new_component(self):
+        request = self._request(
+            _kyl_vals(
+                outcome="REPLACED",
+                outcome_action="Byte",
+                replacement_model_id=MODEL_BOSCH,
+                replacement_model_name="Bosch SMS4",
+                replacement_serial_number="123",
+                replacement_installation_date="2026-12-08",
+            )
+        )
+        component = request.component_ids
+
+        self.assertEqual(
+            component._outcome_text(),
+            "Utbytt (Byte), ny modell Bosch SMS4, serienummer 123, installerad 2026-12-08",
+        )
+
+        # As the sync cron stores core's answer
+        component.write({"replacement_component_id": "c-new"})
+
+        self.assertEqual(
+            component._outcome_text(),
+            "Utbytt (Byte), ny modell Bosch SMS4, serienummer 123, installerad "
+            "2026-12-08, ny komponent c-new",
+        )
+        self.assertEqual(
+            component.outcome_line,
+            "Utbytt (Byte), ny modell Bosch SMS4, serienummer 123, installerad "
+            "2026-12-08, ny komponent c-new",
         )
 
     def test_outcome_text_without_an_action_is_the_label(self):
@@ -1225,7 +1295,7 @@ class TestOutcomeAction(MarkDoneCase):
         component.with_user(self.internal_user).write({"outcome": "REPLACED"})
 
         self.assertEqual(component.outcome_action, "Byte")
-        self.assertEqual(component._outcome_text(), "Utbytt (Byte)")
+        self.assertEqual(component._outcome_text(), "Utbytt (Byte), ny komponent saknas")
 
 
 @tagged("onecore")
@@ -1237,12 +1307,17 @@ class TestOutcomeLine(MarkDoneCase):
             _kyl_vals(outcome="REPLACED", outcome_action="Byte", outcome_note="Bytte kyl")
         )
 
-        self.assertEqual(request.component_ids.outcome_line, "Utbytt (Byte) · Bytte kyl")
+        self.assertEqual(
+            request.component_ids.outcome_line,
+            "Utbytt (Byte), ny komponent saknas · Bytte kyl",
+        )
 
     def test_outcome_without_an_action(self):
         request = self._request(_kyl_vals(outcome="REPLACED", outcome_note="Bytte kyl"))
 
-        self.assertEqual(request.component_ids.outcome_line, "Utbytt · Bytte kyl")
+        self.assertEqual(
+            request.component_ids.outcome_line, "Utbytt, ny komponent saknas · Bytte kyl"
+        )
 
     def test_no_outcome_gives_no_line(self):
         request = self._request(_kyl_vals())
@@ -1429,7 +1504,7 @@ class TestRegisterAction(ComponentActionsCase):
         self.assertEqual(component.outcome, "REPLACED")
         self.assertEqual(component.outcome_action, "Byte")
         self.assertIn(
-            "Kyl (Kök):</strong> Utbytt (Byte)</li>",
+            "Kyl (Kök):</strong> Utbytt (Byte), ny komponent saknas</li>",
             self._summary(request, messages_before).body,
         )
         self.assertEqual(self.fetch_actions.call_count, 1)
@@ -1464,7 +1539,7 @@ class TestRegisterAction(ComponentActionsCase):
                 self.assertEqual(request.component_ids.outcome, "REPLACED")
                 self.assertEqual(request.component_ids.outcome_action, "Byte")
                 self.assertIn(
-                    "Kyl (Kök):</strong> Utbytt (Byte)</li>",
+                    "Kyl (Kök):</strong> Utbytt (Byte), ny komponent saknas</li>",
                     self._summary(request, messages_before).body,
                 )
 
@@ -1489,7 +1564,7 @@ class TestRegisterAction(ComponentActionsCase):
         self.assertEqual((kyl.outcome, kyl.outcome_action), ("REPLACED", "Byte"))
         self.assertEqual((frys.outcome, frys.outcome_action), ("REPAIRED", "Reparation"))
         body = self._summary(request, messages_before).body
-        self.assertIn("Kyl (Kök):</strong> Utbytt (Byte)</li>", body)
+        self.assertIn("Kyl (Kök):</strong> Utbytt (Byte), ny komponent saknas</li>", body)
         self.assertIn("Frys (Kök):</strong> Reparerad (Reparation)</li>", body)
         self.assertEqual(self.fetch_actions.call_count, 1)
 
@@ -1535,7 +1610,7 @@ class TestRegisterAction(ComponentActionsCase):
         self.assertEqual(component.outcome_action, "Byte")
         self.assertEqual(component.outcome_user_id, contractor)
         self.assertIn(
-            "Kyl (Kök):</strong> Utbytt (Byte)</li>",
+            "Kyl (Kök):</strong> Utbytt (Byte), ny komponent saknas</li>",
             self._summary(request, messages_before).body,
         )
 
@@ -1625,3 +1700,453 @@ class TestMalformedComponentActions(MarkDoneCase):
         self.assertEqual(request.stage_id, self.done_stage)
         self.assertEqual(request.component_ids.outcome, "REPLACED")
         self.assertEqual(request.component_ids.outcome_action, "Byte")
+
+
+def _replacement(
+    model_id=MODEL_BOSCH,
+    model_name="Bosch SMS4",
+    serial_number="123",
+    installation_date="2026-12-08",
+):
+    return {
+        "model_id": model_id,
+        "model_name": model_name,
+        "serial_number": serial_number,
+        "installation_date": installation_date,
+    }
+
+
+@tagged("onecore")
+class TestRegisterReplacement(ComponentActionsCase):
+    """Utbytt carries the new component's model, serial number and
+    installation date."""
+
+    def _replaced(self, request, replacement, outcome="REPLACED", action=None):
+        [answer] = self._answers(request, outcome)
+        answer["replacement"] = replacement
+        if action:
+            answer["action"] = action
+        return [answer]
+
+    def _summary(self, request, messages_before):
+        new_messages = self._messages(request) - messages_before
+        return new_messages.filtered(lambda m: "Utfall registrerat" in (m.body or ""))
+
+    def _assert_no_replacement(self, component):
+        self.assertFalse(component.replacement_model_id)
+        self.assertFalse(component.replacement_model_name)
+        self.assertFalse(component.replacement_serial_number)
+        self.assertFalse(component.replacement_installation_date)
+
+    def test_replaced_stores_the_new_component(self):
+        request = self._request(_kyl_vals())
+        component = request.component_ids
+        messages_before = self._messages(request)
+
+        self._register(
+            request,
+            self._replaced(
+                request,
+                _replacement(
+                    model_name=" Bosch SMS4 ",
+                    serial_number=" 123 ",
+                    installation_date="2026-12-08",
+                ),
+            ),
+        )
+
+        self.assertEqual(request.stage_id, self.done_stage)
+        self.assertEqual(component.outcome, "REPLACED")
+        self.assertEqual(component.replacement_model_id, MODEL_BOSCH)
+        self.assertEqual(component.replacement_model_name, "Bosch SMS4")
+        self.assertEqual(component.replacement_serial_number, "123")
+        self.assertEqual(component.replacement_installation_date, date(2026, 12, 8))
+        self.assertFalse(component.replacement_component_id)
+        self.assertEqual(component.sync_state, "pending")
+        self.assertIn(
+            "Kyl (Kök):</strong> Utbytt, ny modell Bosch SMS4, serienummer 123, "
+            "installerad 2026-12-08</li>",
+            self._summary(request, messages_before).body,
+        )
+
+    def test_the_action_byte_gets_the_new_component_too(self):
+        request = self._request(_kyl_vals())
+        component = request.component_ids
+
+        self._register(
+            request, self._replaced(request, _replacement(), "REPAIRED", action="Byte")
+        )
+
+        self.assertEqual(component.outcome, "REPLACED")
+        self.assertEqual(component.outcome_action, "Byte")
+        self.assertEqual(component.replacement_model_id, MODEL_BOSCH)
+        self.assertEqual(component.sync_state, "pending")
+
+    def test_replaced_without_a_new_component_is_saved_and_not_sent(self):
+        request = self._request(_kyl_vals())
+        component = request.component_ids
+        messages_before = self._messages(request)
+
+        self._register(request, self._answers(request, "REPLACED"))
+
+        self.assertEqual(request.stage_id, self.done_stage)
+        self.assertEqual(component.outcome, "REPLACED")
+        self._assert_no_replacement(component)
+        self.assertFalse(component.sync_state)
+        self.assertIn(
+            "Kyl (Kök):</strong> Utbytt, ny komponent saknas</li>",
+            self._summary(request, messages_before).body,
+        )
+
+    def test_another_outcome_clears_the_new_component(self):
+        request = self._request(_kyl_vals())
+        component = request.component_ids
+        self._register(request, self._replaced(request, _replacement()))
+        self.assertEqual(component.replacement_model_id, MODEL_BOSCH)
+        self._move(request, "maintenance.stage_3")
+
+        self._register(request, self._replaced(request, _replacement(), "REPAIRED"))
+
+        self.assertEqual(component.outcome, "REPAIRED")
+        self._assert_no_replacement(component)
+
+    def test_a_model_id_that_is_not_a_uuid_is_refused(self):
+        request = self._request(_kyl_vals())
+        stage_before = request.stage_id
+
+        with self.assertRaises(UserError) as refused:
+            self._register(
+                request, self._replaced(request, _replacement(model_id="abc"))
+            )
+
+        self.assertEqual(
+            refused.exception.args[0],
+            "Modellen för Kyl (Kök) kunde inte läsas. Välj modellen igen.",
+        )
+        self.env.invalidate_all()
+        self.assertEqual(request.stage_id, stage_before)
+        self.assertFalse(request.component_ids.outcome)
+        self._assert_no_replacement(request.component_ids)
+
+    def test_a_model_without_a_name_or_a_valid_date_is_refused(self):
+        for replacement in (
+            _replacement(model_name=""),
+            _replacement(installation_date=""),
+            _replacement(installation_date="2099-01-01"),
+            _replacement(installation_date="8/12"),
+        ):
+            with self.subTest(replacement=replacement):
+                request = self._request(_kyl_vals())
+                stage_before = request.stage_id
+
+                with self.assertRaises(UserError) as refused:
+                    self._register(request, self._replaced(request, replacement))
+
+                self.assertIn("Kyl (Kök)", refused.exception.args[0])
+                self.env.invalidate_all()
+                self.assertEqual(request.stage_id, stage_before)
+                self.assertFalse(request.component_ids.outcome)
+
+    def test_a_malformed_replacement_is_read_as_none(self):
+        for replacement in ("x", None, ["abc"]):
+            with self.subTest(replacement=replacement):
+                request = self._request(_kyl_vals())
+
+                self._register(request, self._replaced(request, replacement))
+
+                component = request.component_ids
+                self.assertEqual(request.stage_id, self.done_stage)
+                self.assertEqual(component.outcome, "REPLACED")
+                self._assert_no_replacement(component)
+                self.assertFalse(component.sync_state)
+
+    def test_a_replacement_already_in_onecore_keeps_its_model(self):
+        request = self._request(_kyl_vals())
+        component = request.component_ids
+        self._register(request, self._replaced(request, _replacement()))
+        # As the sync cron stores core's answer
+        component.write({"sync_state": "synced", "replacement_component_id": "c-new"})
+        self._move(request, "maintenance.stage_3")
+
+        self._register(
+            request,
+            self._replaced(
+                request,
+                _replacement(MODEL_SIEMENS, "Siemens SN23", "999", "2026-12-01"),
+            ),
+        )
+
+        self.assertEqual(component.outcome, "REPLACED")
+        self.assertEqual(component.replacement_model_id, MODEL_BOSCH)
+        self.assertEqual(component.replacement_model_name, "Bosch SMS4")
+        self.assertEqual(component.replacement_serial_number, "123")
+        self.assertEqual(component.replacement_installation_date, date(2026, 12, 8))
+        self.assertEqual(component.replacement_component_id, "c-new")
+        self.assertEqual(component.sync_state, "synced")
+
+    def test_contractor_registers_a_replacement(self):
+        contractor = create_external_contractor_user(self.env)
+        team = create_maintenance_team(self.env, member_ids=[Command.link(contractor.id)])
+        request = self._request(_kyl_vals(), maintenance_team_id=team.id)
+
+        self._register(
+            request, self._replaced(request, _replacement()), user=contractor
+        )
+
+        component = request.component_ids
+        self.assertEqual(request.stage_id, self.done_stage)
+        self.assertEqual(component.replacement_model_id, MODEL_BOSCH)
+        self.assertEqual(component.outcome_user_id, contractor)
+        self.assertEqual(component.sync_state, "pending")
+
+    def test_each_component_keeps_its_own_new_model(self):
+        request = self._request(_kyl_vals(), _link_vals())
+        kyl = request.component_ids.filtered(lambda c: c.component_name == "Kyl")
+        frys = request.component_ids - kyl
+
+        self._register(
+            request,
+            [
+                {
+                    "id": kyl.id,
+                    "outcome": "REPLACED",
+                    "note": "",
+                    "replacement": _replacement(),
+                },
+                {
+                    "id": frys.id,
+                    "outcome": "REPLACED",
+                    "note": "",
+                    "replacement": _replacement(
+                        MODEL_ELECTROLUX, "Electrolux LRT", "", "2026-12-07"
+                    ),
+                },
+            ],
+        )
+
+        self.assertEqual(
+            (
+                kyl.replacement_model_id,
+                kyl.replacement_model_name,
+                kyl.replacement_serial_number,
+                kyl.replacement_installation_date,
+            ),
+            (MODEL_BOSCH, "Bosch SMS4", "123", date(2026, 12, 8)),
+        )
+        self.assertEqual(
+            (
+                frys.replacement_model_id,
+                frys.replacement_model_name,
+                frys.replacement_serial_number,
+                frys.replacement_installation_date,
+            ),
+            (MODEL_ELECTROLUX, "Electrolux LRT", False, date(2026, 12, 7)),
+        )
+
+    def test_check_can_mark_done_returns_the_stored_replacement(self):
+        request = self._request(_kyl_vals())
+        self._register(request, self._replaced(request, _replacement()))
+        request.component_ids.write({"replacement_component_id": "c-new"})
+        self._move(request, "maintenance.stage_3")
+
+        [component] = request.with_user(self.internal_user).check_can_mark_done()[
+            "components"
+        ]
+
+        self.assertEqual(component["outcome"], "REPLACED")
+        self.assertEqual(component["replacement_model_id"], MODEL_BOSCH)
+        self.assertEqual(component["replacement_model_name"], "Bosch SMS4")
+        self.assertEqual(component["replacement_serial_number"], "123")
+        self.assertEqual(component["replacement_installation_date"], "2026-12-08")
+        self.assertEqual(component["replacement_component_id"], "c-new")
+
+
+@tagged("onecore")
+class TestReplacementOptions(MarkDoneCase):
+    """The models the Ny komponent step offers: models of the old
+    component's subtype, searched in OneCore. Core is faked; nothing is
+    written."""
+
+    def setUp(self):
+        super().setUp()
+        params = self.env["ir.config_parameter"].sudo()
+        params.set_param("onecore_base_url", "https://core.test")
+        params.set_param("onecore_api_token", "test-token")
+        self.component = {
+            "id": "comp-kyl",
+            "subtype": {
+                "id": SUBTYPE_DISKMASKIN,
+                "subTypeName": "Diskmaskin",
+                "typeId": TYPE_ID,
+            },
+        }
+        self.models = [
+            {"id": MODEL_SIEMENS, "modelName": "SMS2", "manufacturer": "Siemens"},
+            {"id": MODEL_BOSCH, "modelName": "SMS4", "manufacturer": "Bosch"},
+        ]
+        self.fetch_component = self.startPatcher(
+            patch.object(
+                core_api.CoreApi,
+                "fetch_component",
+                autospec=True,
+                side_effect=lambda api, component_id, **kwargs: self.component,
+            )
+        )
+        self.fetch_models = self.startPatcher(
+            patch.object(
+                core_api.CoreApi,
+                "fetch_component_models",
+                autospec=True,
+                side_effect=lambda api, *args, **kwargs: self.models,
+            )
+        )
+
+    def _options(self, request, row_id, search_text=None, user=None):
+        records = request.with_user(user or self.internal_user)
+        if search_text is None:
+            return records.get_replacement_options(row_id)
+        return records.get_replacement_options(row_id, search_text)
+
+    def _models_call(self):
+        """The arguments of the one models search, by parameter name."""
+        [models_call] = self.fetch_models.call_args_list
+        bound = inspect.signature(core_api.CoreApi.fetch_component_models).bind(
+            *models_call.args, **models_call.kwargs
+        )
+        bound.apply_defaults()
+        return bound.arguments
+
+    def test_without_search_text_no_models_are_searched(self):
+        request = self._request(_kyl_vals())
+
+        result = self._options(request, request.component_ids.id)
+
+        self.assertEqual(result, {"ok": True, "models": []})
+        [fetch] = self.fetch_component.call_args_list
+        self.assertEqual(fetch.args[1], "comp-kyl")
+        self.assertFalse(self.fetch_models.called)
+
+    def test_a_search_returns_the_models_of_the_subtype_in_cores_order(self):
+        request = self._request(_kyl_vals())
+
+        result = self._options(request, request.component_ids.id, "SMS")
+
+        self.assertEqual(
+            result,
+            {
+                "ok": True,
+                "models": [
+                    {"id": MODEL_SIEMENS, "name": "SMS2", "manufacturer": "Siemens"},
+                    {"id": MODEL_BOSCH, "name": "SMS4", "manufacturer": "Bosch"},
+                ],
+            },
+        )
+        arguments = self._models_call()
+        self.assertEqual(arguments["model_name"], "SMS")
+        self.assertEqual(arguments["subtype_id"], SUBTYPE_DISKMASKIN)
+        self.assertEqual(arguments["limit"], 10)
+        self.assertEqual(arguments["page"], 1)
+        self.assertEqual(arguments["kwargs"], {"timeout": (2, 5)})
+
+    def test_models_without_an_id_are_dropped_and_missing_text_is_empty(self):
+        self.models = [
+            {"modelName": "Utan id", "manufacturer": "Bosch"},
+            {"id": MODEL_BOSCH, "modelName": "SMS4", "manufacturer": None},
+            "SMS6",
+        ]
+        request = self._request(_kyl_vals())
+
+        result = self._options(request, request.component_ids.id, "SMS")
+
+        self.assertEqual(
+            result,
+            {"ok": True, "models": [{"id": MODEL_BOSCH, "name": "SMS4", "manufacturer": ""}]},
+        )
+
+    def test_a_search_shorter_than_two_characters_searches_nothing(self):
+        request = self._request(_kyl_vals())
+
+        result = self._options(request, request.component_ids.id, " S ")
+
+        self.assertEqual(result, {"ok": True, "models": []})
+        self.assertFalse(self.fetch_models.called)
+
+    def test_core_down_or_an_unexpected_answer_gives_not_ok(self):
+        cases = (
+            ("component down", "fetch_component", requests.ConnectionError("down")),
+            ("models 500", "fetch_models", requests.HTTPError("500 Server Error")),
+            ("no subtype", "component", {"id": "comp-kyl", "subtype": None}),
+            ("models not a list", "models", {"items": []}),
+        )
+        component, models = self.component, self.models
+        for name, target, value in cases:
+            with self.subTest(name):
+                self.component, self.models = component, models
+                self.fetch_component.side_effect = (
+                    lambda api, component_id, **kwargs: self.component
+                )
+                self.fetch_models.side_effect = lambda api, *args, **kwargs: self.models
+                if target in ("fetch_component", "fetch_models"):
+                    getattr(self, target).side_effect = value
+                else:
+                    setattr(self, target, value)
+                request = self._request(_kyl_vals())
+
+                self.assertEqual(
+                    self._options(request, request.component_ids.id, "SMS"), {"ok": False}
+                )
+
+    def test_without_onecore_configured_nothing_is_called(self):
+        self.env["ir.config_parameter"].sudo().set_param("onecore_base_url", False)
+        request = self._request(_kyl_vals())
+
+        self.assertEqual(
+            self._options(request, request.component_ids.id, "SMS"), {"ok": False}
+        )
+        self.assertFalse(self.fetch_component.called)
+        self.assertFalse(self.fetch_models.called)
+
+    def test_a_surface_or_a_row_of_another_request_is_refused(self):
+        request = self._request(_kyl_vals(), _surface_vals())
+        other = self._request(_kyl_vals())
+        floor = request.component_ids.filtered(lambda c: c.category_type == "SURFACE")
+
+        for row in (floor, other.component_ids):
+            with self.subTest(row=row.component_name):
+                with self.assertRaises(UserError) as refused:
+                    self._options(request, row.id)
+
+                self.assertEqual(
+                    refused.exception.args[0],
+                    "Komponenten är inte utrustning på ärendet.",
+                )
+        self.assertFalse(self.fetch_component.called)
+
+    def test_arguments_of_the_wrong_type_are_refused(self):
+        request = self._request(_kyl_vals())
+        row_id = request.component_ids.id
+
+        for args in ((str(row_id), ""), (row_id, 5)):
+            with self.subTest(args=args), self.assertRaises(UserError):
+                request.with_user(self.internal_user).get_replacement_options(*args)
+        self.assertFalse(self.fetch_component.called)
+
+    def test_contractor_on_their_teams_request_gets_the_models(self):
+        contractor = create_external_contractor_user(self.env)
+        team = create_maintenance_team(self.env, member_ids=[Command.link(contractor.id)])
+        request = self._request(_kyl_vals(), maintenance_team_id=team.id)
+
+        result = self._options(request, request.component_ids.id, "SMS", user=contractor)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(len(result["models"]), 2)
+
+    def test_user_who_cannot_read_the_request_is_refused(self):
+        request = self._request(_kyl_vals())
+        portal_user = new_test_user(
+            self.env, login="portal_replacement_options", groups="base.group_portal"
+        )
+
+        with self.assertRaises(AccessError):
+            self._options(request, request.component_ids.id, "SMS", user=portal_user)
+        self.assertFalse(self.fetch_component.called)

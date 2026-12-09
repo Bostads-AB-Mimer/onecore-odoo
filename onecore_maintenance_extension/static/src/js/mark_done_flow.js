@@ -17,9 +17,28 @@ import { Component, status, useEffect, useRef, useState } from "@odoo/owl";
 const DRAFT_PREFIX = "onecore_mark_done:";
 const DRAFT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const RENEWED = "RENEWED";
+const REPLACED = "REPLACED";
 const NO_ACTION = "NO_ACTION";
 const NCS_MAX = 15;
 const NO_RENEWAL = { ncsCode: "", subtypeId: false, subtypeName: "" };
+// installationDate is set to today when the dialog opens
+const NO_REPLACEMENT = {
+    modelId: false,
+    modelName: "",
+    serialNumber: "",
+    installationDate: "",
+    // "Fortsätt utan modell": Utbytt saved without the new model
+    withoutModel: false,
+};
+const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const MODEL_SEARCH_MIN = 2;
+
+/** Today in the browser's time zone, as YYYY-MM-DD. */
+function todayIso() {
+    const now = new Date();
+    const pad = (value) => String(value).padStart(2, "0");
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
 
 /**
  * Removes stored answers older than a week, for every ärende and user on this
@@ -54,7 +73,9 @@ function removeOldDrafts() {
 
 /**
  * "Markera som utförd": a step per component (an action from OneCore with its
- * outcome, or an outcome, and a note), a "Nytt ytskikt" step after each surface marked Förnyad (colour and material), then a
+ * outcome, or an outcome, and a note), a "Nytt ytskikt" step after each surface
+ * marked Förnyad (colour and material), a "Ny komponent" step after each
+ * component marked Utbytt (model, serial number and installation date), then a
  * summary whose Spara registers the outcomes and moves the ärende to Utförd.
  */
 export class MarkDoneDialog extends Component {
@@ -65,7 +86,10 @@ export class MarkDoneDialog extends Component {
         resId: Number,
         // [{id, name, subtype_name, space_name, note, outcomes: [[key, label]],
         //   actions: [[name, key, label]], action, outcome, outcome_note,
-        //   renewal_ncs_code, renewal_subtype_id, renewal_subtype_name}]
+        //   renewal_ncs_code, renewal_subtype_id, renewal_subtype_name,
+        //   replacement_model_id, replacement_model_name,
+        //   replacement_serial_number, replacement_installation_date,
+        //   replacement_component_id}]
         components: Array,
         contractor: Boolean,
         // False when OneCore's actions could not be read
@@ -81,6 +105,10 @@ export class MarkDoneDialog extends Component {
         this.orm = this.env.services.orm;
         this.bodyRef = useRef("body");
         this.draftKey = `${DRAFT_PREFIX}${user.userId}:${this.props.resId}`;
+        this.today = todayIso();
+        this.noReplacement = { ...NO_REPLACEMENT, installationDate: this.today };
+        // {componentId: number} of the last model search, to drop stale answers
+        this.modelSearches = {};
         removeOldDrafts();
         this.state = useState({
             answers: { ...this.storedAnswers(), ...this.readDraft() },
@@ -90,6 +118,10 @@ export class MarkDoneDialog extends Component {
             // {componentId: {status: "loading" | "ready" | "error", ncsCode,
             //   current: {id, name}, subtypes: [{id, name}]}}, not in the draft
             renewalOptions: {},
+            // {componentId: {status: "loading" | "ready" | "error", models:
+            //   [{id, name, manufacturer}], text, searched, searching}}, not in
+            //   the draft
+            replacementOptions: {},
             // {componentId: true} where today's outcomes show instead of the actions
             otherOutcome: {},
         });
@@ -106,6 +138,7 @@ export class MarkDoneDialog extends Component {
         }
         this.state.index = this.firstOpenStepIndex();
         this.writeDraftSoon = useDebounced(this.writeDraft, 300, { execBeforeUnmount: true });
+        this.searchModelsSoon = useDebounced(this.searchModels, 300);
 
         // Each step starts at the top. Block body: scrollTo can return a promise
         useEffect(
@@ -118,6 +151,8 @@ export class MarkDoneDialog extends Component {
             (kind, component) => {
                 if (kind === "renewal") {
                     this.loadRenewalOptions(component);
+                } else if (kind === "replacement") {
+                    this.loadReplacementOptions(component);
                 }
             },
             () => [this.step.kind, this.step.component]
@@ -125,15 +160,19 @@ export class MarkDoneDialog extends Component {
     }
 
     /**
-     * A step per component, a renewal step after each one answered Förnyad,
-     * then the summary, which has Spara.
+     * A step per component, a renewal step after each one answered Förnyad, a
+     * replacement step after each one answered Utbytt, then the summary, which
+     * has Spara.
      */
     get steps() {
         const steps = [];
         this.props.components.forEach((component, position) => {
             steps.push({ kind: "component", component, position });
-            if (this.answerFor(component).outcome === RENEWED) {
+            const { outcome } = this.answerFor(component);
+            if (outcome === RENEWED) {
                 steps.push({ kind: "renewal", component, position });
+            } else if (outcome === REPLACED) {
+                steps.push({ kind: "replacement", component, position });
             }
         });
         steps.push({ kind: "summary", final: true });
@@ -156,6 +195,9 @@ export class MarkDoneDialog extends Component {
 
     get canGoNext() {
         const step = this.step;
+        if (step.kind === "replacement") {
+            return this.replacementReady(step.component);
+        }
         return step.kind !== "component" || Boolean(this.answerFor(step.component).outcome);
     }
 
@@ -163,7 +205,10 @@ export class MarkDoneDialog extends Component {
         if (this.state.saving) {
             return false;
         }
-        return this.props.components.every((component) => this.answerFor(component).outcome);
+        return this.props.components.every(
+            (component) =>
+                this.answerFor(component).outcome && this.replacementReady(component)
+        );
     }
 
     answerFor(component) {
@@ -173,6 +218,7 @@ export class MarkDoneDialog extends Component {
                 action: "",
                 note: "",
                 ...NO_RENEWAL,
+                ...this.noReplacement,
             }
         );
     }
@@ -208,6 +254,75 @@ export class MarkDoneDialog extends Component {
         return parts.join(" · ");
     }
 
+    /**
+     * Whether OneCore already made the new component for this row: the stored
+     * replacement then stays as it is.
+     */
+    replacementLocked(component) {
+        return Boolean(
+            component.replacement_component_id &&
+                component.outcome === REPLACED &&
+                this.answerFor(component).outcome === REPLACED
+        );
+    }
+
+    validDate(value) {
+        return (
+            typeof value === "string" &&
+            DATE_PATTERN.test(value) &&
+            !Number.isNaN(Date.parse(value)) &&
+            value <= this.today
+        );
+    }
+
+    /**
+     * Whether an Utbytt has what Spara needs: a valid installation date and a
+     * model or "Fortsätt utan modell". True for other outcomes.
+     */
+    replacementReady(component) {
+        const answer = this.answerFor(component);
+        if (answer.outcome !== REPLACED || this.replacementLocked(component)) {
+            return true;
+        }
+        return (
+            this.validDate(answer.installationDate) &&
+            Boolean(answer.modelId || answer.withoutModel)
+        );
+    }
+
+    /**
+     * "Ny modell Bosch SMS4 · Serienummer 123 · Installerad 2026-12-08", or
+     * that the new component is missing.
+     */
+    replacementText(component) {
+        const answer = this.answerFor(component);
+        if (answer.outcome !== REPLACED) {
+            return "";
+        }
+        if (this.replacementLocked(component)) {
+            return [
+                `Ny modell ${component.replacement_model_name}`,
+                component.replacement_serial_number &&
+                    `Serienummer ${component.replacement_serial_number}`,
+                component.replacement_installation_date &&
+                    `Installerad ${component.replacement_installation_date}`,
+            ]
+                .filter(Boolean)
+                .join(" · ");
+        }
+        if (!answer.modelId) {
+            return answer.withoutModel ? "Ny komponent saknas" : "Ny modell är inte vald";
+        }
+        const parts = [`Ny modell ${answer.modelName}`];
+        if (answer.serialNumber.trim()) {
+            parts.push(`Serienummer ${answer.serialNumber.trim()}`);
+        }
+        if (answer.installationDate) {
+            parts.push(`Installerad ${answer.installationDate}`);
+        }
+        return parts.join(" · ");
+    }
+
     /** The outcome's label with the action, e.g. "Utbytt (Byte)". */
     outcomeLabel(component) {
         const { outcome, action } = this.answerFor(component);
@@ -226,9 +341,14 @@ export class MarkDoneDialog extends Component {
     }
 
     selectOutcome(component, outcome, action = "") {
-        const answer = { ...this.answerFor(component), outcome, action };
-        this.state.answers[component.id] =
-            outcome === RENEWED ? answer : { ...answer, ...NO_RENEWAL };
+        let answer = { ...this.answerFor(component), outcome, action };
+        if (outcome !== RENEWED) {
+            answer = { ...answer, ...NO_RENEWAL };
+        }
+        if (outcome !== REPLACED) {
+            answer = { ...answer, ...this.noReplacement };
+        }
+        this.state.answers[component.id] = answer;
         this.writeDraft();
     }
 
@@ -253,6 +373,7 @@ export class MarkDoneDialog extends Component {
                 outcome: false,
                 action: "",
                 ...NO_RENEWAL,
+                ...this.noReplacement,
             };
             this.writeDraft();
         }
@@ -309,6 +430,149 @@ export class MarkDoneDialog extends Component {
         }
     }
 
+    /**
+     * Checks once per dialog that OneCore can give the models of the old
+     * component's subtype; the models come with a search.
+     */
+    async loadReplacementOptions(component, force = false) {
+        const current = this.state.replacementOptions[component.id];
+        if (current && !force) {
+            return;
+        }
+        const text = current?.text || "";
+        const search = (this.modelSearches[component.id] || 0) + 1;
+        this.modelSearches[component.id] = search;
+        this.state.replacementOptions[component.id] = {
+            status: "loading",
+            models: [],
+            text,
+            searched: "",
+            searching: false,
+        };
+        const searchText = text.trim().length >= MODEL_SEARCH_MIN ? text.trim() : "";
+        const result = await this.fetchModels(component, searchText);
+        if (status(this) === "destroyed" || this.modelSearches[component.id] !== search) {
+            return;
+        }
+        const options = this.state.replacementOptions[component.id];
+        if (!result?.ok) {
+            options.status = "error";
+            return;
+        }
+        options.status = "ready";
+        options.models = result.models;
+        options.searched = searchText;
+        // Typed while it loaded
+        if (options.text !== text) {
+            this.setModelSearch(component, options.text);
+        }
+    }
+
+    /** get_replacement_options, or null when it failed. */
+    async fetchModels(component, searchText) {
+        try {
+            return await this.orm.call("maintenance.request", "get_replacement_options", [
+                [this.props.resId],
+                component.id,
+                searchText,
+            ]);
+        } catch {
+            return null;
+        }
+    }
+
+    setModelSearch(component, text) {
+        const options = this.state.replacementOptions[component.id];
+        if (!options) {
+            return;
+        }
+        options.text = text;
+        // While loading, the load searches the text when it is done
+        if (options.status !== "ready") {
+            return;
+        }
+        if (text.trim().length < MODEL_SEARCH_MIN) {
+            // An answer to an earlier search is no longer wanted
+            this.searchModelsSoon.cancel();
+            this.modelSearches[component.id] = (this.modelSearches[component.id] || 0) + 1;
+            options.models = [];
+            options.searched = "";
+            options.searching = false;
+            return;
+        }
+        options.searching = true;
+        this.searchModelsSoon(component, text);
+    }
+
+    /** Searches the models of the old component's subtype by name. */
+    async searchModels(component, text) {
+        const pending = this.state.replacementOptions[component.id];
+        // Typed on, failed or reloaded since this search was asked for
+        if (!pending || pending.status !== "ready" || pending.text !== text) {
+            return;
+        }
+        const searchText = text.trim();
+        const search = (this.modelSearches[component.id] || 0) + 1;
+        this.modelSearches[component.id] = search;
+        const result = await this.fetchModels(component, searchText);
+        if (status(this) === "destroyed" || this.modelSearches[component.id] !== search) {
+            return;
+        }
+        const options = this.state.replacementOptions[component.id];
+        if (!options || options.status !== "ready") {
+            return;
+        }
+        options.searching = false;
+        if (!result?.ok) {
+            options.status = "error";
+            return;
+        }
+        options.models = result.models;
+        options.searched = searchText;
+    }
+
+    retryReplacementOptions(component) {
+        this.loadReplacementOptions(component, true);
+    }
+
+    /** "Bosch SMS4": the manufacturer, then the model's name (its id without either). */
+    modelLabel(model) {
+        return [model.manufacturer, model.name].filter(Boolean).join(" ") || model.id;
+    }
+
+    selectModel(component, model) {
+        this.state.answers[component.id] = {
+            ...this.answerFor(component),
+            modelId: model.id,
+            modelName: this.modelLabel(model),
+            withoutModel: false,
+        };
+        this.writeDraft();
+    }
+
+    continueWithoutModel(component) {
+        this.state.answers[component.id] = {
+            ...this.answerFor(component),
+            modelId: false,
+            modelName: "",
+            withoutModel: true,
+        };
+        this.writeDraft();
+    }
+
+    setSerial(component, serialNumber) {
+        this.state.answers[component.id] = { ...this.answerFor(component), serialNumber };
+        this.writeDraftSoon();
+    }
+
+    setInstallationDate(component, installationDate) {
+        this.state.answers[component.id] = {
+            ...this.answerFor(component),
+            installationDate,
+        };
+        this.writeDraftSoon();
+    }
+
     setNote(component, note) {
         this.state.answers[component.id] = { ...this.answerFor(component), note };
         this.writeDraftSoon();
@@ -350,6 +614,14 @@ export class MarkDoneDialog extends Component {
                     ncs_code: answer.ncsCode || "",
                     subtype_id: answer.subtypeId || false,
                     subtype_name: answer.subtypeName || "",
+                };
+            }
+            if (answer.outcome === REPLACED) {
+                outcome.replacement = {
+                    model_id: answer.modelId || false,
+                    model_name: answer.modelId ? answer.modelName || "" : "",
+                    serial_number: answer.serialNumber || "",
+                    installation_date: answer.installationDate || "",
                 };
             }
             return outcome;
@@ -410,6 +682,10 @@ export class MarkDoneDialog extends Component {
             component.outcome_note || "",
             component.renewal_ncs_code || "",
             component.renewal_subtype_id || "",
+            component.replacement_model_id || "",
+            component.replacement_serial_number || "",
+            component.replacement_installation_date || "",
+            component.replacement_component_id || "",
         ]);
     }
 
@@ -437,12 +713,27 @@ export class MarkDoneDialog extends Component {
                       subtypeName: typeof saved.subtypeName === "string" ? saved.subtypeName : "",
                   }
                 : NO_RENEWAL;
+        const text = (value) => (typeof value === "string" ? value : "");
+        const modelId = typeof saved.modelId === "string" && saved.modelId ? saved.modelId : false;
+        const replacement =
+            outcome === REPLACED
+                ? {
+                      modelId,
+                      modelName: modelId ? text(saved.modelName) : "",
+                      serialNumber: text(saved.serialNumber),
+                      installationDate: DATE_PATTERN.test(text(saved.installationDate))
+                          ? saved.installationDate
+                          : this.today,
+                      withoutModel: !modelId && saved.withoutModel === true,
+                  }
+                : this.noReplacement;
         return {
             outcome,
             action,
             note: typeof saved.note === "string" ? saved.note : "",
             ...renewal,
             subtypeName: renewal.subtypeId ? renewal.subtypeName : "",
+            ...replacement,
         };
     }
 
@@ -457,6 +748,13 @@ export class MarkDoneDialog extends Component {
                     ncsCode: component.renewal_ncs_code,
                     subtypeId: component.renewal_subtype_id || false,
                     subtypeName: component.renewal_subtype_name,
+                    modelId: component.replacement_model_id || false,
+                    modelName: component.replacement_model_name,
+                    serialNumber: component.replacement_serial_number,
+                    installationDate: component.replacement_installation_date,
+                    // Saved before as Utbytt without the new model
+                    withoutModel:
+                        component.outcome === REPLACED && !component.replacement_model_id,
                 }, this.props.actionsOk);
             }
         }
