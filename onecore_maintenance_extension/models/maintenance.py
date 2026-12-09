@@ -478,6 +478,10 @@ class OneCoreMaintenanceRequest(
         string="User is external contractor",
         compute="_compute_user_is_external_contractor",
     )
+    priority_required_by_team = fields.Boolean(
+        string="Priority required by team",
+        compute="_compute_priority_required_by_team",
+    )
 
     # Links the form renders as plain anchors that open in a new tab
     # (widget mimer_icon_link), so the ärende stays open with its unsaved
@@ -1397,6 +1401,27 @@ class OneCoreMaintenanceRequest(
         for record in self:
             record.user_is_external_contractor = is_external
 
+    @api.depends("maintenance_team_id", "archive", "stage_id")
+    def _compute_priority_required_by_team(self):
+        # Prioritet's required flag in the form: the same rule as
+        # MaintenanceStageManager.validate_team_priority, against the saved
+        # values.
+        stage_manager = MaintenanceStageManager(self.env)
+        contractor_teams = ExternalContractorService(self.env).contractor_teams(
+            self.maintenance_team_id
+        )
+        for record in self:
+            record.priority_required_by_team = bool(
+                contractor_teams
+            ) and stage_manager.needs_team_priority(
+                record,
+                record.maintenance_team_id,
+                record._origin.maintenance_team_id,
+                bool(record._origin.priority_expanded),
+                record.stage_id,
+                contractor_teams,
+            )
+
     @api.depends("archive", "stage_id")
     @api.depends_context("uid")
     def _compute_can_cancel(self):
@@ -2214,6 +2239,9 @@ class OneCoreMaintenanceRequest(
 
         create_service = RecordManagementService(self.env)
         stage_manager = MaintenanceStageManager(self.env)
+        # A contractor's resursgrupp only gets ärenden with a priority, checked
+        # before any core call or SMS.
+        stage_manager.validate_team_priority_on_create(maintenance_requests)
         management_area_service = ManagementAreaService(self.env)
         flag_sync_service = OneCoreFlagSyncService(self.env)
         ordering_department_service = OrderingDepartmentService(self.env)
@@ -2319,6 +2347,9 @@ class OneCoreMaintenanceRequest(
 
         stage_manager = MaintenanceStageManager(self.env)
         external_contractor_service = ExternalContractorService(self.env)
+
+        # A contractor's resursgrupp only gets ärenden with a priority.
+        stage_manager.validate_team_priority(self, vals)
 
         if "stage_id" in vals:
             self._check_cancelled_stage_lock(vals["stage_id"])

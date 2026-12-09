@@ -908,6 +908,7 @@
                                             <field
                                                 name="priority_expanded"
                                                 class="oe_inline"
+                                                required="priority_required_by_team"
                                                 readonly="user_is_external_contractor" />
                                             <field
                                                 name="priority_weeks"
@@ -1041,6 +1042,8 @@
                                             name="restricted_external" invisible="1" />
                                         <field
                                             name="user_is_external_contractor" invisible="1" />
+                                        <field
+                                            name="priority_required_by_team" invisible="1" />
                                         <field
                                             name="assign_district_team_enabled" invisible="1" />
                                         <field

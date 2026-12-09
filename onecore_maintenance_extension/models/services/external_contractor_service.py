@@ -42,6 +42,32 @@ class ExternalContractorService:
             requests.ids
         )
 
+    def contractor_teams(self, teams):
+        """The part of ``teams`` with at least one active member in the
+        external contractor group, the superuser left out. sudo: members
+        and their groups are not readable to everyone; the member relation
+        hides archived users."""
+        teams = teams.sudo()
+        members = teams.member_ids
+        if not members:
+            return self.env["maintenance.team"]
+        contractors = (
+            self.env["res.users"]
+            .sudo()
+            .search(
+                [
+                    ("id", "in", members.ids),
+                    ("all_group_ids", "in", self.env.ref(EXTERNAL_CONTRACTOR_GROUP).id),
+                ]
+            )
+            .filtered(lambda user: not user._is_superuser())
+        )
+        if not contractors:
+            return self.env["maintenance.team"]
+        return teams.filtered(
+            lambda team: team.member_ids & contractors
+        ).with_env(self.env)
+
     def unfollow_outside_team(self, requests):
         """Unsubscribe the external contractors following ``requests`` who are
         not members of the request's resource group, nor its Resurs
