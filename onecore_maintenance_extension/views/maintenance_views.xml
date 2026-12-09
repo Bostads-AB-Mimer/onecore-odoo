@@ -919,6 +919,9 @@
                                                 readonly="user_is_external_contractor" />
                                             <span invisible="priority_expanded != 'custom'">
                                                 veckor</span>
+                                            <span class="text-danger small"
+                                                invisible="not priority_required_by_team or priority_expanded">
+                                                Krävs för entreprenörens resursgrupp</span>
                                         </div>
                                         <field name="due_date"
                                             help="Det datum ärendet ska vara utfört"

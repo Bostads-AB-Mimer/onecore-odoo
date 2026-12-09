@@ -154,6 +154,39 @@ class TestContractorTeamPriorityWrite(ContractorTeamPriorityFixture, Transaction
         )
         self.assertEqual(request.priority_expanded, "7")
 
+    def test_resending_the_team_while_clearing_priority_names_the_clearing(self):
+        request = self._request(self.contractor_team, priority="7")
+
+        with self.assertRaises(UserError) as caught:
+            self._write(
+                request,
+                {
+                    "maintenance_team_id": self.contractor_team.id,
+                    "priority_expanded": False,
+                },
+            )
+
+        self.assertEqual(
+            str(caught.exception),
+            f"Prioriteten på od-{request.id} kan inte tas bort medan ärendet "
+            f"ligger hos {CONTRACTOR_TEAM_NAME}.",
+        )
+        self.assertEqual(request.priority_expanded, "7")
+
+    def test_assign_district_team_reports_a_missing_priority(self):
+        self.contractor_team.cost_center_code = "61999"
+        request = self._request(self.internal_team, cost_center_code="61999")
+        service = mas_module.ManagementAreaService(self.user_env)
+
+        result = service.assign_team(request.with_user(self.handlaggare))
+
+        self.assertEqual(
+            result["error"], send_message(request.id, CONTRACTOR_TEAM_NAME)
+        )
+        self.assertFalse(result["changed"])
+        self.assertEqual(request.maintenance_team_id, self.internal_team)
+        self.assertEqual(request.cost_center_code, "61999")
+
     def test_contractor_clearing_priority_on_own_team_is_refused(self):
         request = self._request(self.contractor_team, priority="7")
 

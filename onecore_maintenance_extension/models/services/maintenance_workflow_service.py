@@ -214,11 +214,18 @@ class MaintenanceStageManager:
     def validate_team_priority(self, records, vals):
         """Refuse a write that sends an ärende without a priority to a
         contractor's resursgrupp, or clears the priority of one there."""
+        message = self.team_priority_error(records, vals)
+        if message:
+            raise exceptions.UserError(message)
+
+    def team_priority_error(self, records, vals):
+        """The message ``validate_team_priority`` would refuse the write of
+        ``vals`` on ``records`` with, or None when it is allowed."""
         if self.env.is_superuser():
-            return
+            return None
         moving = "maintenance_team_id" in vals
         if not moving and "priority_expanded" not in vals:
-            return
+            return None
         Team = self.env["maintenance.team"]
         new_team = None
         if moving:
@@ -235,7 +242,7 @@ class MaintenanceStageManager:
         teams = new_team if new_team is not None else records.maintenance_team_id
         contractor_teams = ExternalContractorService(self.env).contractor_teams(teams)
         if not contractor_teams:
-            return
+            return None
 
         refused = []
         for record in records:
@@ -254,14 +261,18 @@ class MaintenanceStageManager:
                 stage,
                 contractor_teams,
             ):
-                refused.append((record.id, team))
+                refused.append(
+                    (record.id, team, team != record.maintenance_team_id)
+                )
         if not refused:
-            return
+            return None
 
         refused.sort(key=lambda item: item[0])
-        codes = ", ".join(f"od-{record_id}" for record_id, _team in refused)
-        team_names = ", ".join(sorted({team.sudo().name for _id, team in refused}))
-        if moving:
+        codes = ", ".join(f"od-{record_id}" for record_id, _team, _moved in refused)
+        team_names = ", ".join(
+            sorted({team.sudo().name for _id, team, _moved in refused})
+        )
+        if any(moved for _id, _team, moved in refused):
             if len(refused) == 1:
                 message = _(
                     "Sätt prioritet på %(codes)s innan det skickas till %(team)s.",
@@ -288,7 +299,7 @@ class MaintenanceStageManager:
                 codes=codes,
                 teams=team_names,
             )
-        raise exceptions.UserError(message)
+        return message
 
     def validate_team_priority_on_copy(self, requests, default=None):
         """Refuse to duplicate an ärende onto a contractor's resursgrupp when
