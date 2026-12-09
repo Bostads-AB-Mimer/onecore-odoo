@@ -331,7 +331,11 @@ class OneCoreMaintenanceRequest(
     # cron) by ManagementAreaService — never computed on read (MIM-1869).
     # kvv_area_name can be empty in OneCore and captions are not unique:
     # group and pair on the codes, show the names as labels.
-    kvv_area_code = fields.Char("Kvartersvärdsområde (kod)", readonly=True)
+    kvv_area_code = fields.Char(
+        "Kvartersvärdsområde (kod)",
+        readonly=True,
+        falsy_value_label="Inget område",
+    )
     kvv_area_name = fields.Char("Kvartersvärdsområde (namn)", readonly=True)
     kvv_area_display = fields.Char(
         "Kvartersvärdsområde", compute="_compute_kvv_area_display"
@@ -401,6 +405,7 @@ class OneCoreMaintenanceRequest(
     owner_user_id = fields.Many2one(
         string="Beställare",
         copy=False,
+        falsy_value_label="Ingen beställare",
         help="Den som beställde ärendet: den som skapade det. Saknar ärendet "
         "en beställare som kan följa upp det blir den som skickar det vidare "
         "till en annan resursgrupp beställare. Det gäller ärenden från Mina "
@@ -408,6 +413,9 @@ class OneCoreMaintenanceRequest(
         "skapare har slutat och ärenden som någon redan tagit över på det "
         "sättet.",
     )
+    # Names the empty group when grouping by Resurs; only the label is set on
+    # the stock field.
+    user_id = fields.Many2one(falsy_value_label="Ej tilldelad")
     ordering_department = fields.Char(
         "Beställande enhet",
         readonly=True,

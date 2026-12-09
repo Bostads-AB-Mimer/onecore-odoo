@@ -956,3 +956,53 @@ class TestMaintenanceTeamCardOpenGroups(TransactionCase):
         groups = self._groups(domain, context)
 
         self.assertEqual(groups[False].get("__records"), [{"id": request.id}])
+
+
+@tagged("onecore")
+class TestEmptyGroupLabels(TransactionCase):
+    """The names the empty group gets when a list is grouped."""
+
+    def setUp(self):
+        super().setUp()
+        self.viewer = create_internal_user(self.env)
+        self.Request = self.env["maintenance.request"].with_user(self.viewer)
+
+    def _field_attributes(self, field_names):
+        return self.Request.fields_get(
+            field_names, attributes=self.Request._get_view_field_attributes()
+        )
+
+    def test_empty_group_names(self):
+        expected = {
+            "user_id": "Ej tilldelad",
+            "owner_user_id": "Ingen beställare",
+            "kvv_area_code": "Inget område",
+        }
+        fields_info = self._field_attributes(list(expected))
+        for name, label in expected.items():
+            with self.subTest(field=name):
+                self.assertEqual(fields_info[name]["falsy_value_label"], label)
+
+    def test_team_card_list_carries_the_resource_label(self):
+        card_view = self.env.ref(
+            "onecore_maintenance_extension.maintenance_request_list_team_card"
+        )
+        views = self.Request.get_views([(card_view.id, "list")])
+        user_field = views["models"]["maintenance.request"]["fields"]["user_id"]
+        self.assertEqual(user_field["falsy_value_label"], "Ej tilldelad")
+
+    def test_other_groupings_keep_the_default_empty_name(self):
+        names = [
+            "maintenance_team_id",
+            "maintenance_request_category_id",
+            "stage_id",
+            "cost_center_name",
+            "estate",
+            "ordering_department",
+            "priority_label",
+        ]
+        fields_info = self._field_attributes(names)
+        for name in names:
+            with self.subTest(field=name):
+                self.assertIn(name, fields_info)
+                self.assertIsNone(fields_info[name].get("falsy_value_label"))
