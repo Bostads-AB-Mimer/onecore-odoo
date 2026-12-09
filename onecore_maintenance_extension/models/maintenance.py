@@ -27,6 +27,7 @@ from .services import (
     ManagementAreaService,
     OneCoreFlagSyncService,
     OrderingDepartmentService,
+    CancellationService,
 )
 from .constants import (
     SORTED_SPACES,
@@ -45,6 +46,9 @@ from .constants import (
     SUPPLIER_MESSAGE_SORT_FIELD,
     SERVER_SET_SUPPLIER_FIELDS,
     OPEN_ALL_GROUPS_CONTEXT_KEY,
+    CANCELLED_COLUMN_CONTEXT_KEY,
+    CANCELLED_COLUMN_VALUE,
+    CANCELLED_COLUMN_LABEL,
 )
 from .mixins import (
     SearchFieldsMixin,
@@ -122,6 +126,17 @@ class OneCoreMaintenanceRequest(
     hidden_from_my_pages = fields.Boolean(
         "Dold från Mimer.nu", store=True, default=False
     )
+    # Cancelled (Makulerad). Written only through CancellationService.
+    archive = fields.Boolean(
+        string="Makulerad",
+        help="Ett makulerat ärende är inställt. Det syns i kolumnen Makulerade "
+        "och är dolt på Mina sidor.",
+        copy=False,
+    )
+    # Set when Makulera hid the ärende on Mina sidor, so Återöppna shows it
+    # again only then. Cleared when a user changes hidden_from_my_pages.
+    cancel_hid_from_my_pages = fields.Boolean(copy=False)
+    can_cancel = fields.Boolean(compute="_compute_can_cancel")
 
     has_loan_product = fields.Boolean(
         "Låneprodukt utlämnad",
@@ -1062,6 +1077,50 @@ class OneCoreMaintenanceRequest(
         return True
 
     # ============================================================================
+    # MAKULERA / ÅTERÖPPNA (CancellationService)
+    # ============================================================================
+
+    def action_open_cancel_wizard(self):
+        """Open the Makulera dialog, which asks for the reason."""
+        self.ensure_one()
+        self.check_access("write")
+        CancellationService(self.env).check_can_change(self)
+        return {
+            "type": "ir.actions.act_window",
+            "name": _("Makulera ärende"),
+            "res_model": "maintenance.request.cancel.wizard",
+            "view_mode": "form",
+            "views": [(False, "form")],
+            "target": "new",
+            "context": {"default_request_id": self.id},
+        }
+
+    def action_reopen(self):
+        """Återöppna: reopen a cancelled ärende in the stage it had."""
+        self.check_access("write")
+        CancellationService(self.env).reopen(self)
+        return True
+
+    def archive_equipment_request(self):
+        """Stock's Cancel, replaced by Makulera, which asks for a reason."""
+        raise UserError(
+            _(
+                "%(codes)s: använd knappen Makulera.",
+                codes=", ".join(f"od-{record.id}" for record in self),
+            )
+        )
+
+    def reset_equipment_request(self):
+        """Stock's Reopen Request, replaced by Återöppna, which keeps the
+        stage."""
+        raise UserError(
+            _(
+                "%(codes)s: använd knappen Återöppna.",
+                codes=", ".join(f"od-{record.id}" for record in self),
+            )
+        )
+
+    # ============================================================================
     # CLOSE REQUEST FROM TENANT (MIM-2036)
     # ============================================================================
     # The tenant only asks; an Odoo user decides — action_accept_close_request
@@ -1312,6 +1371,19 @@ class OneCoreMaintenanceRequest(
         is_external = external_contractor_service.is_external_contractor()
         for record in self:
             record.user_is_external_contractor = is_external
+
+    @api.depends("archive", "stage_id")
+    @api.depends_context("uid")
+    def _compute_can_cancel(self):
+        # The Makulera button's visibility: the same rules as
+        # CancellationService.check_can_change.
+        self.can_cancel = False
+        if ExternalContractorService(self.env).is_external_contractor():
+            return
+        service = CancellationService(self.env)
+        closed = service.closed_requests(self)
+        for record in self:
+            record.can_cancel = not record.archive and record not in closed
 
     @api.depends("contact_code")
     @api.depends_context("uid")
@@ -1828,6 +1900,182 @@ class OneCoreMaintenanceRequest(
                 continue
         return overrides
 
+    @api.model
+    @api.readonly
+    def web_read_group(
+        self, domain, groupby, aggregates=(), limit=None, offset=0, order=None, **kwargs
+    ):
+        """Add the virtual "Makulerade" column to the desktop kanban.
+
+        Only when the context has CANCELLED_COLUMN_CONTEXT_KEY (the action
+        asks for the column) and onecore_kanban_fold (only the desktop kanban
+        sends it; the action's context also reaches its list and mobile
+        views), grouped by stage. The stage groups then hold no cancelled
+        ärenden, and a last group (CANCELLED_COLUMN_VALUE) holds every
+        cancelled ärende the domain matches once its archive conditions are
+        removed. Folded unless the client's opening_info or fold choices say
+        otherwise.
+        """
+        if not (
+            self.env.context.get(CANCELLED_COLUMN_CONTEXT_KEY)
+            and "onecore_kanban_fold" in self.env.context
+            and list(groupby) == ["stage_id"]
+        ):
+            return super().web_read_group(
+                domain, groupby, aggregates, limit, offset, order, **kwargs
+            )
+
+        base = self._strip_archive_leaves(domain)
+        result = super().web_read_group(
+            base & Domain("archive", "=", False),
+            groupby,
+            aggregates,
+            limit,
+            offset,
+            order,
+            **kwargs,
+        )
+        for group in result["groups"]:
+            group["__extra_domain"] = [
+                *(group.get("__extra_domain") or []),
+                ("archive", "=", False),
+            ]
+
+        cancelled_domain = base & Domain("archive", "=", True)
+        aggregates = list(aggregates)
+        if "__count" not in aggregates:
+            aggregates.append("__count")
+        totals = self.formatted_read_group(cancelled_domain, [], aggregates)
+        virtual = {
+            key: value
+            for key, value in (totals[0] if totals else {"__count": 0}).items()
+            if key != "__extra_domain"
+        }
+        virtual.update(
+            {
+                "stage_id": (CANCELLED_COLUMN_VALUE, CANCELLED_COLUMN_LABEL),
+                "__extra_domain": [("archive", "=", True)],
+            }
+        )
+
+        limit_records = kwargs.get("unfold_read_default_limit", 80)
+        offset_records = 0
+        opening = {
+            info.get("value"): info
+            for info in kwargs.get("opening_info") or ()
+            if isinstance(info, dict)
+        }
+        if CANCELLED_COLUMN_VALUE in opening:
+            info = opening[CANCELLED_COLUMN_VALUE]
+            folded = bool(info.get("folded"))
+            limit_records = info.get("limit", limit_records)
+            offset_records = info.get("offset") or 0
+        else:
+            folded = self._kanban_fold_overrides().get(CANCELLED_COLUMN_VALUE, True)
+
+        if not folded:
+            if offset_records and offset_records >= virtual["__count"]:
+                virtual["__offset"] = offset_records = 0
+            records = self.browse()
+            if virtual["__count"]:
+                records = self.search(
+                    cancelled_domain,
+                    order=self._cancelled_column_order(order),
+                    limit=limit_records,
+                    offset=offset_records,
+                )
+            virtual["__records"] = records.web_read(
+                kwargs.get("unfold_read_specification") or {}
+            )
+
+        result["groups"].append(virtual)
+        result["length"] += 1
+        return result
+
+    def _cancelled_column_order(self, order):
+        """The record order in the Makulerade column: the client's order,
+        without group-only terms, then _order."""
+        terms = []
+        seen = set()
+        for term in [*(order or "").split(","), *self._order.split(",")]:
+            term = term.strip()
+            if not term:
+                continue
+            name = term.split()[0]
+            if name in ("__count", "stage_id") or name in seen:
+                continue
+            seen.add(name)
+            terms.append(term)
+        return ", ".join(terms)
+
+    @api.model
+    def _strip_archive_leaves(self, domain):
+        """Remove the archive conditions from ``domain``.
+
+        A copy of the web client's Domain.removeDomainLeaves(domain,
+        ["archive"]) (web/static/src/core/domain.js), so the server and the
+        client's Makulerade column agree on the same records: an archive
+        condition becomes TRUE under "&" (and at the top) and FALSE under "|",
+        an "|" of two archive conditions becomes TRUE, and "!" hands "&" to
+        its operand.
+        """
+        if isinstance(domain, Domain):
+            domain = list(domain)
+        elements = self._normalize_domain_list(domain)
+        if not elements:
+            return Domain.TRUE
+
+        def is_archive_leaf(element):
+            return isinstance(element, (list, tuple)) and element[0] == "archive"
+
+        def process(idx, context, out):
+            element = elements[idx]
+            if isinstance(element, (list, tuple)):
+                if is_archive_leaf(element):
+                    if context == "&":
+                        out.append(Domain.TRUE)
+                    elif context == "|":
+                        out.append(Domain.FALSE)
+                else:
+                    out.append(element)
+                return 1
+            if (
+                element == "|"
+                and idx + 2 < len(elements)
+                and is_archive_leaf(elements[idx + 1])
+                and is_archive_leaf(elements[idx + 2])
+            ):
+                out.append(Domain.TRUE)
+                return 3
+            out.append(element)
+            if element == "!":
+                return 1 + process(idx + 1, "&", out)
+            first = process(idx + 1, element, out)
+            second = process(idx + 1 + first, element, out)
+            return 1 + first + second
+
+        result = []
+        process(0, "&", result)
+        return Domain(result)
+
+    @staticmethod
+    def _normalize_domain_list(domain):
+        """``domain`` as a prefix list with its implicit "&" operators made
+        explicit, like the web client's normalizeDomainAST."""
+        arity = {"!": 1, "&": 2, "|": 2}
+        result = []
+        expected = 1
+        for element in domain:
+            if expected == 0:
+                result.insert(0, "&")
+                expected = 1
+            if isinstance(element, (list, tuple)):
+                expected -= 1
+            else:
+                expected += arity.get(element, 0) - 1
+            result.append(element)
+        return result
+
     can_remove_rental_object = fields.Boolean(
         compute="_compute_can_remove_rental_object",
         help="True when the trash can may remove the attached rental object.",
@@ -2002,6 +2250,29 @@ class OneCoreMaintenanceRequest(
                 if name not in SERVER_SET_SUPPLIER_FIELDS
             }
 
+        # Makulerad is set and cleared only by CancellationService, as the
+        # superuser.
+        if "archive" in vals and not self.env.su:
+            changed = self.filtered(lambda r: r.archive != bool(vals["archive"]))
+            if changed:
+                raise UserError(
+                    _(
+                        "%(codes)s: använd knappen Makulera eller Återöppna.",
+                        codes=", ".join(f"od-{record.id}" for record in changed),
+                    )
+                )
+
+        # A user who changes hidden_from_my_pages decides it from now on, so a
+        # reopen no longer shows the ärende on Mina sidor on its own.
+        unflag_ids = []
+        if "hidden_from_my_pages" in vals and not self.env.su:
+            unflag_ids = [
+                record.id
+                for record in self
+                if record.cancel_hid_from_my_pages
+                and record.hidden_from_my_pages != bool(vals["hidden_from_my_pages"])
+            ]
+
         # Check if we're in the initial creation phase, or if the caller writes a
         # group of fields as one logical change and posts its own summary note
         # (the backfill wizard) — one message_post per write is slow and noisy.
@@ -2011,6 +2282,9 @@ class OneCoreMaintenanceRequest(
 
         stage_manager = MaintenanceStageManager(self.env)
         external_contractor_service = ExternalContractorService(self.env)
+
+        if "stage_id" in vals:
+            self._check_cancelled_stage_lock(vals["stage_id"])
 
         # Handle stage transitions (always validate, even during creation)
         if "stage_id" in vals:
@@ -2059,6 +2333,8 @@ class OneCoreMaintenanceRequest(
             workflow_updates = stage_manager.handle_resource_assignment(
                 self, vals.get("user_id")
             )
+            if "stage_id" in workflow_updates:
+                self._check_cancelled_stage_lock(workflow_updates["stage_id"])
             vals.update(workflow_updates)
 
         # Custom loan product tracking
@@ -2118,6 +2394,11 @@ class OneCoreMaintenanceRequest(
         if undated_on_close_ids:
             self.browse(undated_on_close_ids).write({"performed_date": vals["closed_date"]})
 
+        if unflag_ids:
+            self.browse(unflag_ids).sudo().with_context(
+                skip_change_tracking=True
+            ).write({"cancel_hid_from_my_pages": False})
+
         # Post loan product messages first, then other change notifications
         if not skip_tracking:
             self._post_loan_product_messages(loan_product_messages)
@@ -2147,6 +2428,17 @@ class OneCoreMaintenanceRequest(
                 )
 
         return result
+
+    def _check_cancelled_stage_lock(self, stage_id):
+        """Refuse moving a cancelled (Makulerad) ärende to another stage."""
+        locked = self.filtered(lambda r: r.archive and r.stage_id.id != stage_id)
+        if locked:
+            raise UserError(
+                _(
+                    "%(codes)s är makulerat. Återöppna det innan du byter status.",
+                    codes=", ".join(f"od-{record.id}" for record in locked),
+                )
+            )
 
     def preview_atersand_team(self, target_stage_id):
         """Team name a move to `target_stage_id` would resolve to via

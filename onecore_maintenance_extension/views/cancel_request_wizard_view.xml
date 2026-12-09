@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <data>
+        <record id="maintenance_request_cancel_wizard_form" model="ir.ui.view">
+            <field name="name">maintenance.request.cancel.wizard.form</field>
+            <field name="model">maintenance.request.cancel.wizard</field>
+            <field name="arch" type="xml">
+                <form string="Makulera ärende">
+                    <sheet>
+                        <field name="request_id" invisible="1" />
+                        <p class="text-muted">Skälet sparas i ärendets logg.</p>
+                        <group>
+                            <field name="reason"
+                                placeholder="Till exempel: Hyresgästen har avbokat besöket." />
+                        </group>
+                    </sheet>
+                    <footer>
+                        <button name="action_confirm" type="object" string="Makulera"
+                            class="btn-primary" data-hotkey="q" />
+                        <button string="Avbryt" class="btn-secondary" special="cancel"
+                            data-hotkey="x" />
+                    </footer>
+                </form>
+            </field>
+        </record>
+    </data>
+</odoo>

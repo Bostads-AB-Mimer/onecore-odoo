@@ -158,3 +158,10 @@ SERVER_SET_SUPPLIER_FIELDS = (
 # Context key on the resource group card's actions: their grouped views open
 # every group on the page (maintenance.request._open_groups).
 OPEN_ALL_GROUPS_CONTEXT_KEY = "onecore_open_all_groups"
+
+# Context key the desktop kanban sends to get the virtual "Makulerade" column
+# (maintenance.request.web_read_group). It only shapes the grouping.
+CANCELLED_COLUMN_CONTEXT_KEY = "onecore_cancelled_column"
+# The column's stage_id group value, an id no stage can have.
+CANCELLED_COLUMN_VALUE = -1
+CANCELLED_COLUMN_LABEL = "Makulerade"

@@ -80,6 +80,24 @@ patch(KanbanRecord.prototype, {
         return true;
       }
 
+      // The Makulerade column (group value -1) is no stage: cancelling needs
+      // a reason, given through the Makulera button.
+      if (changes.stage_id === -1) {
+        this.notificationService.add(_t("Använd knappen Makulera i ärendet."), {
+          type: "warning",
+        });
+        return false;
+      }
+
+      // A cancelled ärende keeps its stage until it is reopened.
+      if (record.data.archive) {
+        this.notificationService.add(
+          _t("Ärendet är makulerat. Återöppna det först."),
+          { type: "warning" }
+        );
+        return false;
+      }
+
       const targetStageName = getStageName(record, changes.stage_id);
 
       // Check for loan product when moving to "Avslutad"
