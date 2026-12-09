@@ -1404,12 +1404,15 @@ class OneCoreMaintenanceRequest(
         # The Makulera button's visibility: the same rules as
         # CancellationService.check_can_change.
         self.can_cancel = False
-        if ExternalContractorService(self.env).is_external_contractor():
-            return
         service = CancellationService(self.env)
-        closed = service.closed_requests(self)
-        for record in self:
-            record.can_cancel = not record.archive and record not in closed
+        # One check for the whole set: the contractor and missing-stage rules
+        # do not depend on the record, so a failure leaves every button off.
+        open_records = self.filtered(lambda r: not r.archive)
+        if not open_records or not service.can_change(open_records.browse()):
+            return
+        closed = service.closed_requests(open_records)
+        for record in open_records - closed:
+            record.can_cancel = True
 
     @api.depends("contact_code")
     @api.depends_context("uid")
@@ -2183,6 +2186,12 @@ class OneCoreMaintenanceRequest(
         maintenance_requests = super(
             OneCoreMaintenanceRequest, self.with_context(creating_records=True)
         ).create(vals_list)
+
+        # Makulerad is set only by CancellationService, never at create.
+        if not self.env.su and maintenance_requests.filtered("archive"):
+            raise UserError(
+                _("Ett ärende kan inte skapas som makulerat. Makulera det i efterhand.")
+            )
 
         # An ärende created without a priority gets its category's default,
         # before the initial resource assignment, which needs a priority.

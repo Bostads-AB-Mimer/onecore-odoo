@@ -62,6 +62,14 @@ class CancellationService:
                 )
             )
 
+    def can_change(self, requests):
+        """Whether check_can_change passes for ``requests``."""
+        try:
+            self.check_can_change(requests)
+        except UserError:
+            return False
+        return True
+
     # ------------------------------------------------------------------
     # Actions
     # ------------------------------------------------------------------

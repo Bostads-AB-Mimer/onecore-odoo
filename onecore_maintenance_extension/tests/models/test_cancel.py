@@ -36,6 +36,7 @@ from .test_customer_message_indicator import _get_or_create_mimer_user
 
 WIZARD = "maintenance.request.cancel.wizard"
 EMPTY_REASON_MESSAGE = "Ange ett skäl till makuleringen."
+CONTRACTOR_MESSAGE = "Du har inte behörighet att makulera eller återöppna ärenden."
 
 
 def _service(env):
@@ -142,21 +143,21 @@ class TestCancel(CancelCase):
 
     def test_contractor_cannot_cancel_or_reopen(self):
         contractor_request = self._as(self.external_user)
-        with self.assertRaises(UserError):
+        with self.assertRaisesRegex(UserError, CONTRACTOR_MESSAGE):
             contractor_request.action_open_cancel_wizard()
-        with self.assertRaises(UserError):
+        with self.assertRaisesRegex(UserError, CONTRACTOR_MESSAGE):
             self._cancel(user=self.external_user)
         self.assertIs(self._fresh().archive, False)
 
         self.request.sudo().write({"archive": True})
-        with self.assertRaises(UserError):
+        with self.assertRaisesRegex(UserError, CONTRACTOR_MESSAGE):
             self._as(self.external_user).action_reopen()
         self.assertIs(self._fresh().archive, True)
 
     def test_rpc_write_of_archive_is_refused(self):
         # Resending the unchanged value is not a change.
         self._as(self.internal_user).write({"archive": False})
-        with self.assertRaises(UserError):
+        with self.assertRaisesRegex(UserError, rf"od-{self.request.id}\b"):
             self._as(self.internal_user).write({"archive": True})
         self.assertIs(self._fresh().archive, False)
 
@@ -172,9 +173,35 @@ class TestCancel(CancelCase):
 
     def test_avslutad_cannot_be_cancelled(self):
         self._move(self.stage_avslutad)
-        with self.assertRaises(UserError):
+        with self.assertRaisesRegex(UserError, "kan inte makuleras"):
             self._cancel()
         self.assertIs(self._fresh().archive, False)
+
+    def test_create_as_cancelled_is_refused(self):
+        for vals, context in (({"archive": True}, {}), ({}, {"default_archive": True})):
+            with self.subTest(vals=vals, context=context):
+                env = self.env(
+                    user=self.internal_user.id,
+                    context=dict(self.env.context, **context),
+                )
+                with self.assertRaisesRegex(UserError, "inte skapas som makulerat"):
+                    create_maintenance_request(
+                        env, maintenance_team_id=self.team.id, **vals
+                    )
+
+    def test_cancel_button_follows_check_can_change(self):
+        request = self._as(self.internal_user)
+        self.assertTrue(request.can_cancel)
+        self.assertFalse(self._as(self.external_user).can_cancel)
+        self._move(self.stage_avslutad)
+        request.invalidate_recordset()
+        self.assertFalse(self._as(self.internal_user).can_cancel)
+
+    def test_cancel_button_is_off_when_avslutad_is_missing(self):
+        self.env["ir.model.data"].search(
+            [("module", "=", "maintenance"), ("name", "=", "stage_6")]
+        ).unlink()
+        self.assertFalse(self._as(self.internal_user).can_cancel)
 
     # ------------------------------------------------------------------
     # Reopen and Mina sidor visibility
@@ -448,14 +475,22 @@ class TestCancelledKanbanColumn(CancelCase):
             else:
                 self.assertEqual(group["__count"], 0, group)
 
+    def test_no_virtual_group_without_the_fold_key(self):
+        # The phone view and grouped lists share the action's context but not
+        # the kanban's fold key, and get no Makulerade group.
+        groups = self._groups(with_fold_key=False)
+        self.assertEqual(self._virtual(groups), [])
+
     def test_constants(self):
         self.assertEqual(self.KEY, "onecore_cancelled_column")
         self.assertEqual(self.VALUE, -1)
         self.assertEqual(self.LABEL, "Makulerade")
 
     def _groups(self, user=None, groupby=("stage_id",), domain=None,
-                with_key=True, fold=None, **kwargs):
-        context = {"read_group_expand": True, "onecore_kanban_fold": fold or {}}
+                with_key=True, fold=None, with_fold_key=True, **kwargs):
+        context = {"read_group_expand": True}
+        if with_fold_key:
+            context["onecore_kanban_fold"] = fold or {}
         if with_key:
             context[self.KEY] = True
         model = self.env["maintenance.request"]
