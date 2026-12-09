@@ -410,12 +410,8 @@ class ManagementAreaService:
                 "OneCore. Välj resurs manuellt."
             )
 
-        users = no_user.sudo().search(
-            [
-                ("oauth_uid", "=", area.responsible_keycloak_id),
-                ("active", "=", True),
-            ],
-            order="id",
+        users = self.steward_users([area.responsible_keycloak_id]).get(
+            area.responsible_keycloak_id, no_user
         )
         if not users:
             return refuse(
@@ -438,6 +434,24 @@ class ManagementAreaService:
         except UserError as err:
             return refuse(f"{reference}: {err}")
         return {"user": user, "changed": True, "error": None, "level": None}
+
+    def steward_users(self, keycloak_ids):
+        """{keycloak id: active users with that oauth_uid, ordered by id}.
+
+        One query for every id. sudo: the caller may not read other users.
+        Ids without an active user are left out.
+        """
+        keycloak_ids = sorted({kid for kid in keycloak_ids if kid})
+        if not keycloak_ids:
+            return {}
+        users = self.env["res.users"].sudo().search(
+            [("oauth_uid", "in", keycloak_ids), ("active", "=", True)],
+            order="id",
+        )
+        result = {}
+        for user in users:
+            result[user.oauth_uid] = result.get(user.oauth_uid, users.browse()) | user
+        return result
 
     # ------------------------------------------------------------------
     # Kvv-area master sync — feeds "Nuvarande kvartersvärd" + distriktschef

@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!--
+    The lists behind the overview's numbers (AreaOverviewService). As on the
+    resource group card, each number is a record with its own path, so the
+    list survives a new tab, a shared link or browser Back.
+
+    District box: active_id is the district team; the requests carry its cost
+    center code, at any team, grouped on kvartersvärdsområde code. Väntar på
+    handläggning opens the card's action_team_queue_waiting_district.
+
+    Area box: active_id is the kvv area; the requests are its kvartersvärd's
+    as Resurs (steward_assigned_area_id) or as Beställare
+    (steward_ordered_area_id), grouped on stage.
+    -->
+    <record id="action_district_active" model="ir.actions.act_window">
+        <field name="name">Aktiva</field>
+        <field name="res_model">maintenance.request</field>
+        <field name="view_id" ref="maintenance_request_list_team_card"/>
+        <field name="path">district-active</field>
+        <field name="view_mode">list,kanban,form,pivot,graph,calendar,activity</field>
+        <field name="mobile_view_mode">list</field>
+        <field name="domain">[('in_district_of_team_id', '=', active_id), ('archive', '=', False), ('card_bucket', '=', 'queue:active')]</field>
+        <field name="context">{'group_by': ['kvv_area_code'], 'onecore_open_all_groups': True}</field>
+    </record>
+    <record id="action_district_new_info" model="ir.actions.act_window">
+        <field name="name">Ny kundinfo</field>
+        <field name="res_model">maintenance.request</field>
+        <field name="view_id" ref="maintenance_request_list_team_card"/>
+        <field name="path">district-new-info</field>
+        <field name="view_mode">list,kanban,form,pivot,graph,calendar,activity</field>
+        <field name="mobile_view_mode">list</field>
+        <field name="domain">[('in_district_of_team_id', '=', active_id), ('archive', '=', False), ('card_bucket', '=', 'queue:new_info')]</field>
+        <field name="context">{'group_by': ['kvv_area_code'], 'onecore_open_all_groups': True}</field>
+    </record>
+    <record id="action_district_overdue" model="ir.actions.act_window">
+        <field name="name">Förfallna</field>
+        <field name="res_model">maintenance.request</field>
+        <field name="view_id" ref="maintenance_request_list_team_card"/>
+        <field name="path">district-overdue</field>
+        <field name="view_mode">list,kanban,form,pivot,graph,calendar,activity</field>
+        <field name="mobile_view_mode">list</field>
+        <field name="domain">[('in_district_of_team_id', '=', active_id), ('archive', '=', False), ('card_bucket', '=', 'queue:overdue')]</field>
+        <field name="context">{'group_by': ['kvv_area_code'], 'onecore_open_all_groups': True}</field>
+    </record>
+    <record id="action_steward_active" model="ir.actions.act_window">
+        <field name="name">Aktiva</field>
+        <field name="res_model">maintenance.request</field>
+        <field name="view_id" ref="maintenance_request_list_team_card"/>
+        <field name="path">steward-active</field>
+        <field name="view_mode">list,kanban,form,pivot,graph,calendar,activity</field>
+        <field name="mobile_view_mode">list</field>
+        <field name="domain">['&amp;', ('archive', '=', False), '|', '&amp;', ('steward_assigned_area_id', '=', active_id), ('card_bucket', '=', 'steward:assigned'), '&amp;', ('steward_ordered_area_id', '=', active_id), ('card_bucket', '=', 'steward:returned')]</field>
+        <field name="context">{'group_by': ['stage_id'], 'onecore_open_all_groups': True}</field>
+    </record>
+    <record id="action_steward_performed" model="ir.actions.act_window">
+        <field name="name">Utförda</field>
+        <field name="res_model">maintenance.request</field>
+        <field name="view_id" ref="maintenance_request_list_team_card"/>
+        <field name="path">steward-performed</field>
+        <field name="view_mode">list,kanban,form,pivot,graph,calendar,activity</field>
+        <field name="mobile_view_mode">list</field>
+        <field name="domain">[('steward_ordered_area_id', '=', active_id), ('archive', '=', False), ('card_bucket', '=', 'steward:performed')]</field>
+        <field name="context">{'group_by': ['stage_id'], 'onecore_open_all_groups': True}</field>
+    </record>
+    <record id="action_steward_new_info" model="ir.actions.act_window">
+        <field name="name">Ny kundinfo</field>
+        <field name="res_model">maintenance.request</field>
+        <field name="view_id" ref="maintenance_request_list_team_card"/>
+        <field name="path">steward-new-info</field>
+        <field name="view_mode">list,kanban,form,pivot,graph,calendar,activity</field>
+        <field name="mobile_view_mode">list</field>
+        <field name="domain">['&amp;', '&amp;', ('archive', '=', False), ('card_bucket', '=', 'steward:new_info'), '|', ('steward_assigned_area_id', '=', active_id), ('steward_ordered_area_id', '=', active_id)]</field>
+        <field name="context">{'group_by': ['stage_id'], 'onecore_open_all_groups': True}</field>
+    </record>
+    <record id="action_steward_overdue" model="ir.actions.act_window">
+        <field name="name">Förfallna</field>
+        <field name="res_model">maintenance.request</field>
+        <field name="view_id" ref="maintenance_request_list_team_card"/>
+        <field name="path">steward-overdue</field>
+        <field name="view_mode">list,kanban,form,pivot,graph,calendar,activity</field>
+        <field name="mobile_view_mode">list</field>
+        <field name="domain">['&amp;', '&amp;', ('archive', '=', False), ('card_bucket', '=', 'steward:overdue'), '|', '&amp;', ('steward_assigned_area_id', '=', active_id), ('card_bucket', '=', 'steward:assigned'), '&amp;', ('steward_ordered_area_id', '=', active_id), ('card_bucket', '=', 'steward:returned')]</field>
+        <field name="context">{'group_by': ['stage_id'], 'onecore_open_all_groups': True}</field>
+    </record>
+</odoo>

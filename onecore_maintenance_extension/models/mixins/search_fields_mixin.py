@@ -4,6 +4,7 @@ from odoo import fields, models
 from odoo.fields import Domain
 
 from ..constants import SEARCH_TYPES
+from ..services.area_overview_service import AreaOverviewService
 from ..services.ordering_department_service import clean_department
 
 
@@ -86,6 +87,27 @@ class SearchFieldsMixin(models.AbstractModel):
         search="_search_ordered_by_team_id",
         help="Ärenden beställda av någon av resursgruppens medlemmars "
         "avdelningar.",
+    )
+    # The domains behind the overview's numbers (AreaOverviewService). Not in
+    # the search view: nobody types a team or area id.
+    in_district_of_team_id = fields.Integer(
+        "I resursgruppens distrikt",
+        store=False,
+        search="_search_in_district_of_team_id",
+        help="Ärenden med resursgruppens kostnadsställe, oavsett vilken "
+        "resursgrupp ärendet ligger hos.",
+    )
+    steward_assigned_area_id = fields.Integer(
+        "Kvartersvärden är resurs",
+        store=False,
+        search="_search_steward_assigned_area_id",
+        help="Ärenden där kvartersvärdsområdets kvartersvärd är resurs.",
+    )
+    steward_ordered_area_id = fields.Integer(
+        "Kvartersvärden är beställare",
+        store=False,
+        search="_search_steward_ordered_area_id",
+        help="Ärenden som kvartersvärdsområdets kvartersvärd har beställt.",
     )
     # The stage condition behind one number on the resource group card, e.g.
     # "queue:active" or "ordered:new_info" (maintenance.team._card_bucket_domain).
@@ -240,6 +262,54 @@ class SearchFieldsMixin(models.AbstractModel):
             else Domain(False)
         )
         return ~domain if negate else domain
+
+    @staticmethod
+    def _id_search_values(operator, value):
+        """(ids, negate) for an Integer id search field, or None when the
+        operator is not handled."""
+        if operator in ("=", "in"):
+            negate = False
+        elif operator in ("!=", "not in"):
+            negate = True
+        else:
+            return None
+        if isinstance(value, Collection) and not isinstance(value, str):
+            ids = [int(v) for v in value if v]
+        else:
+            ids = [int(value)] if value else []
+        return ids, negate
+
+    def _search_in_district_of_team_id(self, operator, value):
+        """Requests with the cost center code of the team(s), at any team."""
+        parsed = self._id_search_values(operator, value)
+        if parsed is None:
+            return NotImplemented
+        team_ids, negate = parsed
+        # browse, not search: archived district teams carry the code too.
+        codes = sorted(
+            set(self.env["maintenance.team"].sudo().browse(team_ids).mapped(
+                "cost_center_code"
+            ))
+            - {False}
+        )
+        domain = Domain("cost_center_code", "in", codes) if codes else Domain(False)
+        return ~domain if negate else domain
+
+    def _search_steward_area(self, role, operator, value):
+        parsed = self._id_search_values(operator, value)
+        if parsed is None:
+            return NotImplemented
+        area_ids, negate = parsed
+        service = AreaOverviewService(self.env)
+        areas = self.env["maintenance.kvv.area"].sudo().browse(area_ids).exists()
+        domain = Domain.OR(service.steward_domain(area, role) for area in areas)
+        return ~domain if negate else domain
+
+    def _search_steward_assigned_area_id(self, operator, value):
+        return self._search_steward_area("assigned", operator, value)
+
+    def _search_steward_ordered_area_id(self, operator, value):
+        return self._search_steward_area("ordered", operator, value)
 
     # Search inputs
     search_value = fields.Char("Search", store=True)

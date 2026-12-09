@@ -20,6 +20,7 @@
         "views/mobile_view.xml",
         "views/my_district_views.xml",
         "views/my_kvv_area_views.xml",
+        "views/area_overview_views.xml",
         "views/maintenance_component_wizard_view.xml",
         "views/backfill_wizard_view.xml",
         "views/close_request_decline_wizard_view.xml",

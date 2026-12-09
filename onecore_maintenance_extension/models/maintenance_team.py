@@ -1,6 +1,7 @@
 from collections import defaultdict
 
 from odoo import fields, models
+from odoo.exceptions import UserError
 from odoo.fields import Domain
 
 from .services.ordering_department_service import clean_department
@@ -35,6 +36,21 @@ ORDERED_BUCKETS = {
     "performed": ("maintenance.stage_5",),
     "new_info": None,
 }
+# A kvartersvärd as a person (the area boxes of the overview,
+# AreaOverviewService). "assigned" is what they are Resurs on, "returned" and
+# "performed" what they ordered that came back or was done. The area's Aktiva
+# number is assigned on their Resurs side plus returned on their orderer side.
+STEWARD_BUCKETS = {
+    "assigned": (
+        "maintenance.stage_0",
+        "maintenance.stage_1",
+        "maintenance.stage_3",
+        "maintenance.stage_4",
+    ),
+    "returned": ("onecore_maintenance_extension.stage_atersand",),
+    "performed": ("maintenance.stage_5",),
+    "new_info": None,
+}
 # Förfallna and Meddelande från leverantör are not sets of stages but
 # conditions on the request, so they have no entry in the stage-set bucket
 # dicts above and are handled explicitly, in both blocks.
@@ -47,7 +63,15 @@ CONDITION_BUCKETS = {
     SUPPLIER_MESSAGE_BUCKET: Domain("supplier_message_unread", "=", True)
     & Domain("stage_id.done", "=", False),
 }
-CARD_BLOCKS = {"queue": QUEUE_BUCKETS, "ordered": ORDERED_BUCKETS}
+# The numbers of a district box on the overview that have a list of their own
+# (views/area_overview_views.xml); Väntar på handläggning opens the card's
+# queue list.
+DISTRICT_LIST_BUCKETS = ("active", "new_info", OVERDUE_BUCKET)
+CARD_BLOCKS = {
+    "queue": QUEUE_BUCKETS,
+    "ordered": ORDERED_BUCKETS,
+    "steward": STEWARD_BUCKETS,
+}
 BUCKET_LABELS = {
     "waiting": "Väntar på handläggning",
     "active": "Aktiva",
@@ -305,3 +329,18 @@ class MaintenanceTeam(models.Model):
     def action_open_ordered_requests(self):
         """The requests behind one "Bevakning" number (context: request_bucket)."""
         return self._open_requests("ordered", "Beställda, ")
+
+    def action_open_district_requests(self):
+        """The requests behind one number of the overview's district box
+        (context: request_bucket), on the team's cost center at any team."""
+        self.check_access("read")
+        self.ensure_one()
+        bucket = self.env.context.get("request_bucket")
+        if bucket not in DISTRICT_LIST_BUCKETS:
+            raise UserError(f"Okänd siffra i distriktet: {bucket!r}.")
+        action = self.env["ir.actions.act_window"]._for_xml_id(
+            f"onecore_maintenance_extension.action_district_{bucket}"
+        )
+        title = f"{self.name}: {BUCKET_LABELS[bucket]}"
+        action.update(name=title, display_name=title)
+        return action
