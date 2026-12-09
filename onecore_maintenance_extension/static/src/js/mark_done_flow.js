@@ -119,8 +119,8 @@ export class MarkDoneDialog extends Component {
             //   current: {id, name}, subtypes: [{id, name}]}}, not in the draft
             renewalOptions: {},
             // {componentId: {status: "loading" | "ready" | "error", models:
-            //   [{id, name, manufacturer}], text, searched, searching}}, not in
-            //   the draft
+            //   [{id, name, manufacturer}], text, searched, searching,
+            //   searchedOnce}}, not in the draft
             replacementOptions: {},
             // {componentId: true} where today's outcomes show instead of the actions
             otherOutcome: {},
@@ -255,6 +255,14 @@ export class MarkDoneDialog extends Component {
     }
 
     /**
+     * Whether OneCore already replaced the component: the row keeps Utbytt,
+     * and the server refuses any other outcome.
+     */
+    outcomeFixed(component) {
+        return Boolean(component.replacement_component_id && component.outcome === REPLACED);
+    }
+
+    /**
      * Whether OneCore already made the new component for this row: the stored
      * replacement then stays as it is.
      */
@@ -341,6 +349,9 @@ export class MarkDoneDialog extends Component {
     }
 
     selectOutcome(component, outcome, action = "") {
+        if (this.outcomeFixed(component) && outcome !== REPLACED) {
+            return;
+        }
         let answer = { ...this.answerFor(component), outcome, action };
         if (outcome !== RENEWED) {
             answer = { ...answer, ...NO_RENEWAL };
@@ -448,6 +459,8 @@ export class MarkDoneDialog extends Component {
             text,
             searched: "",
             searching: false,
+            // A search has answered: "Fortsätt utan modell" stays offered
+            searchedOnce: Boolean(current?.searchedOnce),
         };
         const searchText = text.trim().length >= MODEL_SEARCH_MIN ? text.trim() : "";
         const result = await this.fetchModels(component, searchText);
@@ -462,6 +475,9 @@ export class MarkDoneDialog extends Component {
         options.status = "ready";
         options.models = result.models;
         options.searched = searchText;
+        if (searchText) {
+            options.searchedOnce = true;
+        }
         // Typed while it loaded
         if (options.text !== text) {
             this.setModelSearch(component, options.text);
@@ -529,6 +545,7 @@ export class MarkDoneDialog extends Component {
         }
         options.models = result.models;
         options.searched = searchText;
+        options.searchedOnce = true;
     }
 
     retryReplacementOptions(component) {
@@ -695,7 +712,8 @@ export class MarkDoneDialog extends Component {
             return null;
         }
         const offered = component.outcomes.some(([key]) => key === saved.outcome);
-        const outcome = offered ? saved.outcome : false;
+        // A row OneCore has replaced stays Utbytt
+        const outcome = this.outcomeFixed(component) ? REPLACED : offered ? saved.outcome : false;
         // Kept while OneCore offers it with the same outcome, or cannot be read
         const action =
             outcome &&

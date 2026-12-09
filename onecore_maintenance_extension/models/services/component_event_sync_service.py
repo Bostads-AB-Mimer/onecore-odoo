@@ -181,7 +181,7 @@ class ComponentEventSyncService:
                 self._replacement_payload(component, payload),
                 work_order,
                 self._core_replace,
-                _replacement_result,
+                lambda body: _replacement_result(body, component, work_order),
             )
         else:
             values, status = self._send(component, payload, work_order)
@@ -264,8 +264,8 @@ class ComponentEventSyncService:
     def _send(self, component, payload, work_order, post=None, result_of=None):
         """POST the event, the renewal for Förnyad or the replacement for
         Utbytt. result_of(body) gives the values to store from core's answer,
-        or None when it lacks them. Returns (values to store, status for the
-        log)."""
+        with a sync_state when the answer isn't taken as synced, or None when
+        it lacks them. Returns (values to store, status for the log)."""
         post = post or self._core_create_event
         result_of = result_of or _event_result
         try:
@@ -281,10 +281,8 @@ class ComponentEventSyncService:
         if status_code in (200, 201):
             result = result_of(body)
             if result:
-                return {
-                    "sync_state": "synced",
-                    **result,
-                }, f"synced (HTTP {status_code})"
+                values = {"sync_state": "synced", **result}
+                return values, f"{values['sync_state']} (HTTP {status_code})"
             return {
                 "sync_state": "failed",
                 "sync_error": (
@@ -383,9 +381,11 @@ def _renewal_result(body):
     return _event_result({"content": content.get("event")})
 
 
-def _replacement_result(body):
+def _replacement_result(body, row, work_order):
     """The values to store from a replacement answer: the REPLACED event's
-    id and the new component's id, or None when either is missing."""
+    id and the new component's id, or None when either is missing. A new
+    component of another model than the row asks for (a replacement core
+    made earlier for the same ärende) is not ours: rejected."""
     content = body.get("content") if isinstance(body, dict) else None
     if not isinstance(content, dict):
         return None
@@ -396,6 +396,17 @@ def _replacement_result(body):
     component_id = component.get("id") if isinstance(component, dict) else None
     if not event_id or not component_id or not isinstance(component_id, str):
         return None
+    model_id = component.get("modelId")
+    wanted = row.replacement_model_id or ""
+    if isinstance(model_id, str) and model_id.casefold() != wanted.casefold():
+        return {
+            "sync_state": "rejected",
+            "sync_error": (
+                f"{work_order}: OneCore har redan bytt {row._summary_name()} mot "
+                f"en komponent av modellen {model_id}, inte modellen {wanted} som "
+                "är angiven i ärendet. Kontakta en administratör."
+            ),
+        }
     return {"core_event_id": event_id, "replacement_component_id": component_id}
 
 

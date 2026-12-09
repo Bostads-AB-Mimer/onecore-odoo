@@ -1884,6 +1884,28 @@ class TestRegisterReplacement(ComponentActionsCase):
         self.assertEqual(component.replacement_component_id, "c-new")
         self.assertEqual(component.sync_state, "synced")
 
+    def test_a_replacement_already_in_onecore_cannot_get_another_outcome(self):
+        request = self._request(_kyl_vals())
+        component = request.component_ids
+        self._register(request, self._replaced(request, _replacement()))
+        # As the sync cron stores core's answer
+        component.write({"sync_state": "synced", "replacement_component_id": "c-new"})
+        self._move(request, "maintenance.stage_3")
+        stage_before = request.stage_id
+
+        with self.assertRaises(UserError) as refused:
+            self._register(request, self._replaced(request, None, "REPAIRED"))
+
+        self.assertIn(f"od-{request.id}", refused.exception.args[0])
+        self.assertIn("Kyl (Kök)", refused.exception.args[0])
+        self.assertIn("OneCore", refused.exception.args[0])
+        self.env.invalidate_all()
+        self.assertEqual(request.stage_id, stage_before)
+        self.assertEqual(component.outcome, "REPLACED")
+        self.assertEqual(component.replacement_model_id, MODEL_BOSCH)
+        self.assertEqual(component.replacement_component_id, "c-new")
+        self.assertEqual(component.sync_state, "synced")
+
     def test_contractor_registers_a_replacement(self):
         contractor = create_external_contractor_user(self.env)
         team = create_maintenance_team(self.env, member_ids=[Command.link(contractor.id)])

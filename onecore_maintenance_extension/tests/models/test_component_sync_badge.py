@@ -118,7 +118,11 @@ class TestComponentSyncPending(TransactionCase):
 
     def test_a_synced_replacement_with_a_new_model_shows_no_badge(self):
         row = self._row(
-            "synced", outcome="REPLACED", replacement_model_id=MODEL_ID
+            "synced",
+            outcome="REPLACED",
+            replacement_model_id=MODEL_ID,
+            replacement_model_name="Bosch SMS4",
+            replacement_installation_date="2026-12-08",
         )
         _age(self.env, row, PAST_GRACE)
 

@@ -4,9 +4,8 @@ import logging
 import json
 import re
 import time
-from datetime import date, datetime
+from datetime import date
 
-import pytz
 import requests
 
 from markupsafe import Markup
@@ -60,9 +59,8 @@ RENEWAL_OPTIONS_TIMEOUT = (2, 5)
 ACTION_OPTIONS_TIMEOUT = (2, 3)
 REPLACEMENT_OPTIONS_TIMEOUT = (2, 5)
 REPLACEMENT_MODEL_LIMIT = 10
-# The Ny komponent step's installation date, and the day it can't be after
+# The Ny komponent step's installation date
 REPLACEMENT_DATE_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}")
-REPLACEMENT_TZ = pytz.timezone("Europe/Stockholm")
 
 # Per-worker cache so the pest control badge doesn't trigger a OneCore call on
 # every form read (web_save re-reads included). Worst-case staleness = TTL.
@@ -1614,20 +1612,8 @@ class OneCoreMaintenanceRequest(
             value = replacement.get(key)
             return (value.strip() if isinstance(value, str) else "") or False
 
-        name = component._summary_name()
         model_id = text("model_id")
-        model_name = text("model_name")
-        if model_id:
-            try:
-                uuid.UUID(model_id)
-            except ValueError:
-                model_id = None
-            if not model_id or not model_name:
-                raise UserError(
-                    f"Modellen för {name} kunde inte läsas. Välj modellen igen."
-                )
-        else:
-            model_name = False
+        model_name = text("model_name") if model_id else False
         installation_date = text("installation_date")
         if installation_date:
             try:
@@ -1636,19 +1622,12 @@ class OneCoreMaintenanceRequest(
                 installation_date = date.fromisoformat(installation_date)
             except ValueError:
                 raise UserError(
-                    f"Installationsdatumet för {name} kunde inte läsas. Ange det "
-                    "som ÅÅÅÅ-MM-DD."
+                    f"Installationsdatumet för {component._summary_name()} kunde inte "
+                    "läsas. Ange det som ÅÅÅÅ-MM-DD."
                 ) from None
-            if installation_date > datetime.now(REPLACEMENT_TZ).date():
-                raise UserError(
-                    f"Installationsdatumet för {name} kan inte vara senare än i "
-                    "dag. Ange dagen den nya komponenten installerades."
-                )
-        elif model_id:
-            raise UserError(
-                f"Installationsdatum saknas för {name}. Ange dagen den nya "
-                "komponenten installerades."
-            )
+        error = component._replacement_error(model_id, model_name, installation_date)
+        if error:
+            raise UserError(error)
         return model_id, model_name, text("serial_number"), installation_date
 
     def get_replacement_options(self, component_row_id, search_text=""):

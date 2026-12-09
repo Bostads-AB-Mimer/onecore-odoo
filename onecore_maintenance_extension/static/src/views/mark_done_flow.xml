@@ -38,8 +38,21 @@
                         <span class="fw-bold">Felanmält:</span> <t t-esc="component.note" />
                     </div>
 
+                    <!-- OneCore has replaced the component: Utbytt, no other choice -->
+                    <t t-if="outcomeFixed(component)">
+                        <div class="alert alert-info mt-3 mb-2" role="status">
+                            Komponenten är redan utbytt i OneCore. Utfallet kan inte ändras.
+                        </div>
+                        <div class="d-grid mb-3">
+                            <div class="btn btn-lg btn-primary mimer-mark-done-outcome mimer-mark-done-outcome-fixed"
+                                aria-disabled="true">
+                                <i class="fa fa-lock me-2" />
+                                <t t-esc="outcomeLabel(component)" />
+                            </div>
+                        </div>
+                    </t>
                     <!-- The actions OneCore offers, each with the outcome it gives -->
-                    <t t-if="showsActions(component)">
+                    <t t-elif="showsActions(component)">
                         <div class="d-grid gap-2 mt-3 mb-2" role="group" aria-label="Åtgärd">
                             <t t-foreach="component.actions" t-as="action" t-key="action[0]">
                                 <t t-set="chosen" t-value="answer.action === action[0]" />
@@ -185,7 +198,7 @@
                 <t t-elif="current.kind === 'replacement'">
                     <t t-set="component" t-value="current.component" />
                     <t t-set="answer" t-value="answerFor(component)" />
-                    <t t-set="options" t-value="state.replacementOptions[component.id] or {status: 'loading', models: [], text: '', searched: '', searching: false}" />
+                    <t t-set="options" t-value="state.replacementOptions[component.id] or {status: 'loading', models: [], text: '', searched: '', searching: false, searchedOnce: false}" />
                     <div class="mb-3">
                         <div class="small text-muted mb-1">
                             Komponent <t t-esc="current.position + 1" /> av <t t-esc="props.components.length" />
@@ -277,7 +290,7 @@
                                 </t>
                             </div>
                         </t>
-                        <div t-if="options.status === 'error' or answer.withoutModel or (options.status === 'ready' and !options.searching and options.searched and !options.models.length)"
+                        <div t-if="options.status === 'error' or answer.withoutModel or (options.status === 'ready' and options.searchedOnce)"
                             class="d-grid mt-2">
                             <button type="button" class="btn btn-lg mimer-mark-done-outcome"
                                 t-att-class="answer.withoutModel ? 'btn-primary' : 'btn-outline-primary'"

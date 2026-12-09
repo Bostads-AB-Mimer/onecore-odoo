@@ -1,5 +1,10 @@
+import uuid
+from datetime import datetime
+
+import pytz
+
 from odoo import _, api, fields, models
-from odoo.exceptions import AccessError, ValidationError
+from odoo.exceptions import AccessError, UserError, ValidationError
 
 from .services import ComponentEventSyncService, ExternalContractorService
 
@@ -31,6 +36,8 @@ REPLACEMENT_FIELDS = (
     "replacement_serial_number",
     "replacement_installation_date",
 )
+# The day a new component's installation date can't be after
+REPLACEMENT_TZ = pytz.timezone("Europe/Stockholm")
 SYNC_CRON = "onecore_maintenance_extension.ir_cron_sync_component_events"
 # Set by the server: write() drops a non-superuser's values, create()
 # overwrites them after the rows exist
@@ -132,6 +139,69 @@ class MaintenanceRequestComponent(models.Model):
             ):
                 raise ValidationError(
                     _("Utfallet går inte att välja för %s.", component._summary_name())
+                )
+
+    @api.constrains(*REPLACEMENT_FIELDS)
+    def _check_replacement(self):
+        for component in self:
+            error = component._replacement_error(
+                component.replacement_model_id,
+                component.replacement_model_name,
+                component.replacement_installation_date,
+            )
+            if error:
+                raise ValidationError(error)
+
+    def _replacement_error(self, model_id, model_name, installation_date):
+        """Why a new component with these details can't be stored, or None:
+        the model id must be a UUID, a model needs its name and installation
+        date, and the date can't be after today in Sweden.
+
+        :param installation_date: a date or False
+        """
+        self.ensure_one()
+        name = self._summary_name()
+        if model_id:
+            try:
+                uuid.UUID(model_id)
+            except ValueError:
+                model_id = None
+            if not model_id or not model_name:
+                return f"Modellen för {name} kunde inte läsas. Välj modellen igen."
+        if installation_date and installation_date > datetime.now(REPLACEMENT_TZ).date():
+            return (
+                f"Installationsdatumet för {name} kan inte vara senare än i dag. Ange "
+                "dagen den nya komponenten installerades."
+            )
+        if model_id and not installation_date:
+            return (
+                f"Installationsdatum saknas för {name}. Ange dagen den nya "
+                "komponenten installerades."
+            )
+        return None
+
+    def _check_replacement_kept(self, vals):
+        """Refuse vals that would take Utbytt or the new component's details
+        from a row OneCore has already replaced. A value written unchanged
+        passes."""
+        if "outcome" not in vals and not any(field in vals for field in REPLACEMENT_FIELDS):
+            return
+        for component in self.filtered("replacement_component_id"):
+            leaves = (
+                component.outcome == "REPLACED"
+                and "outcome" in vals
+                and (vals["outcome"] or False) != "REPLACED"
+            )
+            if leaves or any(
+                field in vals
+                and (component[field] or False) != component._comparable(field, vals[field])
+                for field in REPLACEMENT_FIELDS
+            ):
+                raise UserError(
+                    f"{ComponentEventSyncService._work_order(component)}: "
+                    f"{component._summary_name()} är redan utbytt i OneCore. Utfallet "
+                    "och den nya komponenten kan inte ändras. Kontakta en "
+                    "administratör om bytet är fel."
                 )
 
     def _outcome_options(self):
@@ -321,6 +391,7 @@ class MaintenanceRequestComponent(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
+        vals_list = [self._stripped_replacement(vals) for vals in vals_list]
         records = super().create(vals_list)
         # After create: the ärende may come from a context default, not vals.
         # For the same reason the stamps and the queue overwrite the
@@ -337,6 +408,8 @@ class MaintenanceRequestComponent(models.Model):
         return records
 
     def write(self, vals):
+        vals = self._stripped_replacement(vals)
+        self._check_replacement_kept(vals)
         if "outcome" in vals and "outcome_action" not in vals:
             moved = self.filtered(
                 lambda c: c.outcome_action
@@ -368,6 +441,21 @@ class MaintenanceRequestComponent(models.Model):
         if old_event_types is not None:
             self._queue_events(old_event_types)
         return result
+
+    @staticmethod
+    def _stripped_replacement(vals):
+        """vals with the new component's texts stripped, False when blank."""
+        texts = ("replacement_model_id", "replacement_model_name", "replacement_serial_number")
+        if not any(isinstance(vals.get(field), str) for field in texts):
+            return vals
+        return {
+            **vals,
+            **{
+                field: vals[field].strip() or False
+                for field in texts
+                if isinstance(vals.get(field), str)
+            },
+        }
 
     @staticmethod
     def _without_server_set(vals):

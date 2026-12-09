@@ -57,3 +57,12 @@
         overflow-wrap: anywhere;
     }
 }
+
+// The outcome of a component OneCore has replaced: shown, not a choice
+.mimer-mark-done-outcome-fixed {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: default;
+    pointer-events: none;
+}
