@@ -86,7 +86,16 @@ patch(StatusBarField.prototype, {
       if (!confirmed) {
         return;
       }
-      return super.selectItem(item);
+      await super.selectItem(item);
+      // An external contractor loses the returned request at commit, so
+      // they go back to the previous screen once the return is saved.
+      if (
+        this.userIsExternalContractor &&
+        record.data.stage_id?.id === item.value
+      ) {
+        await this.goBackAfterReturn();
+      }
+      return;
     }
 
     if (!goingToUtford) {
@@ -142,5 +151,16 @@ patch(StatusBarField.prototype, {
     //     this.uiService
     //   );
     // }
+  },
+
+  async goBackAfterReturn() {
+    if (this.env.config?.historyBack) {
+      return this.env.config.historyBack();
+    }
+    try {
+      await this.actionService.restore();
+    } catch {
+      // No previous screen to go back to: stay on the form.
+    }
   },
 });
