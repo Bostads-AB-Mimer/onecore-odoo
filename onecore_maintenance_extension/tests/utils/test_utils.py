@@ -661,3 +661,20 @@ def create_component_line(env, wizard_id, **kwargs):
     }
     defaults.update(kwargs)
     return env['maintenance.component.line'].create(defaults)
+
+
+def column_collation(cr, table, column):
+    """Return the name of the collation PostgreSQL has on a column."""
+    cr.execute(
+        """
+        SELECT c.collname
+          FROM pg_attribute a
+          JOIN pg_collation c ON c.oid = a.attcollation
+         WHERE a.attrelid = to_regclass(%s)
+           AND a.attname = %s
+           AND NOT a.attisdropped
+        """,
+        (table, column),
+    )
+    row = cr.fetchone()
+    return row and row[0]

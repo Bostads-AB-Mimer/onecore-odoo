@@ -158,3 +158,8 @@ SERVER_SET_SUPPLIER_FIELDS = (
 # Context key on the resource group card's actions: their grouped views open
 # every group on the page (maintenance.request._open_groups).
 OPEN_ALL_GROUPS_CONTEXT_KEY = "onecore_open_all_groups"
+
+# The collation of maintenance_request.address: Swedish letter order, with
+# digit runs compared as numbers (maintenance.request.init).
+ADDRESS_COLLATION = "sv_natural"
+ADDRESS_COLLATION_ICU_LOCALE = "sv-u-kn-true"
