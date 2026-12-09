@@ -27,4 +27,5 @@ class MaintenanceRequestCancelWizard(models.TransientModel):
         # The dialog's default_request_id must not leak into the writes.
         request = self.request_id.with_context(clean_context(self.env.context))
         CancellationService(request.env).cancel(request, self.reason)
-        return {"type": "ir.actions.act_window_close"}
+        # Closes the dialog and reloads the form and its chatter underneath.
+        return {"type": "ir.actions.client", "tag": "soft_reload"}

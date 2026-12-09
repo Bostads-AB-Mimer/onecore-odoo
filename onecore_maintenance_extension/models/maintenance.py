@@ -135,7 +135,9 @@ class OneCoreMaintenanceRequest(
     )
     # Set when Makulera hid the ärende on Mina sidor, so Återöppna shows it
     # again only then. Cleared when a user changes hidden_from_my_pages.
-    cancel_hid_from_my_pages = fields.Boolean(copy=False)
+    cancel_hid_from_my_pages = fields.Boolean(
+        string="Dold på Mina sidor av makulering", copy=False
+    )
     can_cancel = fields.Boolean(compute="_compute_can_cancel")
 
     has_loan_product = fields.Boolean(
@@ -1099,7 +1101,7 @@ class OneCoreMaintenanceRequest(
         """Återöppna: reopen a cancelled ärende in the stage it had."""
         self.check_access("write")
         CancellationService(self.env).reopen(self)
-        return True
+        return {"type": "ir.actions.client", "tag": "soft_reload"}
 
     def archive_equipment_request(self):
         """Stock's Cancel, replaced by Makulera, which asks for a reason."""
