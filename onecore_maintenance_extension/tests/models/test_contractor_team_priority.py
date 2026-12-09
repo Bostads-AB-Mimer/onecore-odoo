@@ -175,10 +175,17 @@ class TestContractorTeamPriorityWrite(ContractorTeamPriorityFixture, Transaction
 
     def test_assign_district_team_reports_a_missing_priority(self):
         self.contractor_team.cost_center_code = "61999"
-        request = self._request(self.internal_team, cost_center_code="61999")
+        request = self._request(self.internal_team)
+        self.assertFalse(request.cost_center_code)
         service = mas_module.ManagementAreaService(self.user_env)
 
-        result = service.assign_team(request.with_user(self.handlaggare))
+        def fetch_district(target, force=False):
+            target.sudo().write({"cost_center_code": "61999"})
+
+        with patch.object(
+            mas_module.ManagementAreaService, "populate", side_effect=fetch_district
+        ):
+            result = service.assign_team(request.with_user(self.handlaggare))
 
         self.assertEqual(
             result["error"], send_message(request.id, CONTRACTOR_TEAM_NAME)
