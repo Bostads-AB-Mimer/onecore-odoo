@@ -325,7 +325,8 @@ class TestComponentEventQueue(ComponentEventCase):
         self.assertEqual(fridge.replacement_model_id, MODEL_ID)
         self.assertEqual(fridge.sync_state, "pending")
         self.assertEqual(floor.sync_state, "pending")
-        self.assertGreater(self._triggers(), triggers_before)
+        # One trigger per outcome group written: Frys and golv
+        self.assertEqual(self._triggers(), triggers_before + 2)
         self.assertFalse(self._replace_calls())
 
     def test_replaced_without_a_model_is_not_queued(self):
