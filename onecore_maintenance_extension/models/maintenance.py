@@ -29,6 +29,7 @@ from .services import (
     OneCoreFlagSyncService,
     OrderingDepartmentService,
     CancellationService,
+    HomeActionService,
 )
 from .constants import (
     SORTED_SPACES,
@@ -2796,9 +2797,13 @@ class OneCoreMaintenanceRequest(
     def _cron_sync_kvv_areas(self):
         """Scheduled action (nightly): refresh the kvartersvärds- and
         distriktschefsmasters so both follow OneCore without any HTTP on the
-        read path. One call for all 33 areas plus one tree per district."""
+        read path. One call for all 33 areas plus one tree per district.
+        Then gives kvartersvärdar and distriktschefer without a start page
+        theirs, from the stored rows even when OneCore could not be asked."""
         service = ManagementAreaService(self.env)
-        return service.sync_kvv_areas() + service.sync_cost_centers()
+        synced = service.sync_kvv_areas() + service.sync_cost_centers()
+        HomeActionService(self.env).apply_all()
+        return synced
 
     @api.model
     def _cron_backfill_management_area(self, limit=5000):

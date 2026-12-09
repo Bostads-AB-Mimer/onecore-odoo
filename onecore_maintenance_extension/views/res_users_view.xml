@@ -14,4 +14,19 @@
             </xpath>
         </field>
     </record>
+
+    <!-- Menyanpassning (action_id, added by onecore_base_extension) offers
+         only the four start pages that work. A value outside the list that a
+         user already has stays on the user. -->
+    <record id="view_users_form_home_action_domain" model="ir.ui.view">
+        <field name="name">res.users.form.home.action.domain</field>
+        <field name="model">res.users</field>
+        <field name="inherit_id" ref="base.view_users_form" />
+        <field name="priority">20</field>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='action_id']" position="attributes">
+                <attribute name="domain">[('id', 'in', [%(maintenance.hr_equipment_request_action)d, %(maintenance.maintenance_dashboard_action)d, %(onecore_maintenance_extension.action_my_district_requests)d, %(onecore_maintenance_extension.action_my_kvv_area_requests)d])]</attribute>
+            </xpath>
+        </field>
+    </record>
 </odoo>

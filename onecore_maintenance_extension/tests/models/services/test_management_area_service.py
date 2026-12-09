@@ -764,6 +764,83 @@ class TestManagementAreaService(ManagementAreaTestMixin, TransactionCase):
         self.assertEqual(self._sync_cost_centers_with(trees), 1)
         self.assertEqual(vast.lead_name, "Ny Chef")
 
+    @staticmethod
+    def _cost_center_trees_with_keycloak_ids():
+        return [
+            {
+                "code": "61140",
+                "name": "Distrikt Väst",
+                "lead": {"id": "kc-lead", "firstName": "Mats",
+                         "lastName": "Hedlund", "email": "mats@mimer.nu"},
+                "deputy": {"id": "kc-dep", "firstName": "Conny",
+                           "lastName": "Larsson"},
+            },
+            {
+                "code": "61150",
+                "name": "Mimer Student",
+                "lead": {"id": "kc-student", "firstName": "Lo",
+                         "lastName": "Student"},
+                "deputy": None,
+            },
+        ]
+
+    def _cost_center(self, code):
+        return self.env["maintenance.cost.center"].search([("code", "=", code)])
+
+    def test_sync_cost_centers_stores_lead_and_deputy_keycloak_ids(self):
+        self._configure_onecore()
+
+        self.assertEqual(
+            self._sync_cost_centers_with(self._cost_center_trees_with_keycloak_ids()),
+            2,
+        )
+
+        vast = self._cost_center("61140")
+        self.assertEqual(vast.lead_keycloak_id, "kc-lead")
+        self.assertEqual(vast.deputy_keycloak_id, "kc-dep")
+        student = self._cost_center("61150")
+        self.assertEqual(student.lead_keycloak_id, "kc-student")
+        self.assertIs(student.deputy_keycloak_id, False)
+
+    def test_sync_cost_centers_rewrites_only_a_changed_keycloak_id(self):
+        self._configure_onecore()
+        trees = self._cost_center_trees_with_keycloak_ids()
+        self._sync_cost_centers_with(trees)
+
+        self.assertEqual(self._sync_cost_centers_with(trees), 0)
+
+        # Same name, another Keycloak account: only the id changed
+        trees[0]["lead"] = dict(trees[0]["lead"], id="kc-lead-2")
+        self.assertEqual(self._sync_cost_centers_with(trees), 1)
+        self.assertEqual(self._cost_center("61140").lead_keycloak_id, "kc-lead-2")
+        self.assertEqual(self._cost_center("61150").lead_keycloak_id, "kc-student")
+
+    def test_sync_cost_centers_fills_the_ids_on_rows_synced_without_them(self):
+        """Rows from before the ids were stored carry names only; the next
+        sync must write the ids even though nothing else changed."""
+        self._configure_onecore()
+        trees = self._cost_center_trees_with_keycloak_ids()
+        no_ids = [
+            dict(
+                tree,
+                lead={k: v for k, v in (tree["lead"] or {}).items() if k != "id"},
+                deputy=(
+                    {k: v for k, v in tree["deputy"].items() if k != "id"}
+                    if tree["deputy"]
+                    else None
+                ),
+            )
+            for tree in trees
+        ]
+        self._sync_cost_centers_with(no_ids)
+        self.assertIs(self._cost_center("61140").lead_keycloak_id, False)
+
+        self.assertEqual(self._sync_cost_centers_with(trees), 2)
+
+        vast = self._cost_center("61140")
+        self.assertEqual(vast.lead_keycloak_id, "kc-lead")
+        self.assertEqual(vast.deputy_keycloak_id, "kc-dep")
+
     def test_sync_cost_centers_skips_when_not_configured(self):
         with patch(CORE_API_PATH) as MockApi:
             self.assertEqual(self.service.sync_cost_centers(), 0)
