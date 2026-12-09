@@ -11,9 +11,9 @@ One override, three jobs, in this order:
    that already carry the subject as ``oauth_uid``; an employee who has never
    logged in via Keycloak is re-linked (existing account) or created (new
    employee) here instead of being turned away.
-2. MIM-2011 — copy the AD department claim onto that user. Last on purpose,
-   so a user created or re-linked a moment ago gets their department in the
-   very same login.
+2. MIM-2011 — copy the AD department claim onto that user. After the
+   login lookup on purpose, so a user created or re-linked a moment ago gets
+   their department in the very same login.
 3. ``_after_keycloak_signin`` — a cooperative no-op that other modules fill
    in (the start page in onecore_maintenance_extension). Runs last, in a
    savepoint, and never blocks the login.
