@@ -1,6 +1,7 @@
 /** @odoo-module **/
 
 import { Composer } from "@mail/core/common/composer";
+import { composerActionsRegistry } from "@mail/core/common/composer_actions";
 import { Message } from "@mail/core/common/message";
 import { Message as MessageModel } from "@mail/core/common/message_model";
 import { Follower } from "@mail/core/web/follower";
@@ -105,3 +106,10 @@ patch(FollowerList.prototype, {
         return !isExternalContractor(this.env);
     },
 });
+
+// The full composer shows recipients' emails (@-mentions, recipient tags), so
+// external contractors don't get the "Open Full Composer" action.
+const fullComposerAction = composerActionsRegistry.get("open-full-composer");
+const fullComposerCondition = fullComposerAction.condition;
+fullComposerAction.condition = (component) =>
+    !isExternalContractor(component.owner.env) && fullComposerCondition(component);
