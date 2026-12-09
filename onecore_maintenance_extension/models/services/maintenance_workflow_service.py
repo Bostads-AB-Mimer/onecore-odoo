@@ -291,21 +291,28 @@ class MaintenanceStageManager:
         raise exceptions.UserError(message)
 
     def validate_team_priority_on_copy(self, requests, default=None):
-        """Refuse to duplicate an ärende without a priority onto a
-        contractor's resursgrupp, naming the source. ``default`` may
-        override the copy's team and priority."""
+        """Refuse to duplicate an ärende onto a contractor's resursgrupp when
+        the copy would get no priority, naming the source. The copy is judged
+        as create() will see it: not makulerad, in no stage yet, with the
+        source's priority or ``default``'s, else its category's default."""
         if self.env.is_superuser():
             return
         default = default or {}
-        team_override = default.get("maintenance_team_id")
         Team = self.env["maintenance.team"]
+        Category = self.env["maintenance.request.category"]
+
+        def override(field, model):
+            value = default.get(field)
+            if isinstance(value, int) and not isinstance(value, bool):
+                return model.browse(value)
+            return None
+
+        team_override = override("maintenance_team_id", Team)
+        category_override = override("maintenance_request_category_id", Category)
         teams = {
-            request.id: (
-                Team.browse(team_override)
-                if isinstance(team_override, int)
-                and not isinstance(team_override, bool)
-                else request.maintenance_team_id
-            )
+            request.id: team_override
+            if team_override is not None
+            else request.maintenance_team_id
             for request in requests
         }
         contractor_teams = ExternalContractorService(self.env).contractor_teams(
@@ -313,11 +320,23 @@ class MaintenanceStageManager:
         )
         if not contractor_teams:
             return
+        new_request = self.env["maintenance.request"]
+        no_stage = self.env["maintenance.stage"]
         for request in requests:
             priority = default.get("priority_expanded", request.priority_expanded)
+            if not priority and "priority_expanded" not in default:
+                category = (
+                    category_override
+                    if category_override is not None
+                    else request.maintenance_request_category_id
+                )
+                if category:
+                    priority = category._default_priority_vals().get(
+                        "priority_expanded"
+                    )
             team = teams[request.id]
             if not priority and self.needs_team_priority(
-                request, team, Team, False, self.env["maintenance.stage"], contractor_teams
+                new_request, team, Team, False, no_stage, contractor_teams
             ):
                 raise exceptions.UserError(
                     _(

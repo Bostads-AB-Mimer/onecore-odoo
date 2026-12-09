@@ -486,6 +486,29 @@ class TestContractorTeamPriorityCreate(ContractorTeamPriorityFixture, Transactio
             f"od-{source.id} innan du duplicerar det till {CONTRACTOR_TEAM_NAME}.",
         )
 
+    def test_copy_without_priority_gets_the_category_default(self):
+        source = self._request(self.contractor_team)
+        source.sudo().write({"maintenance_request_category_id": self.cat_7.id})
+        self.assertIs(source.priority_expanded, False)
+
+        copy = source.with_user(self.handlaggare).copy()
+
+        self.assertEqual(copy.maintenance_team_id, self.contractor_team)
+        self.assertEqual(copy.priority_expanded, "7")
+
+    def test_copy_of_makulerat_request_without_priority_names_the_source(self):
+        source = self._request(self.contractor_team)
+        source.sudo().write({"archive": True})
+
+        with self.assertRaises(UserError) as caught:
+            source.with_user(self.handlaggare).copy()
+
+        self.assertEqual(
+            str(caught.exception),
+            f"Ärendet od-{source.id} saknar prioritet. Sätt prioritet på "
+            f"od-{source.id} innan du duplicerar det till {CONTRACTOR_TEAM_NAME}.",
+        )
+
     def test_onecore_create_on_contractor_team_without_priority_is_refused(self):
         vals = self._besiktning_vals(self.contractor_team)
         vals["priority_expanded"] = False
