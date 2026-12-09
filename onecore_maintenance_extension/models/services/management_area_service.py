@@ -13,7 +13,7 @@ tell which side of a split property an errand is on. Single requests ask
 GET /kvv-areas/resolve; the backfill cron walks the object-level district
 trees (GET /property-tree) once and resolves every request from them.
 
-Write path only: create(), the button and the backfill cron. Never on read
+Write path only: create(), the buttons and the backfill cron. Never on read
 (MIM-1869 removed sync HTTP from the maintenance.request read path).
 """
 
@@ -22,6 +22,7 @@ import time
 from datetime import timedelta
 
 from odoo import fields
+from odoo.exceptions import UserError
 
 _logger = logging.getLogger(__name__)
 
@@ -53,6 +54,11 @@ RENTAL_OBJECT_TYPES = frozenset({"residence", "parkingSpace", "facility", "other
 # district groups are activated. A rollout switch, not a permission: the
 # action itself does not check it.
 ASSIGN_DISTRICT_TEAM_PARAM = "onecore_maintenance_extension.assign_district_team_enabled"
+
+# The same kind of rollout switch for "Tilldela kvartersvärd".
+ASSIGN_KVV_RESPONSIBLE_PARAM = (
+    "onecore_maintenance_extension.assign_kvv_responsible_enabled"
+)
 
 
 class ManagementAreaService:
@@ -266,13 +272,15 @@ class ManagementAreaService:
     # ------------------------------------------------------------------
     # Team pairing — "Tilldela resursgrupp"
     # ------------------------------------------------------------------
+    def _param_enabled(self, key):
+        """Whether the system parameter ``key`` is switched on."""
+        # sudo: only administrators may read system parameters.
+        value = self.env["ir.config_parameter"].sudo().get_param(key)
+        return str(value or "").strip().lower() in ("1", "true")
+
     def assign_team_enabled(self):
         """Whether the form shows "Tilldela resursgrupp" (ASSIGN_DISTRICT_TEAM_PARAM)."""
-        # sudo: only administrators may read system parameters.
-        value = (
-            self.env["ir.config_parameter"].sudo().get_param(ASSIGN_DISTRICT_TEAM_PARAM)
-        )
-        return str(value or "").strip().lower() in ("1", "true")
+        return self._param_enabled(ASSIGN_DISTRICT_TEAM_PARAM)
 
     def find_team_for_cost_center(self, cost_center_code):
         """Active team whose cost_center_code matches (never by name)."""
@@ -337,6 +345,99 @@ class ManagementAreaService:
             vals["user_id"] = False
         request.write(vals)
         return {"team": team, "changed": True, "error": None}
+
+    # ------------------------------------------------------------------
+    # Resource assignment — "Tilldela kvartersvärd"
+    # ------------------------------------------------------------------
+    def assign_kvv_responsible_enabled(self):
+        """Whether the form shows "Tilldela kvartersvärd"
+        (ASSIGN_KVV_RESPONSIBLE_PARAM)."""
+        return self._param_enabled(ASSIGN_KVV_RESPONSIBLE_PARAM)
+
+    def assign_kvv_responsible(self, request):
+        """Set the kvartersvärd of the request's kvv area as Resurs.
+
+        Returns ``{"user", "changed", "error", "level"}``. As in assign_team(),
+        problems are reported instead of raised, so a kvv area fetched on the
+        way is kept.
+        """
+        request.ensure_one()
+        no_user = self.env["res.users"]
+
+        def refuse(error, level="warning"):
+            return {"user": no_user, "changed": False, "error": error, "level": level}
+
+        reference = f"od-{request.id}"
+        if request.archive or request.stage_id.done:
+            return refuse(
+                f"{reference} är avbrutet eller avslutat och kan inte tilldelas "
+                "en kvartersvärd."
+            )
+        if request.user_id:
+            return refuse(
+                f"Ärendet har redan resursen {request.user_id.name}.", "info"
+            )
+        team = request.maintenance_team_id
+        if not team.cost_center_code:
+            return refuse(
+                f"{reference} ligger inte på en distriktsgrupp. Byt till "
+                "distriktets resursgrupp först."
+            )
+        if not request.priority_expanded:
+            return refuse(f"Ange Prioritet på {reference} först.")
+
+        if not request.kvv_area_code:
+            self.populate(request, force=True)
+        if not request.kvv_area_code:
+            return refuse(
+                f"{reference} saknar kvartersvärdsområde och det kunde inte slås "
+                "upp i OneCore. Välj resurs manuellt."
+            )
+
+        area = (
+            self.env["maintenance.kvv.area"]
+            .sudo()
+            .search([("code", "=", request.kvv_area_code)], limit=1)
+        )
+        if not area:
+            return refuse(
+                f"Kvartersvärdsområdet för {reference} är inte synkat från "
+                "OneCore ännu. Försök igen senare eller välj resurs manuellt."
+            )
+        if not area.responsible_keycloak_id:
+            return refuse(
+                f"Kvartersvärdsområdet för {reference} har ingen kvartersvärd i "
+                "OneCore. Välj resurs manuellt."
+            )
+
+        users = no_user.sudo().search(
+            [
+                ("oauth_uid", "=", area.responsible_keycloak_id),
+                ("active", "=", True),
+            ],
+            order="id",
+        )
+        if not users:
+            return refuse(
+                f"{area.responsible_name or 'Kvartersvärden'} har ingen aktiv "
+                f"användare i Odoo och kan inte tilldelas {reference}. Personen "
+                "måste logga in i Odoo en gång."
+            )
+        user = users.filtered(lambda u: u in team.member_ids)[:1]
+        if not user:
+            return refuse(
+                f"{users[0].name} är inte medlem i {team.name} och kan inte "
+                f"tilldelas {reference}. Lägg till personen i resursgruppen eller "
+                "välj en annan resurs."
+            )
+
+        try:
+            with self.env.cr.savepoint():
+                # As the clicking user: write() owns the stage move.
+                request.write({"user_id": user.id})
+        except UserError as err:
+            return refuse(f"{reference}: {err}")
+        return {"user": user, "changed": True, "error": None, "level": None}
 
     # ------------------------------------------------------------------
     # Kvv-area master sync — feeds "Nuvarande kvartersvärd" + distriktschef

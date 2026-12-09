@@ -927,8 +927,14 @@
                                              ASSIGN_DISTRICT_TEAM_PARAM): the district groups are
                                              archived in prod until the kvartersvärdar start
                                              working in Odoo, and the button can only pair with
-                                             an active group. -->
-                                        <div class="d-flex align-items-center">
+                                             an active group.
+                                             "Tilldela kvartersvärd" sets Resurs to the
+                                             kvartersvärd of the request's kvv area. Shown on
+                                             district groups while Resurs is empty, where the
+                                             system parameter assign_kvv_responsible_enabled is 1
+                                             (see ASSIGN_KVV_RESPONSIBLE_PARAM). The form is saved
+                                             before it runs (no_autosave.js). -->
+                                        <div class="d-flex flex-wrap align-items-center">
                                             <label for="maintenance_team_id" string="Resursgrupp" />
                                             <button name="action_assign_district_team" type="object"
                                                 class="btn btn-link btn-sm p-0 ms-2"
@@ -937,6 +943,13 @@
                                                 title="Sätt resursgrupp utifrån ärendets distrikt"
                                                 help="Sätter resursgruppen som är kopplad till ärendets distrikt (kostnadsställe). Distriktet hämtas från OneCore om det saknas."
                                                 invisible="user_is_external_contractor or not id or not assign_district_team_enabled" />
+                                            <button name="action_assign_kvv_responsible" type="object"
+                                                class="btn btn-link btn-sm p-0 ms-2"
+                                                string="Tilldela kvartersvärd"
+                                                icon="fa-user-plus"
+                                                title="Sätt områdets kvartersvärd som resurs"
+                                                help="Sätter kvartersvärden för ärendets kvartersvärdsområde som resurs. Kvartersvärden måste vara medlem i resursgruppen och Prioritet måste vara angiven."
+                                                invisible="user_is_external_contractor or not id or not assign_kvv_responsible_enabled or user_id or not maintenance_team_cost_center_code" />
                                         </div>
                                         <field
                                             name="maintenance_team_id" nolabel="1"
@@ -1010,6 +1023,10 @@
                                             name="user_is_external_contractor" invisible="1" />
                                         <field
                                             name="assign_district_team_enabled" invisible="1" />
+                                        <field
+                                            name="assign_kvv_responsible_enabled" invisible="1" />
+                                        <field
+                                            name="maintenance_team_cost_center_code" invisible="1" />
                                     </group>
                                     <button name="open_time_report_wizard"
                                         type="object"

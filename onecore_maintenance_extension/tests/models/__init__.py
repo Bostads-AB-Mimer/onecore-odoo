@@ -34,3 +34,4 @@ from . import test_remove
 from . import test_priority
 from . import test_close_request
 from . import test_my_filters
+from . import test_assign_kvv_responsible

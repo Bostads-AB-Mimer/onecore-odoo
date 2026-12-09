@@ -346,6 +346,15 @@ class OneCoreMaintenanceRequest(
         "Tilldela resursgrupp påslagen",
         compute="_compute_assign_district_team_enabled",
     )
+    # Shows "Tilldela kvartersvärd" in the form; see ASSIGN_KVV_RESPONSIBLE_PARAM.
+    assign_kvv_responsible_enabled = fields.Boolean(
+        "Tilldela kvartersvärd påslagen",
+        compute="_compute_assign_kvv_responsible_enabled",
+    )
+    # Set on district groups only; the form hides "Tilldela kvartersvärd" without it.
+    maintenance_team_cost_center_code = fields.Char(
+        related="maintenance_team_id.cost_center_code"
+    )
     district_manager = fields.Char(
         "Distriktschef",
         compute="_compute_district_manager",
@@ -558,6 +567,11 @@ class OneCoreMaintenanceRequest(
         enabled = ManagementAreaService(self.env).assign_team_enabled()
         for record in self:
             record.assign_district_team_enabled = enabled
+
+    def _compute_assign_kvv_responsible_enabled(self):
+        enabled = ManagementAreaService(self.env).assign_kvv_responsible_enabled()
+        for record in self:
+            record.assign_kvv_responsible_enabled = enabled
 
     @api.depends("cost_center_code")
     def _compute_district_manager(self):
@@ -2399,8 +2413,28 @@ class OneCoreMaintenanceRequest(
             f"Resursgrupp satt till {team_name}.", "success"
         )
 
+    def action_assign_kvv_responsible(self):
+        """"Tilldela kvartersvärd": set Resurs to the kvartersvärd of the
+        request's kvv area."""
+        self.ensure_one()
+        self.check_access("write")
+        if ExternalContractorService(self.env).is_external_contractor():
+            # The view hides the button; this guards RPC callers.
+            raise UserError("Endast interna användare kan tilldela kvartersvärd.")
+        result = ManagementAreaService(self.env).assign_kvv_responsible(self)
+        if result["error"]:
+            message, notification_type = result["error"], result["level"]
+        else:
+            message = f"Resurs satt till {result['user'].name}."
+            notification_type = "success"
+        return self._district_team_notification(
+            message, notification_type, title="Tilldela kvartersvärd"
+        )
+
     @staticmethod
-    def _district_team_notification(message, notification_type):
+    def _district_team_notification(
+        message, notification_type, title="Tilldela resursgrupp"
+    ):
         # "next" is what makes the form show the new values without a manual
         # reload: a button that returns nothing gets act_window_close from the
         # web client, which triggers the record reload; a client action does
@@ -2412,7 +2446,7 @@ class OneCoreMaintenanceRequest(
             "type": "ir.actions.client",
             "tag": "display_notification",
             "params": {
-                "title": "Tilldela resursgrupp",
+                "title": title,
                 "message": message,
                 "type": notification_type,
                 "sticky": False,
