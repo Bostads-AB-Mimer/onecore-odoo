@@ -490,7 +490,7 @@ class OneCoreMaintenanceRequest(
     customer_card_url = fields.Char(
         string="Kundkort i OneCore", compute="_compute_customer_card_url"
     )
-    place_address = fields.Char("Adress", compute="_compute_place_address")
+    place_address = fields.Char("Platsens adress", compute="_compute_place_address")
     google_maps_url = fields.Char(
         string="Google Maps", compute="_compute_google_maps_url"
     )
