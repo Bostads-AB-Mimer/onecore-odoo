@@ -651,6 +651,22 @@ class TestOptionBelongsToTheCreatingUser(TransactionCase):
         self.assertEqual(self._count("maintenance.tenant"), tenants_before)
         self._assert_ignored(logs, "maintenance.tenant.option", option_id, request)
 
+    def test_no_creation_sms_when_the_tenant_option_is_ignored(self):
+        """The form sends the phone number along with the tenant option."""
+        option = create_tenant_option(self.owner_env)
+        option_id = option.id
+        option.unlink()
+
+        with patch.object(type(self.env["mail.message"]), "_send_sms") as send_sms:
+            with self.assertLogs(SERVICE_LOGGER, "WARNING"):
+                create_maintenance_request(
+                    self.owner_env,
+                    tenant_option_id=option_id,
+                    phone_number="0701234567",
+                )
+
+        send_sms.assert_not_called()
+
     def test_the_owners_own_lease_and_tenant_options_are_used(self):
         lease_option = create_lease_option(
             self.owner_env, lease_id="705-023-04-0201/01"
