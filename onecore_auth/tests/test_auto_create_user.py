@@ -702,3 +702,96 @@ class TestAutoCreateUser(TransactionCase):
             login = self._signin("sub-lista", ["nagon@mimer.nu"])
 
         self.assertIsNone(login)
+
+    # ------------------------------------------------------------------
+    # MIM-1978: start page (_after_keycloak_signin)
+    # ------------------------------------------------------------------
+    def _require_maintenance(self):
+        if "maintenance.kvv.area" not in self.env:
+            self.skipTest("onecore_maintenance_extension is not installed")
+
+    def _my_area(self):
+        return self.env["ir.actions.actions"].browse(
+            self.env.ref("onecore_maintenance_extension.action_my_kvv_area_requests").id
+        )
+
+    def _my_district(self):
+        return self.env["ir.actions.actions"].browse(
+            self.env.ref("onecore_maintenance_extension.action_my_district_requests").id
+        )
+
+    def test_new_kvv_lands_on_my_area_at_the_first_login(self):
+        self._require_maintenance()
+        self.env["maintenance.kvv.area"].sudo().create(
+            {"code": "61141", "name": "Väst 1", "responsible_keycloak_id": "sub-kvv-ny"}
+        )
+
+        login = self._signin("sub-kvv-ny", "kvv.ny@mimer.nu")
+
+        self.assertEqual(login, "kvv.ny@mimer.nu")
+        self.assertEqual(self._by_login("kvv.ny@mimer.nu").action_id, self._my_area())
+
+    def test_relinked_chef_lands_on_my_district(self):
+        self._require_maintenance()
+        self.env["maintenance.cost.center"].sudo().create(
+            {"code": "61140", "name": "Distrikt Väst", "deputy_keycloak_id": "sub-chef"}
+        )
+        user = self._password_user("chef@mimer.nu")
+
+        login = self._signin("sub-chef", "chef@mimer.nu")
+
+        self.assertEqual(login, "chef@mimer.nu")
+        self.assertEqual(user.oauth_uid, "sub-chef")
+        self.assertEqual(user.action_id, self._my_district())
+
+    def test_known_kvv_gets_a_start_page_only_when_they_have_none(self):
+        self._require_maintenance()
+        KvvArea = self.env["maintenance.kvv.area"].sudo()
+        KvvArea.create(
+            {"code": "61141", "name": "Väst 1", "responsible_keycloak_id": "sub-tom"}
+        )
+        KvvArea.create(
+            {"code": "61142", "name": "Väst 2", "responsible_keycloak_id": "sub-vald"}
+        )
+        stock = self.env.ref("maintenance.hr_equipment_request_action")
+        empty = self._password_user(
+            "tom@mimer.nu", oauth_provider_id=self.provider.id, oauth_uid="sub-tom"
+        )
+        chosen = self._password_user(
+            "vald@mimer.nu",
+            oauth_provider_id=self.provider.id,
+            oauth_uid="sub-vald",
+            action_id=stock.id,
+        )
+
+        self._signin("sub-tom", "tom@mimer.nu")
+        self._signin("sub-vald", "vald@mimer.nu")
+
+        self.assertEqual(empty.action_id, self._my_area())
+        self.assertEqual(chosen.action_id.id, stock.id)
+
+    def test_failing_start_page_never_blocks_the_login(self):
+        """A database error in the hook aborts the transaction; the savepoint
+        must roll back only the hook, and the login must still succeed."""
+        self._require_maintenance()
+        from odoo.addons.onecore_maintenance_extension.models.services.home_action_service import (  # noqa: E501
+            HomeActionService,
+        )
+
+        user = self._password_user(
+            "fel@mimer.nu", oauth_provider_id=self.provider.id, oauth_uid="sub-fel"
+        )
+
+        def failing_apply(service, users):
+            service.env.cr.execute("SELECT 1 / 0")
+
+        with patch.object(
+            HomeActionService, "apply", autospec=True, side_effect=failing_apply
+        ) as apply, mute_logger("odoo.sql_db"), self.assertLogs(LOGGER, "ERROR"):
+            login = self._signin("sub-fel", "fel@mimer.nu")
+
+        self.assertEqual(login, "fel@mimer.nu")
+        self.assertTrue(apply.called)
+        # The cursor still works after the hook failed
+        self.assertEqual(self._by_login("fel@mimer.nu"), user)
+        self.assertFalse(user.action_id)
