@@ -539,8 +539,6 @@ class OneCoreFlagSyncService:
         return (
             self.env["maintenance.request"]
             .sudo()
-            # An archived Besiktning category still marks an inspection.
-            .with_context(active_test=False)
             .search(
                 [("stage_id.done", "=", False), ("archive", "=", False)]
                 + RecordManagementService(self.env).missing_tenant_domain()

@@ -5,6 +5,7 @@ from odoo.tests import tagged
 
 from ....models.services.record_management_service import RecordManagementService
 from ...utils.test_utils import (
+    create_tenant,
     setup_faker,
     create_internal_user,
     create_lease,
@@ -479,6 +480,37 @@ class TestEmptyTenantAutoRefetchHidesFromMyPages(TransactionCase):
         self.assertEqual(len(note), 1)
         self.assertIn("Hyresgäst:", note.body)
         self.assertNotIn("Dold från Mimer.nu", note.body)
+
+    def _assert_refetch_asks_nothing(self, request):
+        with patch(CORE_API_PATH) as MockApi:
+            attached = RecordManagementService(self.env).refetch_missing_tenant(request)
+
+        self.assertIs(attached, False)
+        MockApi.return_value.fetch_leases.assert_not_called()
+
+    def test_refetch_leaves_an_arende_with_a_tenant_alone(self):
+        request = create_maintenance_request(
+            self.env,
+            space_caption="Lägenhet",
+            rental_property_option_id=create_rental_property_option(self.env).id,
+        )
+        tenant = create_tenant(self.env, maintenance_request_id=request.id)
+        request.write({"tenant_id": tenant.id})
+
+        self._assert_refetch_asks_nothing(request)
+
+    def test_refetch_leaves_an_inspection_arende_alone(self):
+        category = self.env["maintenance.request.category"].create(
+            {"name": "Besiktning"}
+        )
+        request = create_maintenance_request(
+            self.env,
+            space_caption="Lägenhet",
+            rental_property_option_id=create_rental_property_option(self.env).id,
+            maintenance_request_category_id=category.id,
+        )
+
+        self._assert_refetch_asks_nothing(request)
 
     def test_refetch_leaves_an_arende_with_a_lease_alone(self):
         rental_property_option = create_rental_property_option(self.env)
