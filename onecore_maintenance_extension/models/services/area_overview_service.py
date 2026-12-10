@@ -109,9 +109,9 @@ class AreaOverviewService:
         return self.env["maintenance.request"]._my_kvv_areas()
 
     def my_district_teams(self):
-        """One team per district of the user (_my_district_codes), the lowest
-        id when several teams share a code. Archived teams included: they
-        still carry the district's code. sudo."""
+        """One team per district of the user (_my_district_codes): when
+        several teams share a code, the active one with the lowest id, else
+        the archived one with the lowest id. sudo."""
         codes = self.env["maintenance.request"]._my_district_codes()
         if not codes:
             return self.env["maintenance.team"].sudo().browse()
@@ -119,7 +119,7 @@ class AreaOverviewService:
             self.env["maintenance.team"]
             .sudo()
             .with_context(active_test=False)
-            .search([("cost_center_code", "in", codes)], order="id")
+            .search([("cost_center_code", "in", codes)], order="active desc, id")
         )
         by_code = {}
         for team in teams:

@@ -632,9 +632,25 @@ class TestAreaOverviewCounts(AreaOverviewFixture, TransactionCase):
             self._search([("in_my_district", "=", True)], user=deputy), in_vast
         )
 
+    def test_active_team_wins_over_an_archived_one_with_the_same_code(self):
+        """An archived team with a lower id and the same code does not take
+        the box from the active team."""
+        vast_extra = create_maintenance_team(
+            self.env, name="Distrikt Väst extra (test)", cost_center_code=DISTRICT
+        )
+        vast_extra.member_ids = [(4, self.district_user.id)]
+        self.vast.active = False
+        self.assertLess(self.vast.id, vast_extra.id)
+
+        overview = self._overview(self.district_user)
+
+        self.assertEqual(
+            [(d["team_id"], d["cost_center_code"]) for d in overview],
+            [(vast_extra.id, DISTRICT)],
+        )
+
     def test_two_teams_with_one_code_give_one_box(self):
-        """One box per district code: the lowest id, the team
-        find_team_for_cost_center picks."""
+        """One box per district code: the active team with the lowest id."""
         vast_extra = create_maintenance_team(
             self.env, name="Distrikt Väst extra (test)", cost_center_code=DISTRICT
         )
