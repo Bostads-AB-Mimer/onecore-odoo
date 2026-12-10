@@ -2,10 +2,15 @@ from odoo.tests.common import TransactionCase
 from odoo.tests import tagged
 from odoo.exceptions import UserError
 
+from ....models.services.external_contractor_service import (
+    EXTERNAL_CONTRACTOR_GROUP,
+    ExternalContractorService,
+)
 from ...utils.test_utils import (
     create_internal_user,
     create_external_contractor_user,
     create_maintenance_request,
+    create_maintenance_team,
 )
 
 
@@ -121,3 +126,63 @@ class TestExternalContractorService(StageTestMixin, TransactionCase):
                 {"stage_id": self.stage_avslutad.id}
             )
         self.assertEqual(request.stage_id, self.stage_vantar)
+
+    # contractor_teams ----------------------------------------------------
+
+    def _contractor_teams(self, teams):
+        return ExternalContractorService(self.env).contractor_teams(teams)
+
+    def test_contractor_teams_includes_a_team_with_a_contractor_member(self):
+        team = create_maintenance_team(
+            self.env,
+            member_ids=[(4, self.external_user.id), (4, self.internal_user.id)],
+        )
+
+        self.assertEqual(self._contractor_teams(team), team)
+
+    def test_contractor_teams_skips_a_team_with_only_internal_members(self):
+        team = create_maintenance_team(
+            self.env, member_ids=[(4, self.internal_user.id)]
+        )
+
+        self.assertEqual(self._contractor_teams(team), self.env["maintenance.team"])
+
+    def test_contractor_teams_skips_a_team_without_members(self):
+        team = create_maintenance_team(self.env)
+
+        self.assertEqual(self._contractor_teams(team), self.env["maintenance.team"])
+
+    def test_contractor_teams_skips_a_team_whose_contractor_is_archived(self):
+        team = create_maintenance_team(
+            self.env,
+            member_ids=[(4, self.external_user.id), (4, self.internal_user.id)],
+        )
+        self.external_user.active = False
+
+        self.assertEqual(self._contractor_teams(team), self.env["maintenance.team"])
+
+    def test_contractor_teams_skips_a_team_whose_only_contractor_is_the_superuser(self):
+        root = self.env.ref("base.user_root")
+        self.assertIn(
+            self.env.ref(EXTERNAL_CONTRACTOR_GROUP),
+            root.with_context(active_test=False).all_group_ids,
+        )
+        team = create_maintenance_team(
+            self.env, member_ids=[(4, root.id), (4, self.internal_user.id)]
+        )
+
+        self.assertEqual(self._contractor_teams(team), self.env["maintenance.team"])
+
+    def test_contractor_teams_returns_only_the_contractor_team_of_several(self):
+        contractor_team = create_maintenance_team(
+            self.env, member_ids=[(4, self.external_user.id)]
+        )
+        internal_team = create_maintenance_team(
+            self.env, member_ids=[(4, self.internal_user.id)]
+        )
+        empty_team = create_maintenance_team(self.env)
+
+        self.assertEqual(
+            self._contractor_teams(contractor_team | internal_team | empty_team),
+            contractor_team,
+        )

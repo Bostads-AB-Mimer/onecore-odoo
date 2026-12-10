@@ -8,6 +8,7 @@ from odoo import _, exceptions, fields
 from markupsafe import Markup
 
 from ..constants import MIMER_NU_ORIGIN
+from .external_contractor_service import ExternalContractorService
 
 _logger = logging.getLogger(__name__)
 
@@ -187,6 +188,208 @@ class MaintenanceStageManager:
             return self.env["maintenance.team"]
         return self.env["maintenance.team"].sudo().search([("id", "=", team.id)], limit=1)
 
+    def needs_team_priority(
+        self, record, team, old_team, had_priority, stage, contractor_teams
+    ):
+        """Whether ``record`` on ``team`` must have a priority: the team is a
+        contractor's resursgrupp (``contractor_teams``, never Kundcenter),
+        the ärende is neither makulerat nor in a done ``stage``, and it is
+        moving onto the team or had a priority there before."""
+        if not team or team not in contractor_teams:
+            return False
+        if team.id == self._kundcenter_team_id():
+            return False
+        if record.archive or stage.done:
+            return False
+        return team != old_team or bool(had_priority)
+
+    def _kundcenter_team_id(self):
+        """Id of the Kundcenter team by xml-id, archived or not, or False.
+        Memoized per manager instance."""
+        if not hasattr(self, "_kundcenter_id"):
+            team = self.env.ref(KUNDCENTER_TEAM_XML_ID, raise_if_not_found=False)
+            self._kundcenter_id = team.id if team else False
+        return self._kundcenter_id
+
+    def validate_team_priority(self, records, vals):
+        """Refuse a write that sends an ärende without a priority to a
+        contractor's resursgrupp, or clears the priority of one there."""
+        message = self.team_priority_error(records, vals)
+        if message:
+            raise exceptions.UserError(message)
+
+    def team_priority_error(self, records, vals):
+        """The message ``validate_team_priority`` would refuse the write of
+        ``vals`` on ``records`` with, or None when it is allowed."""
+        if self.env.is_superuser():
+            return None
+        moving = "maintenance_team_id" in vals
+        if not moving and "priority_expanded" not in vals:
+            return None
+        Team = self.env["maintenance.team"]
+        new_team = None
+        if moving:
+            team_value = vals["maintenance_team_id"]
+            is_id = isinstance(team_value, int) and not isinstance(team_value, bool)
+            new_team = Team.browse(team_value) if is_id and team_value else Team
+        new_stage = None
+        if "stage_id" in vals:
+            stage_value = vals["stage_id"]
+            is_id = isinstance(stage_value, int) and not isinstance(stage_value, bool)
+            new_stage = self.env["maintenance.stage"].browse(
+                stage_value if is_id and stage_value else []
+            )
+        teams = new_team if new_team is not None else records.maintenance_team_id
+        contractor_teams = ExternalContractorService(self.env).contractor_teams(teams)
+        if not contractor_teams:
+            return None
+
+        refused = []
+        for record in records:
+            team = new_team if new_team is not None else record.maintenance_team_id
+            priority = (
+                vals["priority_expanded"]
+                if "priority_expanded" in vals
+                else record.priority_expanded
+            )
+            stage = new_stage if new_stage is not None else record.stage_id
+            if not priority and self.needs_team_priority(
+                record,
+                team,
+                record.maintenance_team_id,
+                bool(record.priority_expanded),
+                stage,
+                contractor_teams,
+            ):
+                refused.append(
+                    (record.id, team, team != record.maintenance_team_id)
+                )
+        if not refused:
+            return None
+
+        refused.sort(key=lambda item: item[0])
+        codes = ", ".join(f"od-{record_id}" for record_id, _team, _moved in refused)
+        team_names = ", ".join(
+            sorted({team.sudo().name for _id, team, _moved in refused})
+        )
+        if any(moved for _id, _team, moved in refused):
+            if len(refused) == 1:
+                message = _(
+                    "Sätt prioritet på %(codes)s innan det skickas till %(team)s.",
+                    codes=codes,
+                    team=team_names,
+                )
+            else:
+                message = _(
+                    "Sätt prioritet på %(codes)s innan de skickas till %(team)s.",
+                    codes=codes,
+                    team=team_names,
+                )
+        elif len(refused) == 1:
+            message = _(
+                "Prioriteten på %(codes)s kan inte tas bort medan ärendet "
+                "ligger hos %(teams)s.",
+                codes=codes,
+                teams=team_names,
+            )
+        else:
+            message = _(
+                "Prioriteten på %(codes)s kan inte tas bort medan ärendena "
+                "ligger hos %(teams)s.",
+                codes=codes,
+                teams=team_names,
+            )
+        return message
+
+    def validate_team_priority_on_copy(self, requests, default=None):
+        """Refuse to duplicate an ärende onto a contractor's resursgrupp when
+        the copy would get no priority, naming the source. The copy is judged
+        as create() will see it: not makulerad, in no stage yet, with the
+        source's priority or ``default``'s, else its category's default."""
+        if self.env.is_superuser():
+            return
+        default = default or {}
+        Team = self.env["maintenance.team"]
+        Category = self.env["maintenance.request.category"]
+
+        def override(field, model):
+            value = default.get(field)
+            if isinstance(value, int) and not isinstance(value, bool):
+                return model.browse(value)
+            return None
+
+        team_override = override("maintenance_team_id", Team)
+        category_override = override("maintenance_request_category_id", Category)
+        teams = {
+            request.id: team_override
+            if team_override is not None
+            else request.maintenance_team_id
+            for request in requests
+        }
+        contractor_teams = ExternalContractorService(self.env).contractor_teams(
+            Team.union(*teams.values())
+        )
+        if not contractor_teams:
+            return
+        new_request = self.env["maintenance.request"]
+        no_stage = self.env["maintenance.stage"]
+        for request in requests:
+            priority = default.get("priority_expanded", request.priority_expanded)
+            if not priority and "priority_expanded" not in default:
+                category = (
+                    category_override
+                    if category_override is not None
+                    else request.maintenance_request_category_id
+                )
+                if category:
+                    priority = category._default_priority_vals().get(
+                        "priority_expanded"
+                    )
+            team = teams[request.id]
+            if not priority and self.needs_team_priority(
+                new_request, team, Team, False, no_stage, contractor_teams
+            ):
+                raise exceptions.UserError(
+                    _(
+                        "Ärendet od-%(id)s saknar prioritet. Sätt prioritet på "
+                        "od-%(id)s innan du duplicerar det till %(team)s.",
+                        id=request.id,
+                        team=team.sudo().name,
+                    )
+                )
+
+    def validate_team_priority_on_create(self, records):
+        """Refuse creating an ärende without a priority on a contractor's
+        resursgrupp."""
+        if self.env.is_superuser():
+            return
+        contractor_teams = ExternalContractorService(self.env).contractor_teams(
+            records.maintenance_team_id
+        )
+        if not contractor_teams:
+            return
+        no_team = self.env["maintenance.team"]
+        refused_teams = {
+            record.maintenance_team_id.sudo().name
+            for record in records
+            if not record.priority_expanded
+            and self.needs_team_priority(
+                record,
+                record.maintenance_team_id,
+                no_team,
+                False,
+                record.stage_id,
+                contractor_teams,
+            )
+        }
+        if refused_teams:
+            raise exceptions.UserError(
+                _(
+                    "Sätt prioritet innan ärendet skapas på %(teams)s.",
+                    teams=", ".join(sorted(refused_teams)),
+                )
+            )
+
     def resolve_orderer_team(self, orderer):
         """First (active) team ``orderer`` is a member of, or an empty recordset."""
         if not orderer:
@@ -293,6 +496,7 @@ class FieldChangeTracker:
         "archive",
         "cancel_hid_from_my_pages",
         "can_cancel",
+        "priority_required_by_team",
     }
 
     def __init__(self, env):

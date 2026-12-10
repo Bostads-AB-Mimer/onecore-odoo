@@ -24,6 +24,8 @@ from datetime import timedelta
 from odoo import fields
 from odoo.exceptions import UserError
 
+from .maintenance_workflow_service import MaintenanceStageManager
+
 _logger = logging.getLogger(__name__)
 
 # Seconds. A slow OneCore must not stall request creation or the button.
@@ -343,6 +345,11 @@ class ManagementAreaService:
             # the new team is cleared (write() then bounces the stage back to
             # "Väntar på handläggning").
             vals["user_id"] = False
+        error = MaintenanceStageManager(request.env).team_priority_error(
+            request, vals
+        )
+        if error:
+            return {"team": team, "changed": False, "error": error}
         request.write(vals)
         return {"team": team, "changed": True, "error": None}
 
