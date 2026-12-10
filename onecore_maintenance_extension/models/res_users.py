@@ -72,20 +72,6 @@ class ResUsers(models.Model):
         return list(group_ids)
 
     @api.model
-    def _auto_create_user_values(self, validation):
-        """Notifications "In Odoo" instead of Odoo's default "By e-mail".
-
-        The "Olästa meddelanden" filter is restricted to
-        mail.group_mail_notification_type_inbox, and the unread indicators
-        only read inbox notifications — a user left on the default would see
-        neither, unlike the users an admin sets up by hand.
-        """
-        parent = getattr(super(), "_auto_create_user_values", None)
-        values = dict(parent(validation) if parent else {})
-        values["notification_type"] = "inbox"
-        return values
-
-    @api.model
     def _after_keycloak_signin(self, login, validation):
         """Give a kvartersvärd or distriktschef without a start page theirs
         at every Keycloak login (HomeActionService). onecore_auth calls this
