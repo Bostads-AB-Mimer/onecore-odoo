@@ -52,6 +52,22 @@ class RecordManagementService:
         """True when ``request`` links to any location snapshot."""
         return any(request[field] for field in LOCATION_LINK_FIELDS)
 
+    @staticmethod
+    def place_without_object(request):
+        """"building" or "property": the place a saved Lägenhet, Bilplats or
+        Lokal ärende shows when it lacks its object. False otherwise."""
+        if not request._origin.id:
+            return False
+        object_fields = {
+            route["space"]: route["record_field"] for route in all_routes()
+        }
+        object_field = object_fields.get(request.space_caption)
+        if not object_field or request[object_field]:
+            return False
+        if request.staircase_id or request.building_id:
+            return "building"
+        return "property" if request.property_id else False
+
     def check_places(self, requests):
         """Refuse new ärenden on a Utrymme that needs a place and have none."""
         for request in requests:
