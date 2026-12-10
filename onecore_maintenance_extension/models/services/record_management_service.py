@@ -5,7 +5,12 @@ import datetime
 import logging
 from odoo import _, fields
 from odoo.exceptions import UserError
-from ..constants import LOCATION_LINK_FIELDS, PLACE_OPTIONAL_SPACES
+from odoo.fields import Domain
+from ..constants import (
+    LOCATION_LINK_FIELDS,
+    PLACE_OPTIONAL_SPACES,
+    SNAPSHOT_LINK_FIELDS,
+)
 from ..utils.helpers import (
     UNSIGNED_LEASE_STATUSES,
     get_tenant_name,
@@ -75,6 +80,19 @@ class RecordManagementService:
                         id=request.id,
                     )
                 )
+
+    def copy_snapshots(self, sources, copies):
+        """Give each duplicate in ``copies`` its own copy of the snapshots it
+        shares with its source. ``sources`` and ``copies`` pair up in order.
+        A link the duplicate got another value for is left alone."""
+        for source, copy in zip(sources, copies):
+            links = {
+                field: source[field].copy({"maintenance_request_id": copy.id}).id
+                for field in SNAPSHOT_LINK_FIELDS
+                if copy[field] and copy[field] == source[field]
+            }
+            if links:
+                copy.with_context(skip_change_tracking=True).write(links)
 
     def _find_option(self, model, option_id, maintenance_request):
         """The current user's option row ``option_id`` of ``model``, or an
@@ -416,6 +434,8 @@ class RecordManagementService:
     def unlink_record(self, record):
         """Best-effort delete of a permanent record being removed or replaced.
 
+        A record an ärende still links, archived ones included, is kept.
+
         If the delete is blocked (e.g. a reference elsewhere), log a warning and
         leave the record unreferenced rather than failing the caller.
 
@@ -427,6 +447,25 @@ class RecordManagementService:
         """
         if not record or not record.exists():
             return
+        still_linked = (
+            self.env["maintenance.request"]
+            .sudo()
+            .with_context(active_test=False)
+            .search_count(
+                Domain.OR(
+                    [(field, "in", record.ids)]
+                    for field in self._linking_fields(record._name)
+                ),
+                limit=1,
+            )
+        )
+        if still_linked:
+            _logger.info(
+                "Kept %s record %s: another ärende still links it",
+                record._name,
+                record.id,
+            )
+            return
         try:
             with self.env.cr.savepoint():
                 record.unlink()
@@ -434,6 +473,16 @@ class RecordManagementService:
             _logger.warning(
                 "Could not delete %s record %s: %s", record._name, record.id, err
             )
+
+    def _linking_fields(self, model_name):
+        """The ärende's stored many2one fields that point at ``model_name``."""
+        return [
+            name
+            for name, field in self.env["maintenance.request"]._fields.items()
+            if field.type == "many2one"
+            and field.store
+            and field.comodel_name == model_name
+        ]
 
     def remove_rental_object(self, request):
         """Remove the rental object from ``request`` (MIM-1840).

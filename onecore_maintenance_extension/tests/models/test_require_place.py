@@ -488,6 +488,8 @@ class TestDuplicateNeedsAPlace(TransactionCase):
         self.assertNotEqual(copy.id, source.id)
         self.assertEqual(copy.space_caption, "Lägenhet")
         self.assertEqual(self._request_count(), before + 1)
+        self.assertNotEqual(copy.building_id.id, source.building_id.id)
+        self.assertEqual(copy.building_id.code, option.code)
 
     def test_duplicate_of_ovrigt_without_place_is_created(self):
         source = create_maintenance_request(self.user_env, space_caption="Övrigt")

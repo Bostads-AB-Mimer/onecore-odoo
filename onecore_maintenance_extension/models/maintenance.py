@@ -2151,7 +2151,9 @@ class OneCoreMaintenanceRequest(
         MaintenanceStageManager(self.env).validate_team_priority_on_copy(
             self, default
         )
-        return super().copy(default)
+        copies = super().copy(default)
+        RecordManagementService(self.env).copy_snapshots(self, copies)
+        return copies
 
     @api.model_create_multi
     def create(self, vals_list):
