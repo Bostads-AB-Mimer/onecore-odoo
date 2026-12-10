@@ -75,5 +75,6 @@ from .models import test_assign_kvv_responsible
 from .models import test_cancel
 from .models import test_contractor_followers
 from .models import test_contractor_team_priority
+from .models import test_area_overview
 from .models.services import test_home_action_service
 from .models import test_home_action_view

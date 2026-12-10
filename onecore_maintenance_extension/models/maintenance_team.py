@@ -1,62 +1,20 @@
 from collections import defaultdict
 
 from odoo import fields, models
+from odoo.exceptions import UserError
 from odoo.fields import Domain
 
+from .request_buckets import (
+    BUCKET_LABELS,
+    CARD_BLOCKS,
+    CONDITION_BUCKETS,
+    DISTRICT_LIST_BUCKETS,
+    ORDERED_BUCKETS,
+    OVERDUE_BUCKET,
+    QUEUE_BUCKETS,
+    SUPPLIER_MESSAGE_BUCKET,
+)
 from .services.ordering_department_service import clean_department
-
-# The numbers on the resource group card, by stage xml-id — stage names are
-# translated and renameable. "new_info" is any open request with something
-# new from or about the customer to acknowledge; it has no stages of its own.
-#
-# The team's own queue ("Att göra"): what sits with the team.
-QUEUE_BUCKETS = {
-    "waiting": ("maintenance.stage_0",),
-    "active": ("maintenance.stage_1", "maintenance.stage_3", "maintenance.stage_4"),
-    "performed": ("maintenance.stage_5",),
-    # A returned request is handed back to the team that ordered it, so it is
-    # the team's to handle again.
-    "returned": ("onecore_maintenance_extension.stage_atersand",),
-    "new_info": None,
-}
-# "Bevakning av beställningar": what the team's people ordered that sits with
-# someone else. Active is everything not Utförd or Avslutad, so Väntar på
-# handläggning counts (the order is still out, picked up or not), and so does
-# Återsänd: a request returned to a third team, e.g. Kundcenter because the
-# orderer is in no resource group, is still open with someone else.
-ORDERED_BUCKETS = {
-    "active": (
-        "maintenance.stage_0",
-        "maintenance.stage_1",
-        "maintenance.stage_3",
-        "maintenance.stage_4",
-        "onecore_maintenance_extension.stage_atersand",
-    ),
-    "performed": ("maintenance.stage_5",),
-    "new_info": None,
-}
-# Förfallna and Meddelande från leverantör are not sets of stages but
-# conditions on the request, so they have no entry in the stage-set bucket
-# dicts above and are handled explicitly, in both blocks.
-OVERDUE_BUCKET = "overdue"
-SUPPLIER_MESSAGE_BUCKET = "supplier_message"
-CONDITION_BUCKETS = {
-    OVERDUE_BUCKET: Domain("is_overdue", "=", True),
-    # Open requests, Utförd included, with a supplier note Mimer has not
-    # acknowledged.
-    SUPPLIER_MESSAGE_BUCKET: Domain("supplier_message_unread", "=", True)
-    & Domain("stage_id.done", "=", False),
-}
-CARD_BLOCKS = {"queue": QUEUE_BUCKETS, "ordered": ORDERED_BUCKETS}
-BUCKET_LABELS = {
-    "waiting": "Väntar på handläggning",
-    "active": "Aktiva",
-    "performed": "Utförda",
-    "returned": "Återsända",
-    "new_info": "Ny kundinfo",
-    OVERDUE_BUCKET: "Förfallna",
-    SUPPLIER_MESSAGE_BUCKET: "Meddelande från leverantör",
-}
 
 
 class MaintenanceTeam(models.Model):
@@ -305,3 +263,18 @@ class MaintenanceTeam(models.Model):
     def action_open_ordered_requests(self):
         """The requests behind one "Bevakning" number (context: request_bucket)."""
         return self._open_requests("ordered", "Beställda, ")
+
+    def action_open_district_requests(self):
+        """The requests behind one number of the overview's district box
+        (context: request_bucket), on the team's cost center at any team."""
+        self.check_access("read")
+        self.ensure_one()
+        bucket = self.env.context.get("request_bucket")
+        if bucket not in DISTRICT_LIST_BUCKETS:
+            raise UserError(f"Okänd siffra i distriktet: {bucket!r}.")
+        action = self.env["ir.actions.act_window"]._for_xml_id(
+            f"onecore_maintenance_extension.action_district_{bucket}"
+        )
+        title = f"{self.name}, hela distriktet: {BUCKET_LABELS[bucket]}"
+        action.update(name=title, display_name=title)
+        return action

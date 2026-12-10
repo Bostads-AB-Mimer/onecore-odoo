@@ -11,4 +11,5 @@ from .onecore_flag_sync_service import OneCoreFlagSyncService
 from .ordering_department_service import OrderingDepartmentService
 from .time_report_service import TimeReportService
 from .cancellation_service import CancellationService
+from .area_overview_service import AreaOverviewService
 from .home_action_service import HomeActionService
