@@ -1064,6 +1064,41 @@ class TestRefetchMissingTenants(FlagSyncTestMixin, TransactionCase):
         self.assertEqual(working.tenant_id.contact_code, "P005468")
         self.assertFalse(failing.tenant_id)
 
+    def test_unexpected_error_on_one_arende_does_not_stop_the_others(self):
+        failing = self._apartment_request(rental_id=BLOCKED_RENTAL_ID)
+        working = self._apartment_request(rental_id=FREE_RENTAL_ID)
+        self._configure_onecore()
+
+        def answer(identifier_type, rental_id, space_caption, *args, **kwargs):
+            if rental_id == BLOCKED_RENTAL_ID:
+                # A payload without a key the client reads.
+                raise KeyError("property")
+            return _signed_lease_answer()
+
+        with patch(CORE_API_PATH) as MockApi, patch.object(
+            sync_module, "random"
+        ) as mock_random:
+            mock_random.shuffle.side_effect = lambda ids: ids.sort()
+            MockApi.return_value.fetch_form_data.side_effect = answer
+            changed = self.service.refetch_missing_tenants()
+
+        self.assertEqual(changed, 1)
+        self.assertEqual(working.tenant_id.contact_code, "P005468")
+        self.assertFalse(failing.tenant_id)
+
+    def test_no_arende_is_started_that_could_pass_the_cron_time_limit(self):
+        self._apartment_request(rental_id=BLOCKED_RENTAL_ID)
+        self._apartment_request(rental_id=FREE_RENTAL_ID)
+        self._configure_onecore()
+
+        with patch(CORE_API_PATH) as MockApi, patch.object(
+            sync_module, "_cron_time_limit", return_value=1
+        ):
+            MockApi.return_value.fetch_form_data.return_value = []
+            self.service.refetch_missing_tenants()
+
+        self.assertEqual(MockApi.return_value.fetch_form_data.call_count, 1)
+
     def test_connection_error_stops_the_run(self):
         self._apartment_request(rental_id=BLOCKED_RENTAL_ID)
         self._apartment_request(rental_id=FREE_RENTAL_ID)

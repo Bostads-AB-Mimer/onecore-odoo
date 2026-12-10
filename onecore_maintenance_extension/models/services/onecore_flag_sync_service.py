@@ -610,6 +610,11 @@ class OneCoreFlagSyncService:
                 _logger.warning(
                     "Missing-tenant refetch failed for od-%s: %s", record.id, err
                 )
+            # Anything else, such as an unexpected payload or a user saving the
+            # same request. Let through, it would fail the whole run, and Odoo
+            # deactivates a cron that keeps failing.
+            except Exception:
+                _logger.exception("Missing-tenant refetch failed for od-%s", record.id)
             # remaining=0: a request OneCore has no lease for stays a
             # candidate, so the cron must not loop this job.
             self.env["ir.cron"]._commit_progress(1, remaining=0)

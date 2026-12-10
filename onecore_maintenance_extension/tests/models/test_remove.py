@@ -252,8 +252,8 @@ class TestRemoveTenant(TransactionCase):
         self.assertTrue(self.env["maintenance.rental.property"].browse(rp_id).exists())
 
     def test_vacated_request_is_not_auto_refetched(self):
-        """manually_vacated is what stops the empty-tenant auto-refetch from
-        silently re-populating the tenant we just removed."""
+        """manually_vacated is what stops refetch_missing_tenant from silently
+        re-populating the tenant we just removed."""
         request = self._request_with_everything()
         self.service.remove_tenant(request)
 
