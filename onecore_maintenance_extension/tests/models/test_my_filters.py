@@ -780,6 +780,20 @@ class TestInMyDistrictAsDistrictChef(MyFiltersFixture, TransactionCase):
             self.own_here | self.other_here | self.done,
         )
 
+    def test_steward_in_no_team_finds_their_areas_district(self):
+        """A kvartersvärd's district is also the district of their kvv area."""
+        ost_steward = create_internal_user(
+            self.env, oauth_uid="keycloak-sub-someone-else"
+        )
+        self.assertMatches(
+            ost_steward, [("in_my_district", "=", True)], self.own_elsewhere
+        )
+        self.assertMatches(
+            ost_steward,
+            [("in_my_district", "=", False)],
+            self.own_here | self.other_here | self.blank | self.done,
+        )
+
     def test_user_without_keycloak_id_or_team_still_finds_nothing(self):
         self.assertMatches(
             self.blank_user,

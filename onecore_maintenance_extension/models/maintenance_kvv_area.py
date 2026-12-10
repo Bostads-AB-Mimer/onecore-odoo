@@ -1,4 +1,8 @@
 from odoo import api, fields, models
+from odoo.exceptions import UserError
+
+from .request_buckets import BUCKET_LABELS, STEWARD_LIST_BUCKETS
+from .services.area_overview_service import AreaOverviewService
 
 
 class OnecoreMaintenanceKvvArea(models.Model):
@@ -45,3 +49,27 @@ class OnecoreMaintenanceKvvArea(models.Model):
     def _compute_display_name(self):
         for area in self:
             area.display_name = area.name or area.code
+
+    @api.model
+    def get_overview(self):
+        """The overview's district and kvv-area boxes for the current user
+        (AreaOverviewService.overview). Counted in the user's own env."""
+        self.env["maintenance.request"].check_access("read")
+        return AreaOverviewService(self.env).overview()
+
+    def action_open_steward_requests(self):
+        """The requests behind one number of the area box (context:
+        request_bucket). Returns the bucket's act_window record, which keeps
+        its path, so the list survives a new tab, a shared link or Back."""
+        self.check_access("read")
+        self.ensure_one()
+        bucket = self.env.context.get("request_bucket")
+        if bucket not in STEWARD_LIST_BUCKETS:
+            raise UserError(f"Okänd siffra i kvartersvärdsområdet: {bucket!r}.")
+        action = self.env["ir.actions.act_window"]._for_xml_id(
+            f"onecore_maintenance_extension.action_steward_{bucket}"
+        )
+        heading = " ".join(part for part in (self.code, self.responsible_name) if part)
+        title = f"{heading}: {BUCKET_LABELS[bucket]}"
+        action.update(name=title, display_name=title)
+        return action
