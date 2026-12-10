@@ -1,4 +1,4 @@
-"""Set an ICU collation on a database column."""
+"""ICU collations: set one on a database column, or use one in a query."""
 
 import logging
 
@@ -92,3 +92,19 @@ def ensure_column_collation(
 
     _logger.info("Set collation %s on %s.%s.", collation, table, column)
     return True
+
+
+def collation_exists(cr, collation: str) -> bool:
+    """Whether the database has the collation, asked once per cursor."""
+    key = ("onecore.collation_exists", collation)
+    if key not in cr.cache:
+        cr.execute(SQL("SELECT 1 FROM pg_collation WHERE collname = %s", collation))
+        cr.cache[key] = bool(cr.fetchone())
+    return cr.cache[key]
+
+
+def collate_if_available(cr, expr: SQL, collation: str) -> SQL:
+    """The expression in the collation, or as it is when the database lacks it."""
+    if not collation_exists(cr, collation):
+        return expr
+    return SQL("(%s) COLLATE %s", expr, SQL.identifier(collation))
