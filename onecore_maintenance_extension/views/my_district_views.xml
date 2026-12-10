@@ -2,7 +2,7 @@
 <odoo>
     <!-- "Mitt distrikt" — the request list opened on the
          requests in the districts whose resource groups the current user is
-         a member of. One menu entry for everyone; the in_my_district field
+         a member of, or which the user leads or deputises. One menu entry for everyone; the in_my_district field
          (models/mixins/search_fields_mixin.py) resolves the district per
          user, which is what "a default view per resursgrupp" reduces to.
 
@@ -21,7 +21,8 @@
             <p class="o_view_nocontent_smiling_face">Inga ärenden i ditt distrikt</p>
             <p>
                 Här visas ärenden i de distrikt vars resursgrupper du är medlem
-                i, oavsett vilken resursgrupp ärendet ligger hos just nu.
+                i, eller där du är distriktschef eller biträdande, oavsett
+                vilken resursgrupp ärendet ligger hos just nu.
             </p>
         </field>
     </record>

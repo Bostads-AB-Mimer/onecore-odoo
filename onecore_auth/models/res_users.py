@@ -5,15 +5,18 @@ depends on ``auth_oauth`` is guaranteed to load after it — and stock
 ``_auth_oauth_signin`` does not call super(), so an override that loads
 first is silently dead.
 
-One override, two jobs, in this order:
+One override, three jobs, in this order:
 
 1. MIM-2010 — get a login for the Keycloak subject. Stock only knows users
    that already carry the subject as ``oauth_uid``; an employee who has never
    logged in via Keycloak is re-linked (existing account) or created (new
    employee) here instead of being turned away.
-2. MIM-2011 — copy the AD department claim onto that user. Last on purpose,
-   so a user created or re-linked a moment ago gets their department in the
-   very same login.
+2. MIM-2011 — copy the AD department claim onto that user. After the
+   login lookup on purpose, so a user created or re-linked a moment ago gets
+   their department in the very same login.
+3. ``_after_keycloak_signin`` — a cooperative no-op that other modules fill
+   in (the start page in onecore_maintenance_extension). Runs last, in a
+   savepoint, and never blocks the login.
 """
 
 import logging
@@ -69,6 +72,16 @@ class ResUsers(models.Model):
             login = self._signin_unknown_subject(provider, validation, params)
         if login:
             self._sync_ad_office_location(login, validation)
+            # Never raises, for the same reason as _sync_ad_office_location:
+            # the controller turns any exception into a failed login. The
+            # savepoint rolls back only the hook after a database error.
+            try:
+                with self.env.cr.savepoint():
+                    self._after_keycloak_signin(login, validation)
+            except Exception:
+                _logger.exception(
+                    "Keycloak login: after-signin hook failed for %s", login
+                )
         return login
 
     # ------------------------------------------------------------------
@@ -327,7 +340,7 @@ class ResUsers(models.Model):
         )
         return user.login
 
-    # Two hooks other modules add to. Cooperative on purpose — getattr(super())
+    # Hooks other modules add to. Cooperative on purpose — getattr(super())
     # instead of a plain super() call: the modules that contribute
     # (onecore_maintenance_extension today) and this one do not depend on each
     # other, so their load order, and with it the MRO, is undefined. With a
@@ -352,6 +365,18 @@ class ResUsers(models.Model):
         """
         parent = getattr(super(), "_auto_relink_group_ids", None)
         return list(parent(user) if parent else [])
+
+    @api.model
+    def _after_keycloak_signin(self, login, validation):
+        """Runs last in every Keycloak login that found a ``login``.
+
+        Nothing from this module; other modules add to it (cooperative, same
+        as above). Called inside a savepoint, and its exceptions are logged,
+        never raised.
+        """
+        parent = getattr(super(), "_after_keycloak_signin", None)
+        if parent:
+            parent(login, validation)
 
     @api.model
     def _auto_create_user_values(self, validation):
