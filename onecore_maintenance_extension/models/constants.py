@@ -139,6 +139,9 @@ LOCATION_LINK_FIELDS = (
     "property_id",
 )
 
+# The ärende's links to the snapshots it owns: its places, contract and tenant.
+SNAPSHOT_LINK_FIELDS = LOCATION_LINK_FIELDS + ("lease_id", "tenant_id")
+
 # Utrymmen whose new ärenden can be saved without a location link.
 PLACE_OPTIONAL_SPACES = ("Övrigt", "Gården/Utomhus")
 
