@@ -60,6 +60,10 @@ SEARCH_TYPES = [
     ("propertyName", "Fastighetsnamn"),
 ]
 
+# The category onecore's work-order odoo-adapter files inspection ärenden
+# under. It has no xml-id, so both sides find it by this name.
+INSPECTION_CATEGORY_NAME = "Besiktning"
+
 PRIORITY_CUSTOM = "custom"
 
 # Prioritet presets. The value of every non-custom entry IS the number of days

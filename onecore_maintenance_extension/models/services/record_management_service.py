@@ -1,12 +1,14 @@
 """Record management service for maintenance requests."""
 
 import base64
-import datetime
 import logging
+
+from markupsafe import Markup, escape
 from odoo import _, fields
 from odoo.exceptions import UserError
 from odoo.fields import Domain
 from ..constants import (
+    INSPECTION_CATEGORY_NAME,
     LOCATION_LINK_FIELDS,
     PLACE_OPTIONAL_SPACES,
     SNAPSHOT_LINK_FIELDS,
@@ -417,36 +419,61 @@ class RecordManagementService:
         elif not request.close_date and request.stage_id.done:
             request.close_date = self.env["fields"].Date.today()
 
-    def handle_empty_tenant_logic(self, record):
-        """Handle logic for empty tenants and recently added tenants."""
-        if record.lease_name and record.create_date or not record.create_date:
-            record.empty_tenant = False
-        else:
-            record.empty_tenant = True
+    def missing_tenant_domain(self):
+        """Requests whose lease and tenant may be fetched from OneCore.
 
-        if record.recently_added_tenant and record.tenant_id:
-            # Check if the tenant was created more than two weeks ago
-            if (datetime.datetime.now() - record.tenant_id.create_date).days > 14:
-                record.recently_added_tenant = False
-        else:
-            record.recently_added_tenant = False
+        A manually vacated request is left alone for good: it was raised on a
+        vacant object, so a tenant who moves in later must not be attached to
+        it retroactively. Only the backfill wizard clears that flag, by
+        attaching a contract. OneCore raises inspections without a lease on
+        purpose: after a move-out, the current tenant is not theirs.
+        """
+        return [
+            ("rental_property_id", "!=", False),
+            ("lease_id", "=", False),
+            ("tenant_id", "=", False),
+            ("manually_vacated", "=", False),
+            (
+                "maintenance_request_category_id",
+                "not any",
+                [("name", "=", INSPECTION_CATEGORY_NAME)],
+            ),
+        ]
 
-        if (
-            record.rental_property_id
-            and not record.lease_id
-            # User deliberately left it vacant — and deliberately for good: the
-            # ärende was raised on a vacant object, so a tenant who moves in later
-            # must not be attached to it retroactively. Only the backfill wizard
-            # clears the flag, by attaching a contract.
-            and not record.manually_vacated
-        ):  # Empty tenant / lease
-            self._create_missing_lease_and_tenant(record)
+    def refetch_missing_tenant(self, record, api=None):
+        """Attach the signed lease and tenant OneCore now has for the rental
+        property of a request in ``missing_tenant_domain``, and log it on the
+        request.
+
+        Returns True when a lease was attached.
+        """
+        if not record.filtered_domain(self.missing_tenant_domain()):
+            return False
+
+        was_hidden = record.hidden_from_my_pages
+        # The one note below replaces the per-field change notes.
+        untracked = record.with_context(skip_change_tracking=True)
+        self._create_missing_lease_and_tenant(untracked, api=api)
+        if not record.lease_id:
+            return False
+
+        lines = [Markup("Kontrakt: – → %s") % escape(record.lease_id.display_name)]
+        if record.tenant_id:
+            lines.append(
+                Markup("Hyresgäst: – → %s") % escape(record.tenant_id.display_name)
+            )
+        if record.hidden_from_my_pages and not was_hidden:
+            lines.append(Markup("Dold från Mimer.nu: Nej → Ja"))
+        record._message_log(
+            body=Markup("<div>") + Markup("<br/>").join(lines) + Markup("</div>")
+        )
+        return True
 
     def flag_new_tenant_attached(self, record):
         """Mark a request whose FIRST tenant was just attached (MIM-1953).
 
         Called only on a genuine no-tenant -> tenant transition, from both
-        the passive OneCore refetch (_create_tenant, below) and the
+        the OneCore refetch (_create_tenant, below) and the
         "Lägg till/ändra hyresgäst" backfill wizard. A request raised with no
         tenant (e.g. a supplier work order on a vacant apartment) must not
         surface to whoever moves in afterwards — hidden_from_my_pages is a
@@ -571,32 +598,37 @@ class RecordManagementService:
         both fields, so its trashcan empties the whole section. The rental object
         is left untouched.
 
-        ``manually_vacated`` is what makes the removal stick: without it the
-        empty-tenant auto-refetch in :meth:`handle_empty_tenant_logic` would
-        re-populate the tenant we just deleted.
+        ``manually_vacated`` is what makes the removal stick: without it
+        :meth:`refetch_missing_tenant` would re-populate the tenant we just
+        deleted.
         """
         old_lease, old_tenant = request.lease_id, request.tenant_id
-        request.write({"lease_id": False, "tenant_id": False, "manually_vacated": True})
+        request.write(
+            {
+                "lease_id": False,
+                "tenant_id": False,
+                "manually_vacated": True,
+                "recently_added_tenant": False,
+            }
+        )
         self.unlink_record(old_lease)
         self.unlink_record(old_tenant)
 
-    def _create_missing_lease_and_tenant(self, record):
+    def _create_missing_lease_and_tenant(self, record, api=None):
         """Create missing lease and tenant data from API."""
-        api = core_api.CoreApi(self.env)
-        data = api.fetch_form_data(
+        api = api or core_api.CoreApi(self.env)
+        found = api.fetch_leases(
             "rentalObjectId",
             record.rental_property_id.rental_property_id,
             record.space_caption,
         )
-        if not data:
-            return
 
         # Signed leases only: the person on an unsigned one isn't a tenant yet.
         leases = [
-            item["lease"]
-            for item in data
-            if item.get("lease")
-            and normalize_lease_status(item["lease"].get("status"))
+            lease
+            for lease in found
+            if lease
+            and normalize_lease_status(lease.get("status"))
             not in UNSIGNED_LEASE_STATUSES
         ]
         # No signed lease for this rental property: skip lease/tenant creation
@@ -648,5 +680,4 @@ class RecordManagementService:
         )
 
         record.tenant_id = recently_added_tenant_record.id
-        record.empty_tenant = False
         self.flag_new_tenant_attached(record)

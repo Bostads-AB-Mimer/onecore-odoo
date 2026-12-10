@@ -27,6 +27,6 @@ class TenantFieldsMixin(models.AbstractModel):
     )
     empty_tenant = fields.Boolean(string="No tenant", store=False, compute="_compute_empty_tenant")
     # Set when the user deliberately attaches a rental object with no contract via
-    # the backfill wizard. Suppresses the empty-tenant auto-fetch so the object
+    # the backfill wizard. Suppresses the missing-tenant refetch so the object
     # stays genuinely vacant (MIM-1841).
     manually_vacated = fields.Boolean(string="Manuellt tomställd", store=True, default=False)
