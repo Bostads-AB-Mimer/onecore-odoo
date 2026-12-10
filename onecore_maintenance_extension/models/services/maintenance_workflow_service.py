@@ -488,9 +488,10 @@ class FieldChangeTracker:
         # already in the chatter
         "last_supplier_message_at",
         "supplier_message_unread",
-        # Link computes the form renders, never a change of their own
+        # Computes the form renders, never a change of their own
         "customer_card_url",
         "google_maps_url",
+        "place_address",
         # Makulerad and its Mina sidor flag (CancellationService), which logs
         # its own note on cancel and reopen
         "archive",
