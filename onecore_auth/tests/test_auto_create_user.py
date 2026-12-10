@@ -710,17 +710,12 @@ class TestAutoCreateUser(TransactionCase):
         if "maintenance.kvv.area" not in self.env:
             self.skipTest("onecore_maintenance_extension is not installed")
 
-    def _my_area(self):
+    def _overview(self):
         return self.env["ir.actions.actions"].browse(
-            self.env.ref("onecore_maintenance_extension.action_my_kvv_area_requests").id
+            self.env.ref("onecore_maintenance_extension.action_area_overview").id
         )
 
-    def _my_district(self):
-        return self.env["ir.actions.actions"].browse(
-            self.env.ref("onecore_maintenance_extension.action_my_district_requests").id
-        )
-
-    def test_new_kvv_lands_on_my_area_at_the_first_login(self):
+    def test_new_kvv_lands_on_the_overview_at_the_first_login(self):
         self._require_maintenance()
         self.env["maintenance.kvv.area"].sudo().create(
             {"code": "61141", "name": "Väst 1", "responsible_keycloak_id": "sub-kvv-ny"}
@@ -729,9 +724,9 @@ class TestAutoCreateUser(TransactionCase):
         login = self._signin("sub-kvv-ny", "kvv.ny@mimer.nu")
 
         self.assertEqual(login, "kvv.ny@mimer.nu")
-        self.assertEqual(self._by_login("kvv.ny@mimer.nu").action_id, self._my_area())
+        self.assertEqual(self._by_login("kvv.ny@mimer.nu").action_id, self._overview())
 
-    def test_relinked_chef_lands_on_my_district(self):
+    def test_relinked_chef_lands_on_the_overview(self):
         self._require_maintenance()
         self.env["maintenance.cost.center"].sudo().create(
             {"code": "61140", "name": "Distrikt Väst", "deputy_keycloak_id": "sub-chef"}
@@ -742,7 +737,7 @@ class TestAutoCreateUser(TransactionCase):
 
         self.assertEqual(login, "chef@mimer.nu")
         self.assertEqual(user.oauth_uid, "sub-chef")
-        self.assertEqual(user.action_id, self._my_district())
+        self.assertEqual(user.action_id, self._overview())
 
     def test_known_kvv_gets_a_start_page_only_when_they_have_none(self):
         self._require_maintenance()
@@ -767,7 +762,7 @@ class TestAutoCreateUser(TransactionCase):
         self._signin("sub-tom", "tom@mimer.nu")
         self._signin("sub-vald", "vald@mimer.nu")
 
-        self.assertEqual(empty.action_id, self._my_area())
+        self.assertEqual(empty.action_id, self._overview())
         self.assertEqual(chosen.action_id.id, stock.id)
 
     def test_failing_start_page_never_blocks_the_login(self):

@@ -75,7 +75,7 @@ class TestAutoCreateHooks(TransactionCase):
 
         self.assertEqual(
             kvv.action_id.id,
-            self.env.ref("onecore_maintenance_extension.action_my_kvv_area_requests").id,
+            self.env.ref("onecore_maintenance_extension.action_area_overview").id,
         )
 
     def test_after_signin_hook_keeps_a_chosen_start_page(self):
@@ -95,5 +95,5 @@ class TestAutoCreateHooks(TransactionCase):
         self.assertEqual(chef.action_id.id, stock.id)
         self.assertEqual(
             fresh_chef.action_id.id,
-            self.env.ref("onecore_maintenance_extension.action_my_district_requests").id,
+            self.env.ref("onecore_maintenance_extension.action_area_overview").id,
         )

@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+
+    <t t-name="onecore_maintenance_extension.AreaOverview">
+        <div t-att-class="props.className">
+            <Layout display="display" className="'o_area_overview bg-100'">
+                <div class="p-3">
+                    <div t-if="state.status === 'loading'" aria-busy="true" aria-label="Laddar översikten">
+                        <div class="o_area_overview_placeholder rounded mb-3"/>
+                        <div class="o_area_overview_grid">
+                            <div t-foreach="[1, 2, 3, 4]" t-as="placeholder" t-key="placeholder"
+                                 class="o_area_overview_placeholder rounded"/>
+                        </div>
+                    </div>
+
+                    <div t-elif="state.status === 'error'" class="text-center text-muted py-4" role="alert">
+                        <p>Översikten kunde inte laddas. Kontrollera anslutningen och försök igen.</p>
+                        <button type="button" class="btn btn-primary" t-on-click="() => this.load()">Försök igen</button>
+                    </div>
+
+                    <div t-elif="!state.districts.length" class="text-center text-muted py-4">
+                        <p>Du är inte kopplad till något distrikt eller kvartersvärdsområde, så det finns inget att visa. Hör av dig till din chef eller support om det är fel.</p>
+                    </div>
+
+                    <t t-else="">
+                        <section t-foreach="state.districts" t-as="district" t-key="district.team_id" class="mb-4">
+                            <div class="bg-view border rounded p-3 mb-3">
+                                <h2 class="fs-5 mb-2">
+                                    <t t-esc="district.name"/>
+                                    <span class="text-muted fw-normal small"> · alla ärenden i distriktet</span>
+                                </h2>
+                                <t t-set="numbers" t-value="districtNumbers(district)"/>
+                                <div t-if="numbers.length" class="d-flex flex-wrap column-gap-4 row-gap-2">
+                                    <button t-foreach="numbers" t-as="number" t-key="number.bucket"
+                                            type="button"
+                                            class="btn btn-link o_team_card_link o_area_overview_number d-flex align-items-center gap-2 text-reset text-decoration-none text-start"
+                                            t-on-click="() => this.openNumber('maintenance.team', district.team_id, number.method, number.bucket)">
+                                        <span class="fw-bold fs-4" t-esc="number.count"/>
+                                        <span t-att-class="labelClasses[number.bucket]" t-esc="labels[number.bucket]"/>
+                                    </button>
+                                </div>
+                                <div t-else="" class="text-muted">Inga ärenden just nu</div>
+                            </div>
+
+                            <t t-if="district.areas.length">
+                                <h3 class="small text-muted fw-bold mb-2">Kvartersvärdsområden · ärenden där kvartersvärden är resurs eller beställare</h3>
+                                <div class="o_area_overview_grid">
+                                    <div t-foreach="district.areas" t-as="area" t-key="area.id"
+                                         class="bg-view border rounded p-3"
+                                         t-att-class="{ 'o_area_overview_mine': area.is_mine }">
+                                        <div class="d-flex flex-wrap align-items-center column-gap-2 row-gap-1">
+                                            <h4 class="fs-6 fw-bold text-break mb-0" t-esc="areaHeading(area)"/>
+                                            <span t-if="area.is_mine" class="badge rounded-pill text-bg-primary">Ditt område</span>
+                                        </div>
+                                        <div t-if="area.responsible_name" class="small text-muted" t-esc="area.responsible_name"/>
+                                        <t t-set="numbers" t-value="areaNumbers(area)"/>
+                                        <div t-if="numbers.length" class="d-flex flex-column align-items-start gap-1 mt-2">
+                                            <button t-foreach="numbers" t-as="number" t-key="number.bucket"
+                                                    type="button"
+                                                    class="btn btn-link o_team_card_link o_area_overview_number d-flex align-items-center gap-2 text-reset text-decoration-none text-start"
+                                                    t-on-click="() => this.openNumber('maintenance.kvv.area', area.id, number.method, number.bucket)">
+                                                <span class="o_area_overview_count fw-bold text-end" t-esc="number.count"/>
+                                                <span t-att-class="labelClasses[number.bucket]" t-esc="labels[number.bucket]"/>
+                                            </button>
+                                        </div>
+                                        <div t-else="" class="text-muted small mt-2">Inga ärenden just nu</div>
+                                    </div>
+                                </div>
+                            </t>
+                        </section>
+                    </t>
+                </div>
+            </Layout>
+        </div>
+    </t>
+
+</templates>

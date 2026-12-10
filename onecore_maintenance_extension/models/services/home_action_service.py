@@ -1,11 +1,10 @@
 """Start page (res.users.action_id) for kvartersvärdar and distriktschefer.
 
-A kvartersvärd lands on "Mitt område", a distriktschef or biträdande
-distriktschef on "Mitt distrikt". Kvartersvärdar are matched on
+A kvartersvärd, a distriktschef and a biträdande distriktschef land on
+"Översikt". Kvartersvärdar are matched on
 maintenance.kvv.area.responsible_keycloak_id, chefs and deputies on
 maintenance.cost.center.lead_keycloak_id / deputy_keycloak_id, always against
-the user's stored oauth_uid. A kvartersvärd who is also a chef gets
-"Mitt område".
+the user's stored oauth_uid.
 
 Only users without a start page get one, and a start page is never cleared
 when the role ends: an admin changes it by hand. Applied at every Keycloak
@@ -17,8 +16,7 @@ import logging
 
 _logger = logging.getLogger(__name__)
 
-MY_AREA_ACTION = "onecore_maintenance_extension.action_my_kvv_area_requests"
-MY_DISTRICT_ACTION = "onecore_maintenance_extension.action_my_district_requests"
+OVERVIEW_ACTION = "onecore_maintenance_extension.action_area_overview"
 
 
 class HomeActionService:
@@ -53,19 +51,12 @@ class HomeActionService:
         return self._kvv_keycloak_ids() | self._chef_keycloak_ids()
 
     def _actions(self):
-        return (
-            self.env.ref(MY_AREA_ACTION, raise_if_not_found=False),
-            self.env.ref(MY_DISTRICT_ACTION, raise_if_not_found=False),
-        )
+        return self.env.ref(OVERVIEW_ACTION, raise_if_not_found=False)
 
     @staticmethod
-    def _pick(keycloak_id, kvv_ids, chef_ids, my_area, my_district):
-        if not keycloak_id:
-            return None
-        if keycloak_id in kvv_ids:
-            return my_area or None
-        if keycloak_id in chef_ids:
-            return my_district or None
+    def _pick(keycloak_id, kvv_ids, chef_ids, overview):
+        if keycloak_id and (keycloak_id in kvv_ids or keycloak_id in chef_ids):
+            return overview or None
         return None
 
     # ------------------------------------------------------------------
@@ -96,20 +87,14 @@ class HomeActionService:
         candidates = users.filtered(lambda u: self._qualifies(u, contractor_group))
         if not candidates:
             return users.browse()
-        my_area, my_district = self._actions()
+        overview = self._actions()
         kvv_ids = self._kvv_keycloak_ids()
         chef_ids = self._chef_keycloak_ids()
-        by_action = {}
-        for user in candidates:
-            action = self._pick(user.oauth_uid, kvv_ids, chef_ids, my_area, my_district)
-            if action:
-                by_action.setdefault(action, users.browse())
-                by_action[action] |= user
-        changed = users.browse()
-        for action, group in by_action.items():
-            group.write({"action_id": action.id})
-            changed |= group
+        changed = candidates.filtered(
+            lambda u: self._pick(u.oauth_uid, kvv_ids, chef_ids, overview)
+        )
         if changed:
+            changed.write({"action_id": overview.id})
             _logger.info(
                 "Start page set for %s users: %s",
                 len(changed),
