@@ -554,6 +554,8 @@ class ManagementAreaService:
                 "name": tree.get("name") or False,
                 **self._user_summary_vals("lead", tree.get("lead")),
                 **self._user_summary_vals("deputy", tree.get("deputy")),
+                "lead_keycloak_id": (tree.get("lead") or {}).get("id") or False,
+                "deputy_keycloak_id": (tree.get("deputy") or {}).get("id") or False,
             }
             record = existing.get(code)
             if record:

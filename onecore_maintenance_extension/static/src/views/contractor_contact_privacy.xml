@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+    <!-- @-mention suggestion: no email for external contractors -->
+    <t t-inherit="mail.Composer.suggestionPartner" t-inherit-mode="extension">
+        <xpath expr="//t[@t-if='partner.email'][@t-set='title']" position="attributes">
+            <attribute name="t-if">partner.email and !option.hideEmail</attribute>
+        </xpath>
+        <xpath expr="//strong[hasclass('o-mail-Composer-suggestionPartner-name')]" position="attributes">
+            <attribute name="t-att-class">{'o-has-email': partner.email and !option.hideEmail, 'mw-100': !partner.email or option.hideEmail}</attribute>
+        </xpath>
+        <xpath expr="//span[@t-if='partner.email']" position="attributes">
+            <attribute name="t-if">partner.email and !option.hideEmail</attribute>
+        </xpath>
+    </t>
+
+    <!-- Notification envelope (its popover lists recipients' and incoming To/Cc emails): hidden for external contractors -->
+    <t t-inherit="mail.Message.notification" t-inherit-mode="extension">
+        <xpath expr="//div[@t-if]" position="attributes">
+            <attribute name="t-if">message.thread?.eq(props.thread) and message.notification_ids.length > 0 and !onecoreHideEmails</attribute>
+        </xpath>
+        <xpath expr="//div[@t-elif]" position="attributes">
+            <attribute name="t-elif">message.thread?.eq(props.thread) and (message.incoming_email_to?.length or message.incoming_email_cc?.length) and !onecoreHideEmails</attribute>
+        </xpath>
+    </t>
+
+    <!-- "Add Followers" lists employees' emails: hidden for external contractors -->
+    <t t-inherit="mail.FollowerList" t-inherit-mode="extension">
+        <xpath expr="//t[@t-if='props.thread.hasWriteAccess']" position="attributes">
+            <attribute name="t-if">props.thread.hasWriteAccess and onecoreCanAddFollowers</attribute>
+        </xpath>
+    </t>
+</templates>
