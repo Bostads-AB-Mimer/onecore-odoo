@@ -490,6 +490,7 @@ class OneCoreMaintenanceRequest(
     customer_card_url = fields.Char(
         string="Kundkort i OneCore", compute="_compute_customer_card_url"
     )
+    place_address = fields.Char("Adress", compute="_compute_place_address")
     google_maps_url = fields.Char(
         string="Google Maps", compute="_compute_google_maps_url"
     )
@@ -670,12 +671,14 @@ class OneCoreMaintenanceRequest(
     # COMPUTED FIELD METHODS
     # ============================================================================
 
-    @api.depends(
-        "space_caption",
-    )
+    @api.depends("space_caption", *LOCATION_LINK_FIELDS)
     def _compute_form_state(self):
+        service = RecordManagementService(self.env)
         for record in self:
-            if record.space_caption == "Bilplats":
+            place = service.place_without_object(record)
+            if place:
+                record.form_state = place
+            elif record.space_caption == "Bilplats":
                 record.form_state = "parking-space"
             elif record.space_caption == "Fastighet":
                 record.form_state = "property"
@@ -704,6 +707,16 @@ class OneCoreMaintenanceRequest(
             else:
                 # Fallback for any undefined space_caption
                 record.form_state = "rental-property"
+
+    @api.depends("space_caption", "address", *LOCATION_LINK_FIELDS)
+    def _compute_place_address(self):
+        service = RecordManagementService(self.env)
+        for record in self:
+            record.place_address = (
+                record._origin.address
+                if service.place_without_object(record)
+                else False
+            )
 
     @api.depends("rental_property_id", "rental_property_option_id", "space_caption")
     def _compute_floor_plan(self):
@@ -1460,10 +1473,12 @@ class OneCoreMaintenanceRequest(
                 else False
             )
 
-    @api.depends("rental_property_address")
+    @api.depends("rental_property_address", "place_address")
     def _compute_google_maps_url(self):
         for record in self:
-            address = (record.rental_property_address or "").strip()
+            address = (
+                record.rental_property_address or record.place_address or ""
+            ).strip()
             record.google_maps_url = (
                 f"https://maps.google.com/?q={urllib.parse.quote(address)}"
                 if address

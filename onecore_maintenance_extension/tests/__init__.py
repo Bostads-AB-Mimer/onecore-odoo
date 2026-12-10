@@ -62,6 +62,7 @@ from .models import test_create_location_links
 from .models import test_location_address
 from .models import test_address_collation
 from .models import test_require_place
+from .models import test_place_without_object
 from .models import test_pass_on_orderer
 from .models import test_object_number
 from .migrations import test_migration_19_0_1_0_14

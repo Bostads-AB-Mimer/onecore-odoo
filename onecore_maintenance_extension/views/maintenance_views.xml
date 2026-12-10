@@ -598,6 +598,17 @@
                                             invisible="create_date != False" />
                                         <field name="building_name" string="Byggnad"
                                             invisible="not building_name or not create_date" />
+                                        <div class="d-flex align-items-center"
+                                            invisible="not place_address">
+                                            <label for="place_address" string="Adress" />
+                                            <field name="google_maps_url" nolabel="1"
+                                                widget="mimer_icon_link"
+                                                options="{'icon': 'fa fa-map-marker', 'title': 'Öppna i Google Maps'}"
+                                                class="ms-1 w-auto"
+                                                invisible="not google_maps_url" />
+                                        </div>
+                                        <field name="place_address" nolabel="1"
+                                            invisible="not place_address" />
                                         <field name="building_code" string="Byggnadskod"
                                             invisible="not building_code" />
                                         <field name="building_type_name" string="Byggnadstyp"
