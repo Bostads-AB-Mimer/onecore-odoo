@@ -15,6 +15,7 @@ from ...utils.test_utils import (
     create_facility_option,
     create_tenant_option,
     create_lease_option,
+    create_internal_user,
 )
 
 CORE_API_PATH = "odoo.addons.onecore_api.core_api.CoreApi"
@@ -437,7 +438,7 @@ class TestEmptyTenantRefetchOutage(TransactionCase):
             self.env,
             space_caption="Lägenhet",
             rental_property_option_id=rental_property_option.id,
-        )
+        ).with_user(create_internal_user(self.env))
 
     def _read_empty_tenant(self):
         self.request.invalidate_recordset()

@@ -899,11 +899,15 @@ class CoreApi:
                     location_type, "residence"
                 )
                 # Only the object lookup can miss: a 404 for its maintenance
-                # units is a failed call.
+                # units is a failed call. For a residence id it doesn't know,
+                # core answers 500 instead of 404.
                 try:
                     rental_object = getattr(self, OBJECT_KIND_FETCHERS[kind])(value)
                 except requests.HTTPError as err:
-                    if not is_not_found(err):
+                    status = getattr(err.response, "status_code", None)
+                    if not (
+                        is_not_found(err) or (kind == "residence" and status == 500)
+                    ):
                         raise
                     return None
 

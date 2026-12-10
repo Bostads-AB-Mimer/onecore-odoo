@@ -1137,6 +1137,32 @@ class TestFetchFormData:
             api.fetch_form_data("rentalObjectId", "705-010-04-0101", "Lägenhet")
 
     @patch.object(CoreApi, 'fetch_leases', return_value=[])
+    @patch.object(CoreApi, 'fetch_residence')
+    def test_unknown_residence_id_answered_with_500_is_a_miss(
+        self, mock_fetch_residence, mock_fetch_leases, api
+    ):
+        """Core answers 500, not 404, for a residence id it doesn't know."""
+        mock_fetch_residence.side_effect = http_error(500)
+        assert api.fetch_form_data(
+            "rentalObjectId", "705-010-04-9999", "Lägenhet"
+        ) is None
+
+        mock_fetch_residence.side_effect = http_error(503)
+        with pytest.raises(requests.HTTPError):
+            api.fetch_form_data("rentalObjectId", "705-010-04-9999", "Lägenhet")
+
+    @patch.object(CoreApi, 'fetch_leases', return_value=[])
+    @patch.object(CoreApi, 'fetch_residence', return_value={"property": {"code": "P1"}})
+    @patch.object(CoreApi, 'fetch_maintenance_units_for_object')
+    def test_failed_units_of_a_vacant_residence_raise(
+        self, mock_fetch_units, mock_fetch_residence, mock_fetch_leases, api
+    ):
+        mock_fetch_units.side_effect = http_error(500)
+
+        with pytest.raises(requests.HTTPError):
+            api.fetch_form_data("rentalObjectId", "705-010-04-0101", "Tvättstuga")
+
+    @patch.object(CoreApi, 'fetch_leases', return_value=[])
     @patch.object(CoreApi, 'fetch_parking_space')
     def test_failed_vacant_parking_space_lookup_raises(
         self, mock_fetch_parking, mock_fetch_leases, api
