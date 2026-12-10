@@ -9,6 +9,8 @@ from .request_buckets import (
     CARD_BLOCKS,
     CONDITION_BUCKETS,
     DISTRICT_LIST_BUCKETS,
+    NEW_INFO_CONDITION,
+    NEW_INFO_FLAGS,
     ORDERED_BUCKETS,
     OVERDUE_BUCKET,
     QUEUE_BUCKETS,
@@ -108,9 +110,7 @@ class MaintenanceTeam(models.Model):
     def _bucket_domain(self, buckets, bucket):
         domain = Domain("stage_id", "in", sorted(self._bucket_stage_ids(buckets)[bucket]))
         if buckets[bucket] is None:
-            domain &= Domain("customer_message_unread", "=", True) | Domain(
-                "recently_added_tenant", "=", True
-            )
+            domain &= NEW_INFO_CONDITION
         return domain
 
     def _card_bucket_domain(self, key):
@@ -141,15 +141,18 @@ class MaintenanceTeam(models.Model):
         counts = defaultdict(lambda: dict.fromkeys(buckets, 0))
         rows = self.env["maintenance.request"]._read_group(
             Domain(domain) & Domain("archive", "=", False),
-            [*groupby, "stage_id", "customer_message_unread", "recently_added_tenant"],
+            [*groupby, "stage_id", *NEW_INFO_FLAGS],
             ["__count"],
         )
-        for *keys, stage, message_unread, new_tenant, count in rows:
+        size = len(groupby)
+        for row in rows:
+            keys, stage = row[:size], row[size]
+            flags, count = row[size + 1 : -1], row[-1]
             key = tuple(k.id if isinstance(k, models.BaseModel) else k for k in keys)
             for bucket, xml_ids in buckets.items():
                 if stage.id not in stage_ids[bucket]:
                     continue
-                if xml_ids is None and not (message_unread or new_tenant):
+                if xml_ids is None and not any(flags):
                     continue
                 counts[key][bucket] += count
         return counts

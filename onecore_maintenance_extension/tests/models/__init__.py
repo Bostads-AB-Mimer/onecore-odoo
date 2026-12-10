@@ -31,7 +31,9 @@ from .services import test_external_contractor_service
 from . import test_direct_lookup
 from . import test_backfill_wizard
 from . import test_remove
+from . import test_form_read_writes_nothing
 from . import test_priority
 from . import test_close_request
 from . import test_my_filters
 from . import test_assign_kvv_responsible
+from . import test_customer_info_mark

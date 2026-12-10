@@ -1,6 +1,7 @@
 """OneCore snapshots on maintenance requests kept fresh by cron: viktig
-kundinfo + spärr skadedjur (the two kanban badges) and kontraktsstatus +
-sista debiteringsdatum (MIM-1954).
+kundinfo + spärr skadedjur (the two kanban badges), kontraktsstatus +
+sista debiteringsdatum (MIM-1954), and the lease and tenant of a request that
+has none, with the expiry of its "Ny hyresgäst" flag.
 
 The badges have to render in the kanban overview (MIM-1959), so neither may be
 computed on read - that would fire one OneCore call per card. Kontraktsstatus
@@ -13,13 +14,16 @@ ManagementAreaService (MIM-1869).
 Only records whose value actually changed are written. A run where nothing moved
 issues no UPDATE at all, which is what keeps a 15-minute cadence cheap - and is
 why there is no per-record "synced at" stamp: writing one would touch every open
-request every run.
+request every run. Expiring "Ny hyresgäst" is done in SQL, so that it leaves
+write_uid/write_date as they were.
 """
 
 import logging
 import random
 import time
+from datetime import timedelta
 
+import requests
 from markupsafe import Markup, escape
 
 from odoo import _, fields
@@ -27,6 +31,8 @@ from odoo.tools import config
 
 from ..constants import LEASE_STATUS_LABELS
 from ..utils.helpers import normalize_lease_status
+from .record_management_service import RecordManagementService
+from ....onecore_api import core_api
 
 _logger = logging.getLogger(__name__)
 
@@ -64,6 +70,9 @@ CONTACT_BATCH_SIZE = 200
 LEASE_BATCH_SIZE = 100
 LEASE_BATCH_TIMEOUT = 60
 
+# Full days a tenant stays "Ny hyresgäst" after being attached.
+RECENTLY_ADDED_TENANT_DAYS = 14
+
 
 def _cron_time_limit():
     """Seconds a cron thread may run before the server restarts it, or None.
@@ -78,8 +87,8 @@ def _cron_time_limit():
 
 
 class OneCoreFlagSyncService:
-    """Batch refresh of OneCore-sourced snapshots: the two kanban badge flags
-    and kontraktsstatus/sista debiteringsdatum."""
+    """Batch refresh of OneCore-sourced snapshots: the two kanban badge flags,
+    kontraktsstatus/sista debiteringsdatum and missing tenants."""
 
     def __init__(self, env):
         self.env = env
@@ -521,3 +530,128 @@ class OneCoreFlagSyncService:
                 % (_("Kontraktsstatus"), escape(old_label), escape(new_label)),
             )
         return 1
+
+    # ------------------------------------------------------------------
+    # Missing tenant and "Ny hyresgäst"
+    # ------------------------------------------------------------------
+    def missing_tenant_requests(self):
+        """Open, non-archived requests that lack a tenant OneCore may have."""
+        return (
+            self.env["maintenance.request"]
+            .sudo()
+            .search(
+                [("stage_id.done", "=", False), ("archive", "=", False)]
+                + RecordManagementService(self.env).missing_tenant_domain()
+            )
+        )
+
+    def refetch_missing_tenants(self, api=None):
+        """Ask OneCore for the lease and tenant of every request that lacks one.
+
+        Each request is committed before the next is looked up, and none is
+        started that could run past the cron time limit. An unreachable
+        OneCore or a refused token stops the run; any other failed lookup skips
+        that request.
+        Returns the number of requests that got a lease.
+        """
+        if not self.is_configured():
+            _logger.info("Missing-tenant refetch skipped: onecore_base_url is not set")
+            return 0
+
+        candidates = self.missing_tenant_requests()
+        # Shuffled so that a run stopped at the time limit leaves different
+        # requests for the next run, not always the same tail.
+        request_ids = list(candidates.ids)
+        random.shuffle(request_ids)
+        if not request_ids:
+            return 0
+
+        try:
+            api = self._api(api)
+        except requests.RequestException as err:  # the token POST
+            _logger.warning("Missing-tenant refetch: could not reach OneCore: %s", err)
+            return 0
+
+        record_service = RecordManagementService(self.env)
+        time_limit = _cron_time_limit()
+        started = time.monotonic()
+        attached = 0
+        for index, record in enumerate(candidates.browse(request_ids)):
+            # Two timeouts: a core without the new lease route is asked twice.
+            if (
+                index
+                and time_limit
+                and time.monotonic() - started + 2 * core_api.DEFAULT_TIMEOUT
+                > time_limit
+            ):
+                _logger.warning(
+                    "Missing-tenant refetch stopped after %s of %s requests to stay "
+                    "within the cron time limit (%ss); the rest wait for the next run",
+                    index,
+                    len(request_ids),
+                    time_limit,
+                )
+                break
+
+            try:
+                with self.env.cr.savepoint():
+                    attached += record_service.refetch_missing_tenant(record, api=api)
+            except (
+                requests.ConnectionError,
+                requests.Timeout,
+                core_api.TokenFetchError,
+            ) as err:
+                _logger.warning("Missing-tenant refetch stopped: %s", err)
+                break
+            except requests.RequestException as err:
+                _logger.warning(
+                    "Missing-tenant refetch failed for od-%s: %s", record.id, err
+                )
+            # Any other error, such as an unexpected payload or a concurrent
+            # save, also skips just this request.
+            except Exception:
+                _logger.exception("Missing-tenant refetch failed for od-%s", record.id)
+            # remaining=0: a request OneCore has no lease for stays a
+            # candidate, so the cron must not loop this job.
+            self.env["ir.cron"]._commit_progress(1, remaining=0)
+
+        _logger.info(
+            "Missing-tenant refetch: %s candidates, %s got a lease",
+            len(request_ids),
+            attached,
+        )
+        return attached
+
+    def expire_recently_added_tenants(self, now=None):
+        """Clear "Ny hyresgäst" where the tenant has been attached for more than
+        RECENTLY_ADDED_TENANT_DAYS full days, or is gone. Any stage, archived
+        requests included. Returns the number cleared.
+
+        Plain SQL on purpose: an ORM write would stamp write_uid/write_date,
+        and "senast ändrad" must not move when a flag runs out.
+        """
+        now = now or fields.Datetime.now()
+        cutoff = now - timedelta(days=RECENTLY_ADDED_TENANT_DAYS + 1)
+        expired = (
+            self.env["maintenance.request"]
+            .sudo()
+            .search(
+                [
+                    ("recently_added_tenant", "=", True),
+                    "|",
+                    ("tenant_id", "=", False),
+                    ("tenant_id.create_date", "<=", cutoff),
+                ]
+            )
+        )
+        if not expired:
+            return 0
+
+        self.env.cr.execute(
+            "UPDATE maintenance_request SET recently_added_tenant = false "
+            "WHERE id IN %s",
+            (tuple(expired.ids),),
+        )
+        self.env["maintenance.request"].invalidate_model(["recently_added_tenant"])
+        _logger.info('"Ny hyresgäst" expired on %s requests', len(expired))
+        return len(expired)

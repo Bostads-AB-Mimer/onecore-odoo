@@ -105,6 +105,40 @@
         </record>
 
         <!--
+        Lease and tenant on open requests whose rental property had no signed
+        lease when they were raised. One OneCore lookup per such request, each
+        committed on its own; a run stops before the cron time limit and the
+        next one takes the rest. Manually vacated requests are left alone.
+        -->
+        <record id="ir_cron_refetch_missing_tenants" model="ir.cron">
+            <field name="name">Ärenden: hämta saknad hyresgäst från OneCore</field>
+            <field name="model_id" ref="maintenance.model_maintenance_request"/>
+            <field name="state">code</field>
+            <field name="code">model._cron_refetch_missing_tenants()</field>
+            <field name="user_id" ref="base.user_root"/>
+            <field name="interval_number">1</field>
+            <field name="interval_type">hours</field>
+            <field name="active" eval="True"/>
+        </record>
+
+        <!--
+        Clears "Ny hyresgäst" 14 days after the tenant was attached. Pure DB
+        work, done in SQL so that "senast ändrad" stays as it was. Nightly:
+        the flag counts whole days.
+        -->
+        <record id="ir_cron_expire_recently_added_tenants" model="ir.cron">
+            <field name="name">Ärenden: släck Ny hyresgäst efter 14 dagar</field>
+            <field name="model_id" ref="maintenance.model_maintenance_request"/>
+            <field name="state">code</field>
+            <field name="code">model._cron_expire_recently_added_tenants()</field>
+            <field name="user_id" ref="base.user_root"/>
+            <field name="interval_number">1</field>
+            <field name="interval_type">days</field>
+            <field name="nextcall" eval="(DateTime.now().replace(hour=3, minute=30, second=0) + timedelta(days=1))"/>
+            <field name="active" eval="True"/>
+        </record>
+
+        <!--
         MIM-1970/2011: backfill of "Beställande avdelning" on requests that
         have none - created before the field existed, or by someone whose AD
         department had not yet reached Odoo. The orderer's department is

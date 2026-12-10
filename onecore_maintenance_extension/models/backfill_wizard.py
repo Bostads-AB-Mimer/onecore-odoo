@@ -342,8 +342,8 @@ class MaintenanceBackfillWizard(models.TransientModel):
             # attached before, so it goes either way.
             vals.update({"lease_id": False, "tenant_id": False})
             if vacant:
-                # Genuinely vacant: flag it so the empty-tenant compute won't
-                # silently refetch a tenant who moves in later.
+                # Genuinely vacant: flag it so the missing-tenant refetch won't
+                # silently attach a tenant who moves in later.
                 vals["manually_vacated"] = True
             elif request.manually_vacated:
                 # The object IS let, we just cannot resolve its contract. Leaving
@@ -369,6 +369,10 @@ class MaintenanceBackfillWizard(models.TransientModel):
             elif request.tenant_id:
                 # Contract with no tenant → don't keep the previously attached one.
                 untracked.write({"tenant_id": False})
+
+        if old_tenant and not request.tenant_id:
+            # No tenant left for "Ny hyresgäst" to be about.
+            untracked.write({"recently_added_tenant": False})
 
         # Delete every replaced record. Always reconcile lease/tenant too: covers
         # replace, vacant clear, and empty-tenant contract (no-op when the record

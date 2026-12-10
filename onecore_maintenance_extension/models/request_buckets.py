@@ -34,20 +34,32 @@ ORDERED_BUCKETS = {
     "new_info": None,
 }
 # A kvartersvärd as a person (the area boxes of the overview,
-# AreaOverviewService). "assigned" is what they are Resurs on, "returned" and
-# "performed" what they ordered that came back or was done. The area's Aktiva
-# number is assigned on their Resurs side plus returned on their orderer side.
+# AreaOverviewService). "assigned" is what they are Resurs on in any active
+# stage (is_active_status, Väntar på handläggning and Återsänd included),
+# "returned" and "performed" what they ordered that came back or was done. The
+# area's Aktiva number is assigned on their Resurs side plus returned on their
+# orderer side, each request counted once.
 STEWARD_BUCKETS = {
     "assigned": (
         "maintenance.stage_0",
         "maintenance.stage_1",
         "maintenance.stage_3",
         "maintenance.stage_4",
+        "onecore_maintenance_extension.stage_atersand",
     ),
     "returned": ("onecore_maintenance_extension.stage_atersand",),
     "performed": ("maintenance.stage_5",),
     "new_info": None,
 }
+# The flags that make an open request "Ny kundinfo": an unacknowledged
+# message from the tenant, a mark a handläggare set (CustomerInfoService) or
+# a newly added tenant. The filter, the card and the overview all use these.
+NEW_INFO_FLAGS = (
+    "customer_message_unread",
+    "customer_info_marked",
+    "recently_added_tenant",
+)
+NEW_INFO_CONDITION = Domain.OR(Domain(flag, "=", True) for flag in NEW_INFO_FLAGS)
 # Förfallna and Meddelande från leverantör are not sets of stages but
 # conditions on the request, so they have no entry in the stage-set bucket
 # dicts above and are handled explicitly, in both blocks.

@@ -1,14 +1,18 @@
 """Record management service for maintenance requests."""
 
 import base64
-import datetime
 import logging
 
-import requests
-
+from markupsafe import Markup, escape
 from odoo import _, fields
 from odoo.exceptions import UserError
-from ..constants import LOCATION_LINK_FIELDS, PLACE_OPTIONAL_SPACES
+from odoo.fields import Domain
+from ..constants import (
+    INSPECTION_CATEGORY_NAME,
+    LOCATION_LINK_FIELDS,
+    PLACE_OPTIONAL_SPACES,
+    SNAPSHOT_LINK_FIELDS,
+)
 from ..utils.helpers import (
     UNSIGNED_LEASE_STATUSES,
     get_tenant_name,
@@ -50,6 +54,22 @@ class RecordManagementService:
         """True when ``request`` links to any location snapshot."""
         return any(request[field] for field in LOCATION_LINK_FIELDS)
 
+    @staticmethod
+    def place_without_object(request):
+        """"building" or "property": the place a saved Lägenhet, Bilplats or
+        Lokal ärende shows when it lacks its object. False otherwise."""
+        if not request._origin.id:
+            return False
+        object_fields = {
+            route["space"]: route["record_field"] for route in all_routes()
+        }
+        object_field = object_fields.get(request.space_caption)
+        if not object_field or request[object_field]:
+            return False
+        if request.staircase_id or request.building_id:
+            return "building"
+        return "property" if request.property_id else False
+
     def check_places(self, requests):
         """Refuse new ärenden on a Utrymme that needs a place and have none."""
         for request in requests:
@@ -78,6 +98,19 @@ class RecordManagementService:
                         id=request.id,
                     )
                 )
+
+    def copy_snapshots(self, sources, copies):
+        """Give each duplicate in ``copies`` its own copy of the snapshots it
+        shares with its source. ``sources`` and ``copies`` pair up in order.
+        A link the duplicate got another value for is left alone."""
+        for source, copy in zip(sources, copies):
+            links = {
+                field: source[field].copy({"maintenance_request_id": copy.id}).id
+                for field in SNAPSHOT_LINK_FIELDS
+                if copy[field] and copy[field] == source[field]
+            }
+            if links:
+                copy.with_context(skip_change_tracking=True).write(links)
 
     def _find_option(self, model, option_id, maintenance_request):
         """The current user's option row ``option_id`` of ``model``, or an
@@ -231,9 +264,14 @@ class RecordManagementService:
         if not vals.get("lease_option_id"):
             return
 
-        lease_option_record = self.env["maintenance.lease.option"].search(
-            [("id", "=", vals.get("lease_option_id"))]
+        lease_option_record = self._find_option(
+            "maintenance.lease.option",
+            vals["lease_option_id"],
+            maintenance_request,
         )
+        if not lease_option_record:
+            return
+
         new_lease_record = self.env["maintenance.lease"].create(
             {
                 # OneCore's leaseId - the option's name is a display name, so the
@@ -257,9 +295,13 @@ class RecordManagementService:
         if not vals.get("tenant_option_id"):
             return
 
-        tenant_option_record = self.env["maintenance.tenant.option"].search(
-            [("id", "=", vals.get("tenant_option_id"))]
+        tenant_option_record = self._find_option(
+            "maintenance.tenant.option",
+            vals["tenant_option_id"],
+            maintenance_request,
         )
+        if not tenant_option_record:
+            return
 
         # Use the phone number and email from vals if they exist (modified in form),
         # otherwise use the option record's phone number/email
@@ -377,36 +419,61 @@ class RecordManagementService:
         elif not request.close_date and request.stage_id.done:
             request.close_date = self.env["fields"].Date.today()
 
-    def handle_empty_tenant_logic(self, record):
-        """Handle logic for empty tenants and recently added tenants."""
-        if record.lease_name and record.create_date or not record.create_date:
-            record.empty_tenant = False
-        else:
-            record.empty_tenant = True
+    def missing_tenant_domain(self):
+        """Requests whose lease and tenant may be fetched from OneCore.
 
-        if record.recently_added_tenant and record.tenant_id:
-            # Check if the tenant was created more than two weeks ago
-            if (datetime.datetime.now() - record.tenant_id.create_date).days > 14:
-                record.recently_added_tenant = False
-        else:
-            record.recently_added_tenant = False
+        A manually vacated request is left alone for good: it was raised on a
+        vacant object, so a tenant who moves in later must not be attached to
+        it retroactively. Only the backfill wizard clears that flag, by
+        attaching a contract. OneCore raises inspections without a lease on
+        purpose: after a move-out, the current tenant is not theirs.
+        """
+        return [
+            ("rental_property_id", "!=", False),
+            ("lease_id", "=", False),
+            ("tenant_id", "=", False),
+            ("manually_vacated", "=", False),
+            (
+                "maintenance_request_category_id",
+                "not any",
+                [("name", "=", INSPECTION_CATEGORY_NAME)],
+            ),
+        ]
 
-        if (
-            record.rental_property_id
-            and not record.lease_id
-            # User deliberately left it vacant — and deliberately for good: the
-            # ärende was raised on a vacant object, so a tenant who moves in later
-            # must not be attached to it retroactively. Only the backfill wizard
-            # clears the flag, by attaching a contract.
-            and not record.manually_vacated
-        ):  # Empty tenant / lease
-            self._create_missing_lease_and_tenant(record)
+    def refetch_missing_tenant(self, record, api=None):
+        """Attach the signed lease and tenant OneCore now has for the rental
+        property of a request in ``missing_tenant_domain``, and log it on the
+        request.
+
+        Returns True when a lease was attached.
+        """
+        if not record.filtered_domain(self.missing_tenant_domain()):
+            return False
+
+        was_hidden = record.hidden_from_my_pages
+        # The one note below replaces the per-field change notes.
+        untracked = record.with_context(skip_change_tracking=True)
+        self._create_missing_lease_and_tenant(untracked, api=api)
+        if not record.lease_id:
+            return False
+
+        lines = [Markup("Kontrakt: – → %s") % escape(record.lease_id.display_name)]
+        if record.tenant_id:
+            lines.append(
+                Markup("Hyresgäst: – → %s") % escape(record.tenant_id.display_name)
+            )
+        if record.hidden_from_my_pages and not was_hidden:
+            lines.append(Markup("Dold från Mimer.nu: Nej → Ja"))
+        record._message_log(
+            body=Markup("<div>") + Markup("<br/>").join(lines) + Markup("</div>")
+        )
+        return True
 
     def flag_new_tenant_attached(self, record):
         """Mark a request whose FIRST tenant was just attached (MIM-1953).
 
         Called only on a genuine no-tenant -> tenant transition, from both
-        the passive OneCore refetch (_create_tenant, below) and the
+        the OneCore refetch (_create_tenant, below) and the
         "Lägg till/ändra hyresgäst" backfill wizard. A request raised with no
         tenant (e.g. a supplier work order on a vacant apartment) must not
         surface to whoever moves in afterwards — hidden_from_my_pages is a
@@ -419,6 +486,8 @@ class RecordManagementService:
     def unlink_record(self, record):
         """Best-effort delete of a permanent record being removed or replaced.
 
+        A record an ärende still links, archived ones included, is kept.
+
         If the delete is blocked (e.g. a reference elsewhere), log a warning and
         leave the record unreferenced rather than failing the caller.
 
@@ -430,6 +499,24 @@ class RecordManagementService:
         """
         if not record or not record.exists():
             return
+        still_linked = (
+            self.env["maintenance.request"]
+            .sudo()
+            .search_count(
+                Domain.OR(
+                    [(field, "in", record.ids)]
+                    for field in self._linking_fields(record._name)
+                ),
+                limit=1,
+            )
+        )
+        if still_linked:
+            _logger.info(
+                "Kept %s record %s: another ärende still links it",
+                record._name,
+                record.id,
+            )
+            return
         try:
             with self.env.cr.savepoint():
                 record.unlink()
@@ -437,6 +524,16 @@ class RecordManagementService:
             _logger.warning(
                 "Could not delete %s record %s: %s", record._name, record.id, err
             )
+
+    def _linking_fields(self, model_name):
+        """The ärende's stored many2one fields that point at ``model_name``."""
+        return [
+            name
+            for name, field in self.env["maintenance.request"]._fields.items()
+            if field.type == "many2one"
+            and field.store
+            and field.comodel_name == model_name
+        ]
 
     def remove_rental_object(self, request):
         """Remove the rental object from ``request`` (MIM-1840).
@@ -501,36 +598,37 @@ class RecordManagementService:
         both fields, so its trashcan empties the whole section. The rental object
         is left untouched.
 
-        ``manually_vacated`` is what makes the removal stick: without it the
-        empty-tenant auto-refetch in :meth:`handle_empty_tenant_logic` would
-        re-populate the tenant we just deleted.
+        ``manually_vacated`` is what makes the removal stick: without it
+        :meth:`refetch_missing_tenant` would re-populate the tenant we just
+        deleted.
         """
         old_lease, old_tenant = request.lease_id, request.tenant_id
-        request.write({"lease_id": False, "tenant_id": False, "manually_vacated": True})
+        request.write(
+            {
+                "lease_id": False,
+                "tenant_id": False,
+                "manually_vacated": True,
+                "recently_added_tenant": False,
+            }
+        )
         self.unlink_record(old_lease)
         self.unlink_record(old_tenant)
 
-    def _create_missing_lease_and_tenant(self, record):
+    def _create_missing_lease_and_tenant(self, record, api=None):
         """Create missing lease and tenant data from API."""
-        try:
-            api = core_api.CoreApi(self.env)
-            data = api.fetch_form_data(
-                "rentalObjectId",
-                record.rental_property_id.rental_property_id,
-                record.space_caption,
-            )
-        except requests.RequestException as err:
-            _logger.warning("Could not refetch the lease of od-%s: %s", record.id, err)
-            return
-        if not data:
-            return
+        api = api or core_api.CoreApi(self.env)
+        found = api.fetch_leases(
+            "rentalObjectId",
+            record.rental_property_id.rental_property_id,
+            record.space_caption,
+        )
 
         # Signed leases only: the person on an unsigned one isn't a tenant yet.
         leases = [
-            item["lease"]
-            for item in data
-            if item.get("lease")
-            and normalize_lease_status(item["lease"].get("status"))
+            lease
+            for lease in found
+            if lease
+            and normalize_lease_status(lease.get("status"))
             not in UNSIGNED_LEASE_STATUSES
         ]
         # No signed lease for this rental property: skip lease/tenant creation
@@ -582,5 +680,4 @@ class RecordManagementService:
         )
 
         record.tenant_id = recently_added_tenant_record.id
-        record.empty_tenant = False
         self.flag_new_tenant_attached(record)

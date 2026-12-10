@@ -48,6 +48,10 @@ OPEN_LEASE_STATUS_FILTER = (
     "current,upcoming,about-to-end,preliminary-terminated,pending-signature,not-sent"
 )
 
+class TokenFetchError(requests.HTTPError):
+    """OneCore refused to issue a token, so no call can be made."""
+
+
 def is_not_found(err):
     """True when OneCore answered "no such record" (404) rather than failing.
 
@@ -137,7 +141,10 @@ class CoreApi:
             self._persist_token(new_token)
             return new_token
         else:
-            response.raise_for_status()
+            try:
+                response.raise_for_status()
+            except requests.HTTPError as err:
+                raise TokenFetchError(str(err), response=response) from err
 
     def request(self, method, url, **kwargs):
         kwargs.setdefault("timeout", DEFAULT_TIMEOUT)

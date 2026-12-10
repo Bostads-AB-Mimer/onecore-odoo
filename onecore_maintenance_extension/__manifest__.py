@@ -34,6 +34,7 @@
         "views/backfill_wizard_view.xml",
         "views/close_request_decline_wizard_view.xml",
         "views/cancel_request_wizard_view.xml",
+        "views/customer_info_wizard_view.xml",
         "views/res_users_view.xml",
         "views/maintenance_time_report_wizard_views.xml",
         # Load initial Data

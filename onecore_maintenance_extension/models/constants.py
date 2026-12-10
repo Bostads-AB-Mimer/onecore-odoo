@@ -60,6 +60,10 @@ SEARCH_TYPES = [
     ("propertyName", "Fastighetsnamn"),
 ]
 
+# The category onecore's work-order odoo-adapter files inspection ärenden
+# under. It has no xml-id, so both sides find it by this name.
+INSPECTION_CATEGORY_NAME = "Besiktning"
+
 PRIORITY_CUSTOM = "custom"
 
 # Prioritet presets. The value of every non-custom entry IS the number of days
@@ -139,6 +143,9 @@ LOCATION_LINK_FIELDS = (
     "property_id",
 )
 
+# The ärende's links to the snapshots it owns: its places, contract and tenant.
+SNAPSHOT_LINK_FIELDS = LOCATION_LINK_FIELDS + ("lease_id", "tenant_id")
+
 # Utrymmen whose new ärenden can be saved without a location link.
 PLACE_OPTIONAL_SPACES = ("Övrigt", "Gården/Utomhus")
 
@@ -147,12 +154,14 @@ PLACE_OPTIONAL_SPACES = ("Övrigt", "Gården/Utomhus")
 # own (maintenance.request._order_to_sql).
 SUPPLIER_MESSAGE_SORT_FIELD = "supplier_message_unread"
 
-# The ärende's supplier message stamps and flag. Only the server sets them:
-# create() and write() on maintenance.request ignore them from anyone else.
-SERVER_SET_SUPPLIER_FIELDS = (
+# The ärende's supplier message stamps and flag, and the Ny kundinfo mark.
+# Only the server sets them: create() and write() on maintenance.request
+# ignore them from anyone else.
+SERVER_SET_FIELDS = (
     "last_supplier_message_at",
     "supplier_message_unread",
     "supplier_dialog_ack_at",
+    "customer_info_marked",
 )
 
 # Context key on the resource group card's actions: their grouped views open
@@ -166,7 +175,20 @@ CANCELLED_COLUMN_CONTEXT_KEY = "onecore_cancelled_column"
 CANCELLED_COLUMN_VALUE = -1
 CANCELLED_COLUMN_LABEL = "Makulerade"
 
-# The collation of maintenance_request.address: Swedish letter order, with
-# digit runs compared as numbers (maintenance.request.init).
-ADDRESS_COLLATION = "sv_natural"
-ADDRESS_COLLATION_ICU_LOCALE = "sv-u-kn-true"
+# Swedish letter order, with digit runs compared as numbers. Used by the Adress
+# column (maintenance.request.init) and the ärende list's sorts.
+SWEDISH_COLLATION = "sv_natural"
+SWEDISH_COLLATION_ICU_LOCALE = "sv-u-kn-true"
+
+# Many2one columns of the ärende list that sort on these fields of the linked
+# record instead of the comodel's _order.
+NAME_SORTED_MANY2ONES = {
+    "maintenance_team_id": ("name",),
+    "maintenance_request_category_id": ("name",),
+    "rental_property_id": ("name",),
+    "user_id": ("name", "login"),
+    "owner_user_id": ("name", "login"),
+}
+
+# Field types whose columns sort in SWEDISH_COLLATION.
+SWEDISH_SORTED_FIELD_TYPES = ("char", "text", "selection")

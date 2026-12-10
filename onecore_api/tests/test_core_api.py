@@ -1,7 +1,7 @@
 import pytest
 from unittest.mock import Mock, MagicMock, patch, call
 import requests
-from core_api import DEFAULT_TIMEOUT, CoreApi, OneCoreException
+from core_api import DEFAULT_TIMEOUT, CoreApi, OneCoreException, TokenFetchError
 
 
 @pytest.fixture
@@ -337,8 +337,9 @@ class TestTokenManagement:
         mock_response.raise_for_status.side_effect = requests.HTTPError()
         mock_post.return_value = mock_response
 
-        with pytest.raises(requests.HTTPError):
+        with pytest.raises(TokenFetchError) as raised:
             api._get_auth_token()
+        assert raised.value.response is mock_response
 
     def test_init_fetches_token_if_none_exists(self):
         """Should fetch auth token during init if none persisted."""

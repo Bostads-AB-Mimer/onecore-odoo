@@ -12,7 +12,6 @@ from odoo.tests.common import TransactionCase
 from ...models.services import management_area_service as mas_module
 from ...models.services import onecore_flag_sync_service as sync_module
 from ...models.services.management_area_service import LOOKUP_TIMEOUT
-from ...models.services.record_management_service import RecordManagementService
 from ..utils.test_utils import (
     create_building,
     create_building_option,
@@ -335,12 +334,7 @@ class TestLocationAddress(TransactionCase):
         self.assertEqual(form.rental_property_address, "Formgatan 6")
         self.assertEqual(form.rental_property_estate, "FORMEN 6")
 
-        # The flat has no lease, so reading the saved ärende would ask OneCore
-        # for one (RecordManagementService.handle_empty_tenant_logic).
-        with patch.object(
-            RecordManagementService, "_create_missing_lease_and_tenant"
-        ):
-            request = form.save()
+        request = form.save()
 
         self.assertEqual(request.address, "Formgatan 6")
         self.assertEqual(request.estate, "FORMEN 6")
@@ -438,13 +432,6 @@ class TestOneCoreCreatePayload(TransactionCase):
         sync_module._pest_set_cache.clear()
         self.addCleanup(mas_module._district_cache.clear)
         self.addCleanup(sync_module._pest_set_cache.clear)
-        # A besiktning ärende has no lease, so reading it would ask OneCore
-        # for one (RecordManagementService.handle_empty_tenant_logic).
-        patcher = patch.object(
-            RecordManagementService, "_create_missing_lease_and_tenant"
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
 
     def _rental_property(self):
         """createRentalPropertyRecord."""

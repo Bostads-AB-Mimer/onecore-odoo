@@ -51,6 +51,7 @@ from . import test_registration
 from .models import test_direct_lookup
 from .models import test_backfill_wizard
 from .models import test_remove
+from .models import test_form_read_writes_nothing
 from .models import test_priority
 from .migrations import test_priority_migration
 from .migrations import test_performed_date_migration
@@ -61,7 +62,10 @@ from .models import test_status_filters
 from .models import test_create_location_links
 from .models import test_location_address
 from .models import test_address_collation
+from .models import test_list_sort
 from .models import test_require_place
+from .models import test_duplicate_snapshots
+from .models import test_place_without_object
 from .models import test_pass_on_orderer
 from .models import test_object_number
 from .migrations import test_migration_19_0_1_0_14
@@ -78,4 +82,5 @@ from .models import test_contractor_team_priority
 from .models import test_area_overview
 from .models.services import test_home_action_service
 from .models import test_home_action_view
+from .models import test_customer_info_mark
 from .models import test_search_failure

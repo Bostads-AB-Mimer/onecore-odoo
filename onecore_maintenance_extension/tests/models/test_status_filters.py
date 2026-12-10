@@ -384,3 +384,17 @@ class TestStatusFilters(TransactionCase):
         self.assertEqual(
             self._search("new_customer_info"), unread | new_tenant | performed
         )
+
+    def test_new_customer_info_includes_internal_mark(self):
+        """An ärende marked as Ny kundinfo by a handläggare is in the filter
+        while it is open, Utförd included, and not once it is Avslutad."""
+        marked_active = self.by_stage["maintenance.stage_3"]
+        marked_performed = self.by_stage["maintenance.stage_5"]
+        marked_closed = self.by_stage["maintenance.stage_6"]
+        (marked_active | marked_performed | marked_closed).sudo().write(
+            {"customer_info_marked": True}
+        )
+
+        self.assertEqual(
+            self._search("new_customer_info"), marked_active | marked_performed
+        )

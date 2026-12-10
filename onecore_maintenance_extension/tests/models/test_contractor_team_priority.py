@@ -15,7 +15,6 @@ from odoo.tests.common import TransactionCase
 
 from ...models.services import management_area_service as mas_module
 from ...models.services import onecore_flag_sync_service as sync_module
-from ...models.services.record_management_service import RecordManagementService
 from ..utils.test_utils import (
     create_external_contractor_user,
     create_internal_user,
@@ -355,13 +354,6 @@ class TestContractorTeamPriorityCreate(ContractorTeamPriorityFixture, Transactio
         sync_module._pest_set_cache.clear()
         self.addCleanup(mas_module._district_cache.clear)
         self.addCleanup(sync_module._pest_set_cache.clear)
-        # A besiktning ärende has no lease, so reading it would ask OneCore
-        # for one (RecordManagementService.handle_empty_tenant_logic).
-        patcher = patch.object(
-            RecordManagementService, "_create_missing_lease_and_tenant"
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
 
     def _vals(self, team, priority=False, **kwargs):
         vals = {
