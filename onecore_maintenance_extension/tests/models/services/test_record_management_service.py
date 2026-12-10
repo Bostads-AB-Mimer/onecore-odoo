@@ -17,14 +17,9 @@ from ...utils.test_utils import (
     create_facility_option,
     create_tenant_option,
     create_lease_option,
-    create_internal_user,
 )
 
 CORE_API_PATH = "odoo.addons.onecore_api.core_api.CoreApi"
-SERVICE_LOGGER = (
-    "odoo.addons.onecore_maintenance_extension.models.services."
-    "record_management_service"
-)
 
 
 def _lease_payload(tenants, lease_id="216-034-03-0101/01"):
