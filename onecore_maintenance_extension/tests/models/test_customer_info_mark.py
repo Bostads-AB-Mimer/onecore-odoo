@@ -14,7 +14,7 @@ import re
 from datetime import timedelta
 
 from odoo import fields
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase
 
@@ -490,6 +490,24 @@ class TestCustomerInfoMark(TransactionCase):
                     request.with_user(self.internal_user).customer_info_marked, False
                 )
                 self.assertFalse(self._messages(request) - before)
+
+    def test_contractor_outside_the_team_cannot_acknowledge(self):
+        # The contractor is not a member of plain_team and does not follow,
+        # order or hold the ärende, so they may not write it.
+        request = self._request(team=self.plain_team, user=self.internal_user)
+        self._move(self.stage_paborjad, request)
+        self._mark(request)
+
+        with self.assertRaises(AccessError):
+            request.with_user(
+                self.external_user
+            ).action_acknowledge_customer_info_mark()
+        with self.assertRaises(AccessError):
+            _service(self.env(user=self.external_user)).acknowledge(
+                request.with_user(self.external_user)
+            )
+
+        self.assertIs(self._fresh(request).customer_info_marked, True)
 
     def test_acknowledging_an_unmarked_request_changes_nothing(self):
         for request in self._each_space(self.stage_paborjad):
