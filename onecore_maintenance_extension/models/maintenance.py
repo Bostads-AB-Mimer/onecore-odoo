@@ -753,11 +753,10 @@ class OneCoreMaintenanceRequest(
             else:
                 record.floor_plan_image_url = False
 
-    @api.depends("recently_added_tenant")
+    @api.depends("create_date", "lease_id")
     def _compute_empty_tenant(self):
-        record_service = RecordManagementService(self.env)
         for record in self:
-            record_service.handle_empty_tenant_logic(record)
+            record.empty_tenant = bool(record.create_date) and not record.lease_name
 
     @api.depends(
         "message_ids.date",
@@ -2958,6 +2957,17 @@ class OneCoreMaintenanceRequest(
         lease ids rather than one per open request.
         """
         return OneCoreFlagSyncService(self.env).sync_lease_status()
+
+    @api.model
+    def _cron_refetch_missing_tenants(self):
+        """Scheduled action (hourly): attach the lease and tenant OneCore now
+        has to open requests that have none."""
+        return OneCoreFlagSyncService(self.env).refetch_missing_tenants()
+
+    @api.model
+    def _cron_expire_recently_added_tenants(self):
+        """Scheduled action (nightly): clear "Ny hyresgäst" after 14 days."""
+        return OneCoreFlagSyncService(self.env).expire_recently_added_tenants()
 
     @api.model
     def _cron_backfill_ordering_department(self, limit=5000):

@@ -7,7 +7,10 @@ without it.
 """
 
 import time
+from datetime import datetime, timedelta
 from unittest.mock import patch
+
+import requests
 
 from odoo import fields
 from odoo.tests import tagged
@@ -27,6 +30,7 @@ from ...utils.test_utils import (
 )
 from ....models.services import onecore_flag_sync_service as sync_module
 from ....models.services.onecore_flag_sync_service import OneCoreFlagSyncService
+from .test_record_management_service import _lease_payload, _tenant_payload
 
 CORE_API_PATH = "odoo.addons.onecore_api.core_api.CoreApi"
 
@@ -979,3 +983,229 @@ class TestFlagSyncCrons(FlagSyncTestMixin, TransactionCase):
         self.assertTrue(kontraktsstatus.active)
         self.assertEqual(kontraktsstatus.interval_number, 1)
         self.assertEqual(kontraktsstatus.interval_type, "hours")
+
+
+def _signed_lease_answer(contact_code="P005468"):
+    """CoreApi.fetch_form_data for an object with one signed lease."""
+    return [{"lease": _lease_payload([_tenant_payload(contact_code)])}]
+
+
+@tagged("onecore")
+class TestRefetchMissingTenants(FlagSyncTestMixin, TransactionCase):
+    def _run_expecting_no_lookup(self):
+        self._configure_onecore()
+        with patch(CORE_API_PATH) as MockApi:
+            MockApi.return_value.fetch_form_data.return_value = _signed_lease_answer()
+            changed = self.service.refetch_missing_tenants()
+
+        self.assertEqual(changed, 0)
+        MockApi.return_value.fetch_form_data.assert_not_called()
+
+    def test_open_arende_without_a_lease_gets_the_tenant(self):
+        request = self._apartment_request()
+        self._configure_onecore()
+
+        with patch(CORE_API_PATH) as MockApi:
+            MockApi.return_value.fetch_form_data.return_value = _signed_lease_answer()
+            changed = self.service.refetch_missing_tenants()
+
+        self.assertEqual(changed, 1)
+        self.assertEqual(request.tenant_id.contact_code, "P005468")
+        self.assertTrue(request.recently_added_tenant)
+        self.assertTrue(request.hidden_from_my_pages)
+
+    def test_manually_vacated_arende_is_not_looked_up(self):
+        request = self._apartment_request()
+        request.sudo().write({"manually_vacated": True})
+        self._run_expecting_no_lookup()
+
+    def test_closed_arende_is_not_looked_up(self):
+        self._close_request(self._apartment_request())
+        self._run_expecting_no_lookup()
+
+    def test_archived_arende_is_not_looked_up(self):
+        self._apartment_request().sudo().write({"archive": True})
+        self._run_expecting_no_lookup()
+
+    def test_arende_with_a_lease_is_not_looked_up(self):
+        self._request_with_lease()
+        self._run_expecting_no_lookup()
+
+    def test_unconfigured_onecore_is_a_no_op(self):
+        self._apartment_request()
+
+        with patch(CORE_API_PATH) as MockApi:
+            changed = self.service.refetch_missing_tenants()
+
+        self.assertEqual(changed, 0)
+        MockApi.assert_not_called()
+
+    def test_http_error_on_one_arende_does_not_stop_the_others(self):
+        failing = self._apartment_request(rental_id=BLOCKED_RENTAL_ID)
+        working = self._apartment_request(rental_id=FREE_RENTAL_ID)
+        self._configure_onecore()
+
+        def answer(identifier_type, rental_id, space_caption, *args, **kwargs):
+            if rental_id == BLOCKED_RENTAL_ID:
+                raise requests.HTTPError("500")
+            return _signed_lease_answer()
+
+        with patch(CORE_API_PATH) as MockApi, patch.object(
+            sync_module, "random"
+        ) as mock_random:
+            # The failing ärende goes first.
+            mock_random.shuffle.side_effect = lambda ids: ids.sort()
+            MockApi.return_value.fetch_form_data.side_effect = answer
+            changed = self.service.refetch_missing_tenants()
+
+        self.assertEqual(changed, 1)
+        self.assertEqual(working.tenant_id.contact_code, "P005468")
+        self.assertFalse(failing.tenant_id)
+
+    def test_connection_error_stops_the_run(self):
+        self._apartment_request(rental_id=BLOCKED_RENTAL_ID)
+        self._apartment_request(rental_id=FREE_RENTAL_ID)
+        self._configure_onecore()
+
+        with patch(CORE_API_PATH) as MockApi:
+            MockApi.return_value.fetch_form_data.side_effect = (
+                requests.ConnectionError("down")
+            )
+            changed = self.service.refetch_missing_tenants()
+
+        self.assertEqual(changed, 0)
+        self.assertEqual(MockApi.return_value.fetch_form_data.call_count, 1)
+
+    def test_each_arende_is_committed(self):
+        self._apartment_request(rental_id=BLOCKED_RENTAL_ID)
+        self._apartment_request(rental_id=FREE_RENTAL_ID)
+        self._configure_onecore()
+
+        with patch(CORE_API_PATH) as MockApi:
+            MockApi.return_value.fetch_form_data.return_value = []
+            self.service.refetch_missing_tenants()
+
+        self.assertEqual(self.commit_progress.call_count, 2)
+
+    def test_cron_record_calls_the_wrapper_that_fetches_the_tenant(self):
+        cron = self.env.ref(
+            "onecore_maintenance_extension.ir_cron_refetch_missing_tenants"
+        )
+        self.assertEqual(cron.name, "Ärenden: hämta saknad hyresgäst från OneCore")
+        self.assertEqual(cron.code, "model._cron_refetch_missing_tenants()")
+        self.assertEqual(cron.user_id, self.env.ref("base.user_root"))
+        self.assertEqual((cron.interval_number, cron.interval_type), (1, "hours"))
+        self.assertTrue(cron.active)
+
+        request = self._apartment_request()
+        self._configure_onecore()
+        with patch(CORE_API_PATH) as MockApi:
+            MockApi.return_value.fetch_form_data.return_value = _signed_lease_answer()
+            self.env["maintenance.request"]._cron_refetch_missing_tenants()
+
+        self.assertEqual(request.tenant_id.contact_code, "P005468")
+
+
+@tagged("onecore")
+class TestExpireRecentlyAddedTenants(FlagSyncTestMixin, TransactionCase):
+    NOW = datetime(2026, 6, 15, 12, 0, 0)
+
+    def _flagged_request(self, tenant_age=None, now=None):
+        """An ärende flagged "Ny hyresgäst" whose tenant row is ``tenant_age``
+        old, or one without a tenant when no age is given."""
+        request = self._apartment_request(rental_id=FREE_RENTAL_ID)
+        vals = {"recently_added_tenant": True}
+        if tenant_age is not None:
+            tenant = create_tenant(self.env, maintenance_request_id=request.id)
+            vals["tenant_id"] = tenant.id
+        request.sudo().write(vals)
+        self.env.flush_all()
+        if tenant_age is not None:
+            self.env.cr.execute(
+                "UPDATE maintenance_tenant SET create_date = %s WHERE id = %s",
+                ((now or self.NOW) - tenant_age, tenant.id),
+            )
+            self.env.invalidate_all()
+        return request
+
+    def test_expiry_clears_the_flag_and_keeps_the_write_stamps(self):
+        request = self._flagged_request(timedelta(days=15, minutes=1))
+        last_editor = create_internal_user(self.env)
+        old_write = (datetime(2020, 1, 1, 12, 0, 0), last_editor.id)
+        self.env.flush_all()
+        self.env.cr.execute(
+            "UPDATE maintenance_request SET write_date = %s, write_uid = %s "
+            "WHERE id = %s",
+            (*old_write, request.id),
+        )
+        self.env.invalidate_all()
+        self.assertTrue(request.recently_added_tenant)
+
+        changed = self.service.expire_recently_added_tenants(now=self.NOW)
+
+        self.assertEqual(changed, 1)
+        self.assertFalse(request.recently_added_tenant)
+        self.env.flush_all()
+        self.env.cr.execute(
+            "SELECT write_date, write_uid FROM maintenance_request WHERE id = %s",
+            (request.id,),
+        )
+        self.assertEqual(self.env.cr.fetchone(), old_write)
+
+    def test_a_fourteen_day_old_tenant_stays_new(self):
+        request = self._flagged_request(timedelta(days=14))
+
+        changed = self.service.expire_recently_added_tenants(now=self.NOW)
+
+        self.assertEqual(changed, 0)
+        self.assertTrue(request.recently_added_tenant)
+
+    def test_flag_without_a_tenant_is_cleared(self):
+        request = self._flagged_request()
+
+        changed = self.service.expire_recently_added_tenants(now=self.NOW)
+
+        self.assertEqual(changed, 1)
+        self.assertFalse(request.recently_added_tenant)
+
+    def test_closed_arende_is_cleared(self):
+        request = self._flagged_request(timedelta(days=20))
+        self._close_request(request)
+
+        changed = self.service.expire_recently_added_tenants(now=self.NOW)
+
+        self.assertEqual(changed, 1)
+        self.assertFalse(request.recently_added_tenant)
+
+    def test_no_flagged_arende_clears_nothing(self):
+        self._apartment_request(rental_id=FREE_RENTAL_ID)
+
+        self.assertEqual(self.service.expire_recently_added_tenants(now=self.NOW), 0)
+
+    def test_expiry_posts_no_message(self):
+        request = self._flagged_request(timedelta(days=20))
+        self.env.flush_all()
+        before = self.env["mail.message"].search_count([])
+
+        changed = self.service.expire_recently_added_tenants(now=self.NOW)
+        self.env.flush_all()
+
+        self.assertEqual(changed, 1)
+        self.assertFalse(request.recently_added_tenant)
+        self.assertEqual(self.env["mail.message"].search_count([]), before)
+
+    def test_cron_record_calls_the_wrapper_that_expires_the_flag(self):
+        cron = self.env.ref(
+            "onecore_maintenance_extension.ir_cron_expire_recently_added_tenants"
+        )
+        self.assertEqual(cron.name, "Ärenden: släck Ny hyresgäst efter 14 dagar")
+        self.assertEqual(cron.code, "model._cron_expire_recently_added_tenants()")
+        self.assertEqual(cron.user_id, self.env.ref("base.user_root"))
+        self.assertEqual((cron.interval_number, cron.interval_type), (1, "days"))
+        self.assertEqual((cron.nextcall.hour, cron.nextcall.minute), (3, 30))
+        self.assertTrue(cron.active)
+
+        request = self._flagged_request(timedelta(days=20), now=fields.Datetime.now())
+        self.env["maintenance.request"]._cron_expire_recently_added_tenants()
+
+        self.assertFalse(request.recently_added_tenant)

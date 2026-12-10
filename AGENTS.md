@@ -84,7 +84,7 @@ Odoo 19 addons that Bostads AB Mimer uses for ärenden (maintenance requests). O
 
 ### General
 
-- Reuse the owner of a rule: stage rules → `MaintenanceStageManager`; contractor checks → `ExternalContractorService`; OneCore rooms and components → `ComponentOneCoreService`; districts → `ManagementAreaService`; beställande avdelning → `OrderingDepartmentService`; cron-synced badges and contract status → `OneCoreFlagSyncService`; the add/change wizard's lookups → `DirectLookupService`; option → snapshot → `RecordManagementService`; place requirement → `RecordManagementService`; Makulera / Återöppna → `CancellationService`; Ny kundinfo marked internally → `CustomerInfoService`; start pages → `HomeActionService`; the user's districts → `SearchFieldsMixin._my_district_codes`; the overview's district and kvv-area numbers → `AreaOverviewService`; change notes → `FieldChangeTracker`. If the owner is wrong for your case, fix it there instead of writing a second copy.
+- Reuse the owner of a rule: stage rules → `MaintenanceStageManager`; contractor checks → `ExternalContractorService`; OneCore rooms and components → `ComponentOneCoreService`; districts → `ManagementAreaService`; beställande avdelning → `OrderingDepartmentService`; cron-synced badges and contract status, the missing-tenant refetch and the "Ny hyresgäst" expiry → `OneCoreFlagSyncService`; the add/change wizard's lookups → `DirectLookupService`; option → snapshot → `RecordManagementService`; place requirement → `RecordManagementService`; Makulera / Återöppna → `CancellationService`; Ny kundinfo marked internally → `CustomerInfoService`; start pages → `HomeActionService`; the user's districts → `SearchFieldsMixin._my_district_codes`; the overview's district and kvv-area numbers → `AreaOverviewService`; change notes → `FieldChangeTracker`. If the owner is wrong for your case, fix it there instead of writing a second copy.
 - A check that previews an action (a button's visibility, a "can I?" method) calls the same helper as the action.
 - Code, identifiers, test names, fixtures and comments are in English; UI strings are in Swedish. Comments say what the code does; why it changed, and ticket numbers, go in the PR.
 - Remove code your change supersedes, and don't ship code for a follow-up card ahead of time.
@@ -137,7 +137,7 @@ Odoo 19 addons that Bostads AB Mimer uses for ärenden (maintenance requests). O
 
 - Team and stage names are translated (jsonb). Pin one language when you read them, and never match on them. Hardcode Swedish for text stored at write time.
 - Module-level caches are per worker and shared by every database: key them by `dbname`, cache only successful loads, and clear them in tests.
-- Snapshots of OneCore data store the stable parts (ids, type, name) and derive positions such as "Fönster 2" on display. Snapshots are never refreshed, except the badges and contract status that `OneCoreFlagSyncService`'s crons keep fresh.
+- Snapshots of OneCore data store the stable parts (ids, type, name) and derive positions such as "Fönster 2" on display. Snapshots are never refreshed, except the badges and contract status that `OneCoreFlagSyncService`'s crons keep fresh; its missing-tenant cron only fills in a lease and tenant where there is none.
 
 ### Frontend
 

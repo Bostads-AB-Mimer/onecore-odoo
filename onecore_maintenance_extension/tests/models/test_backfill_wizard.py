@@ -17,6 +17,7 @@ from ..utils.test_utils import (
     create_tenant,
 )
 from ...models.services.management_area_service import ManagementAreaService
+from ...models.services.onecore_flag_sync_service import OneCoreFlagSyncService
 from ...models.services.record_management_service import RecordManagementService
 
 SOFT_RELOAD = {"type": "ir.actions.client", "tag": "soft_reload"}
@@ -426,13 +427,9 @@ class TestBackfillWizard(TransactionCase):
         self.assertFalse(reloaded.tenant_id)
         self.assertTrue(reloaded.manually_vacated)
 
-    def test_vacant_object_does_not_refetch_on_render(self):
-        # Regression: a deliberately vacant object must not trigger the empty-tenant
-        # auto-fetch on every form render (which would re-create the tenant/lease).
-        from ...models.services.record_management_service import (
-            RecordManagementService,
-        )
-
+    def test_vacant_object_is_not_refetched_by_cron(self):
+        # Regression: a deliberately vacant object must not be picked up by the
+        # missing-tenant cron (which would re-create the tenant/lease).
         request = create_legacy_request_without_place(self.env, space_caption="Lägenhet")
         self._onecore_returns([], residence=RESIDENCE)
         wiz = self._wizard(request, "rental_object")
@@ -443,11 +440,15 @@ class TestBackfillWizard(TransactionCase):
 
         reloaded = self.env["maintenance.request"].browse(request.id)
         reloaded.invalidate_recordset()
-        with patch.object(
-            RecordManagementService, "_create_missing_lease_and_tenant"
-        ) as refetch:
-            _ = reloaded.empty_tenant  # triggers _compute_empty_tenant
-            refetch.assert_not_called()
+        self.env["ir.config_parameter"].sudo().set_param(
+            "onecore_base_url", "https://core.test"
+        )
+        with patch("odoo.addons.onecore_api.core_api.CoreApi") as MockApi:
+            OneCoreFlagSyncService(self.env).refetch_missing_tenants()
+
+        MockApi.return_value.fetch_form_data.assert_not_called()
+        self.assertFalse(reloaded.lease_id)
+        self.assertFalse(reloaded.tenant_id)
 
     def test_cosigned_lease_attaches_searched_tenant(self):
         # Regression: searching the co-signer's kundnummer must attach that person,

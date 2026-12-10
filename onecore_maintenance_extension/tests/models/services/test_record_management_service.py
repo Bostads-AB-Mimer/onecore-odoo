@@ -3,8 +3,11 @@ from unittest.mock import patch
 from odoo.tests.common import TransactionCase
 from odoo.tests import tagged
 
+from ....models.services.record_management_service import RecordManagementService
 from ...utils.test_utils import (
     setup_faker,
+    create_internal_user,
+    create_lease,
     create_maintenance_request,
     create_property_option,
     create_building_option,
@@ -241,9 +244,7 @@ class TestRecordManagementService(TransactionCase):
 @tagged("onecore")
 class TestEmptyTenantAutoRefetchHidesFromMyPages(TransactionCase):
     """A request created on a vacant Lägenhet has no tenant. When OneCore
-    later reports a lease for it, the passive on-read refetch
-    (_compute_empty_tenant -> handle_empty_tenant_logic ->
-    _create_missing_lease_and_tenant -> _create_tenant) back-fills a tenant.
+    later reports a lease for it, refetch_missing_tenant back-fills a tenant.
     That new tenant must not gain visibility into a case raised before they
     lived there (MIM-1953)."""
 
@@ -262,7 +263,7 @@ class TestEmptyTenantAutoRefetchHidesFromMyPages(TransactionCase):
                 {"lease": _lease_payload([_tenant_payload()])}
             ]
             request.invalidate_recordset()
-            _ = request.empty_tenant  # triggers _compute_empty_tenant
+            RecordManagementService(self.env).refetch_missing_tenant(request)
 
         self.assertTrue(request.lease_id)
         self.assertTrue(request.tenant_id)
@@ -294,7 +295,7 @@ class TestEmptyTenantAutoRefetchHidesFromMyPages(TransactionCase):
                 {"lease": draft},
             ]
             request.invalidate_recordset()
-            _ = request.empty_tenant  # triggers _compute_empty_tenant
+            RecordManagementService(self.env).refetch_missing_tenant(request)
 
         self.assertEqual(request.lease_id.lease_id, "216-034-03-0101/05")
         self.assertEqual(request.tenant_id.contact_code, "P000001")
@@ -329,7 +330,7 @@ class TestEmptyTenantAutoRefetchHidesFromMyPages(TransactionCase):
                 {"lease": _lease_payload([withheld])}
             ]
             request.invalidate_recordset()
-            _ = request.empty_tenant  # triggers _compute_empty_tenant
+            RecordManagementService(self.env).refetch_missing_tenant(request)
 
         self.assertEqual(request.tenant_id.contact_code, "P000004")
         self.assertEqual(request.tenant_id.name, "Skyddad identitet")
@@ -361,7 +362,7 @@ class TestEmptyTenantAutoRefetchHidesFromMyPages(TransactionCase):
                 {"lease": pending},
             ]
             request.invalidate_recordset()
-            _ = request.empty_tenant  # triggers _compute_empty_tenant
+            RecordManagementService(self.env).refetch_missing_tenant(request)
 
         self.assertFalse(request.lease_id)
         self.assertFalse(request.tenant_id)
@@ -388,7 +389,7 @@ class TestEmptyTenantAutoRefetchHidesFromMyPages(TransactionCase):
         with patch(CORE_API_PATH) as MockApi:
             MockApi.return_value.fetch_form_data.return_value = [{"lease": lease}]
             request.invalidate_recordset()
-            _ = request.empty_tenant  # triggers _compute_empty_tenant
+            RecordManagementService(self.env).refetch_missing_tenant(request)
 
         self.assertEqual(request.tenant_id.contact_code, "P000001")
         self.assertEqual(
@@ -411,9 +412,67 @@ class TestEmptyTenantAutoRefetchHidesFromMyPages(TransactionCase):
         with patch(CORE_API_PATH) as MockApi:
             MockApi.return_value.fetch_form_data.return_value = [{"lease": lease}]
             request.invalidate_recordset()
-            _ = request.empty_tenant  # triggers _compute_empty_tenant
+            RecordManagementService(self.env).refetch_missing_tenant(request)
 
         self.assertEqual(request.lease_id.lease_id, "216-034-03-0101/01")
         self.assertFalse(request.lease_id.last_debit_date)
         self.assertFalse(request.lease_id.contract_date)
         self.assertFalse(request.lease_id.approval_date)
+
+    def test_refetch_logs_one_note_and_notifies_nobody(self):
+        rental_property_option = create_rental_property_option(self.env)
+        created = create_maintenance_request(
+            self.env,
+            space_caption="Lägenhet",
+            rental_property_option_id=rental_property_option.id,
+        )
+        follower = create_internal_user(self.env)
+        # Browsed anew: the recordset create() returns skips change tracking.
+        request = self.env["maintenance.request"].browse(created.id)
+        request.message_subscribe(
+            partner_ids=[follower.partner_id.id],
+            subtype_ids=[self.env.ref("mail.mt_note").id],
+        )
+        self.env.flush_all()
+        domain = [("model", "=", "maintenance.request"), ("res_id", "=", request.id)]
+        before = self.env["mail.message"].search(domain)
+
+        with patch(CORE_API_PATH) as MockApi:
+            MockApi.return_value.fetch_form_data.return_value = [
+                {"lease": _lease_payload([_tenant_payload()])}
+            ]
+            attached = RecordManagementService(self.env).refetch_missing_tenant(request)
+        self.env.flush_all()
+
+        self.assertIs(attached, True)
+        notes = self.env["mail.message"].search(domain) - before
+        self.assertEqual(len(notes), 1)
+        self.assertIn(f"Kontrakt: – → {request.lease_id.display_name}", notes.body)
+        self.assertIn(f"Hyresgäst: – → {request.tenant_id.display_name}", notes.body)
+        self.assertIn("Dold från Mimer.nu: Nej → Ja", notes.body)
+        self.assertFalse(
+            self.env["mail.notification"].search_count(
+                [("mail_message_id", "in", notes.ids)]
+            )
+        )
+
+    def test_refetch_leaves_an_arende_with_a_lease_alone(self):
+        rental_property_option = create_rental_property_option(self.env)
+        request = create_maintenance_request(
+            self.env,
+            space_caption="Lägenhet",
+            rental_property_option_id=rental_property_option.id,
+        )
+        lease = create_lease(
+            self.env,
+            maintenance_request_id=request.id,
+            lease_id="216-034-03-0101/01",
+        )
+        request.write({"lease_id": lease.id})
+
+        with patch(CORE_API_PATH) as MockApi:
+            attached = RecordManagementService(self.env).refetch_missing_tenant(request)
+
+        self.assertIs(attached, False)
+        MockApi.return_value.fetch_form_data.assert_not_called()
+        self.assertEqual(request.lease_id, lease)

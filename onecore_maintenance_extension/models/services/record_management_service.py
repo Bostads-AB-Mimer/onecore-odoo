@@ -1,8 +1,9 @@
 """Record management service for maintenance requests."""
 
 import base64
-import datetime
 import logging
+
+from markupsafe import Markup, escape
 from odoo import _, fields
 from odoo.exceptions import UserError
 from odoo.fields import Domain
@@ -417,36 +418,46 @@ class RecordManagementService:
         elif not request.close_date and request.stage_id.done:
             request.close_date = self.env["fields"].Date.today()
 
-    def handle_empty_tenant_logic(self, record):
-        """Handle logic for empty tenants and recently added tenants."""
-        if record.lease_name and record.create_date or not record.create_date:
-            record.empty_tenant = False
-        else:
-            record.empty_tenant = True
+    def refetch_missing_tenant(self, record, api=None):
+        """Attach the signed lease and tenant OneCore now has for the rental
+        property of a request that has no lease, and log it on the request.
 
-        if record.recently_added_tenant and record.tenant_id:
-            # Check if the tenant was created more than two weeks ago
-            if (datetime.datetime.now() - record.tenant_id.create_date).days > 14:
-                record.recently_added_tenant = False
-        else:
-            record.recently_added_tenant = False
-
+        Returns True when a lease was attached. A manually vacated request is
+        left alone for good: it was raised on a vacant object, so a tenant who
+        moves in later must not be attached to it retroactively. Only the
+        backfill wizard clears that flag, by attaching a contract.
+        """
         if (
-            record.rental_property_id
-            and not record.lease_id
-            # User deliberately left it vacant — and deliberately for good: the
-            # ärende was raised on a vacant object, so a tenant who moves in later
-            # must not be attached to it retroactively. Only the backfill wizard
-            # clears the flag, by attaching a contract.
-            and not record.manually_vacated
-        ):  # Empty tenant / lease
-            self._create_missing_lease_and_tenant(record)
+            not record.rental_property_id
+            or record.lease_id
+            or record.manually_vacated
+        ):
+            return False
+
+        was_hidden = record.hidden_from_my_pages
+        # The one note below replaces the per-field change notes.
+        untracked = record.with_context(skip_change_tracking=True)
+        self._create_missing_lease_and_tenant(untracked, api=api)
+        if not record.lease_id:
+            return False
+
+        lines = [Markup("Kontrakt: – → %s") % escape(record.lease_id.display_name)]
+        if record.tenant_id:
+            lines.append(
+                Markup("Hyresgäst: – → %s") % escape(record.tenant_id.display_name)
+            )
+        if record.hidden_from_my_pages and not was_hidden:
+            lines.append(Markup("Dold från Mimer.nu: Nej → Ja"))
+        record._message_log(
+            body=Markup("<div>") + Markup("<br/>").join(lines) + Markup("</div>")
+        )
+        return True
 
     def flag_new_tenant_attached(self, record):
         """Mark a request whose FIRST tenant was just attached (MIM-1953).
 
         Called only on a genuine no-tenant -> tenant transition, from both
-        the passive OneCore refetch (_create_tenant, below) and the
+        the OneCore refetch (_create_tenant, below) and the
         "Lägg till/ändra hyresgäst" backfill wizard. A request raised with no
         tenant (e.g. a supplier work order on a vacant apartment) must not
         surface to whoever moves in afterwards — hidden_from_my_pages is a
@@ -571,18 +582,25 @@ class RecordManagementService:
         both fields, so its trashcan empties the whole section. The rental object
         is left untouched.
 
-        ``manually_vacated`` is what makes the removal stick: without it the
-        empty-tenant auto-refetch in :meth:`handle_empty_tenant_logic` would
-        re-populate the tenant we just deleted.
+        ``manually_vacated`` is what makes the removal stick: without it
+        :meth:`refetch_missing_tenant` would re-populate the tenant we just
+        deleted.
         """
         old_lease, old_tenant = request.lease_id, request.tenant_id
-        request.write({"lease_id": False, "tenant_id": False, "manually_vacated": True})
+        request.write(
+            {
+                "lease_id": False,
+                "tenant_id": False,
+                "manually_vacated": True,
+                "recently_added_tenant": False,
+            }
+        )
         self.unlink_record(old_lease)
         self.unlink_record(old_tenant)
 
-    def _create_missing_lease_and_tenant(self, record):
+    def _create_missing_lease_and_tenant(self, record, api=None):
         """Create missing lease and tenant data from API."""
-        api = core_api.CoreApi(self.env)
+        api = api or core_api.CoreApi(self.env)
         data = api.fetch_form_data(
             "rentalObjectId",
             record.rental_property_id.rental_property_id,
@@ -648,5 +666,4 @@ class RecordManagementService:
         )
 
         record.tenant_id = recently_added_tenant_record.id
-        record.empty_tenant = False
         self.flag_new_tenant_attached(record)

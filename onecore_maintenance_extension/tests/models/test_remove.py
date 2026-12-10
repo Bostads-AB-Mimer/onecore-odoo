@@ -257,12 +257,19 @@ class TestRemoveTenant(TransactionCase):
         request = self._request_with_everything()
         self.service.remove_tenant(request)
 
-        with patch.object(
-            RecordManagementService, "_create_missing_lease_and_tenant"
-        ) as refetch:
-            self.service.handle_empty_tenant_logic(request)
+        with patch("odoo.addons.onecore_api.core_api.CoreApi") as MockApi:
+            attached = self.service.refetch_missing_tenant(request)
 
-        refetch.assert_not_called()
+        self.assertIs(attached, False)
+        MockApi.return_value.fetch_form_data.assert_not_called()
+
+    def test_clears_the_new_tenant_flag(self):
+        request = self._request_with_everything()
+        request.write({"recently_added_tenant": True})
+
+        self.service.remove_tenant(request)
+
+        self.assertFalse(request.recently_added_tenant)
 
     def test_clears_fields_even_when_unlink_is_blocked(self):
         request = self._request_with_everything()

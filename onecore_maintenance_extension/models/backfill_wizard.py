@@ -342,8 +342,8 @@ class MaintenanceBackfillWizard(models.TransientModel):
             # attached before, so it goes either way.
             vals.update({"lease_id": False, "tenant_id": False})
             if vacant:
-                # Genuinely vacant: flag it so the empty-tenant compute won't
-                # silently refetch a tenant who moves in later.
+                # Genuinely vacant: flag it so the missing-tenant refetch won't
+                # silently attach a tenant who moves in later.
                 vals["manually_vacated"] = True
             elif request.manually_vacated:
                 # The object IS let, we just cannot resolve its contract. Leaving
