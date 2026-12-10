@@ -3,6 +3,9 @@
 import base64
 import datetime
 import logging
+
+import requests
+
 from odoo import _, fields
 from odoo.exceptions import UserError
 from ..constants import LOCATION_LINK_FIELDS, PLACE_OPTIONAL_SPACES
@@ -509,12 +512,16 @@ class RecordManagementService:
 
     def _create_missing_lease_and_tenant(self, record):
         """Create missing lease and tenant data from API."""
-        api = core_api.CoreApi(self.env)
-        data = api.fetch_form_data(
-            "rentalObjectId",
-            record.rental_property_id.rental_property_id,
-            record.space_caption,
-        )
+        try:
+            api = core_api.CoreApi(self.env)
+            data = api.fetch_form_data(
+                "rentalObjectId",
+                record.rental_property_id.rental_property_id,
+                record.space_caption,
+            )
+        except requests.RequestException as err:
+            _logger.warning("Could not refetch the lease of od-%s: %s", record.id, err)
+            return
         if not data:
             return
 

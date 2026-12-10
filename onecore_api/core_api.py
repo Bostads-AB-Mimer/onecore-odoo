@@ -317,14 +317,9 @@ class CoreApi:
             # OneCore answers 404 for an unknown lease id: no result, not a
             # failed call. The search endpoints answer an empty list instead,
             # so a 404 from them means the call itself failed.
-            if (
-                identifier == "leaseId"
-                and is_not_found(http_err)
-            ):
+            if identifier == "leaseId" and is_not_found(http_err):
                 return []
-            raise OneCoreException(
-                f"Kunde inte hitta något resultat för {identifier}: {value}. Det verkar som att det inte finns någon koppling till OneCore-servern.",
-            )
+            raise
 
     def filter_lease_on_location_type(self, data, location_type):
         """
@@ -432,9 +427,14 @@ class CoreApi:
         )
 
     def fetch_building(self, id, location_type):
-        building = self._get_json(
-            f"/buildings/by-building-code/{urllib.parse.quote(str(id), safe='')}"
-        )
+        try:
+            building = self._get_json(
+                f"/buildings/by-building-code/{urllib.parse.quote(str(id), safe='')}"
+            )
+        except requests.HTTPError as err:
+            if not is_not_found(err):
+                raise
+            return None
         maintenance_unit_types = ["Tvättstuga", "Miljöbod", "Lekplats"]
         if building:
             maintenance_units = (
@@ -833,6 +833,7 @@ class CoreApi:
                 # A renewed contract is two leases on one object; fetch that
                 # object's units once, not once per lease.
                 units_by_object = {}
+                fetch_error = None
 
                 for lease in leases:
                     # Skip if lease is None or missing required fields.
@@ -846,7 +847,9 @@ class CoreApi:
                             fetched_data = getattr(self, OBJECT_KIND_FETCHERS[kind])(
                                 lease["rentalPropertyId"]
                             )
-                        except Exception:
+                        except requests.RequestException as err:
+                            if not is_not_found(err):
+                                fetch_error = err
                             _logger.warning(
                                 "Skipping lease %s: could not fetch rental property %s as %s",
                                 lease.get("leaseId"),
@@ -881,6 +884,8 @@ class CoreApi:
                                 lease, kind, fetched_data, maintenance_units
                             )
                         )
+                if not data and fetch_error:
+                    raise fetch_error
                 return data
 
             # Handle case when identifier is "rentalObjectId" (Hyresobjekt) and leases array is empty
@@ -888,70 +893,46 @@ class CoreApi:
             if identifier == "rentalObjectId" and (not leases or len(leases) == 0):
                 data = []
 
-                # Use space caption (location_type) to determine which fetch method to call
+                # The space caption (location_type) picks the object kind; residence
+                # for "Lägenhet" and every other residence type.
+                kind = {"Bilplats": "parking", "Lokal": "facility"}.get(
+                    location_type, "residence"
+                )
+                # Only the object lookup can miss: a 404 for its maintenance
+                # units is a failed call.
                 try:
-                    if location_type == "Bilplats":
-                        # Fetch parking space
-                        parking_space = self.fetch_parking_space(value)
-                        if parking_space:
-                            data.append(
-                                build_form_item(
-                                    None, "parking", parking_space, rental_id=value
-                                )
-                            )
-                            return data
-                    elif location_type == "Lokal":
-                        # Fetch facility
-                        facility = self.fetch_facility(value)
-                        if facility:
-                            maintenance_units = (
-                                self.fetch_maintenance_units(
-                                    facility["property"]["code"], location_type
-                                )
-                                if location_type in MAINTENANCE_UNIT_TYPES
-                                else []
-                            )
+                    rental_object = getattr(self, OBJECT_KIND_FETCHERS[kind])(value)
+                except requests.HTTPError as err:
+                    if not is_not_found(err):
+                        raise
+                    return None
 
-                            data.append(
-                                build_form_item(
-                                    None,
-                                    "facility",
-                                    facility,
-                                    maintenance_units,
-                                    rental_id=value,
-                                )
-                            )
-                            return data
-                    else:
-                        # Default to fetching as residence (for "Lägenhet" and other residence types)
-                        rental_property = self.fetch_residence(value)
-                        if rental_property:
-                            maintenance_units = (
-                                self.fetch_maintenance_units_for_object(
-                                    value,
-                                    rental_property["property"]["code"],
-                                    location_type,
-                                )
-                                if location_type in MAINTENANCE_UNIT_TYPES
-                                else []
-                            )
-
-                            data.append(
-                                build_form_item(
-                                    None,
-                                    "residence",
-                                    rental_property,
-                                    maintenance_units,
-                                    rental_id=value,
-                                )
-                            )
-                            return data
-                except Exception:
-                    pass
+                if rental_object:
+                    maintenance_units = (
+                        self.fetch_maintenance_units_for_object(
+                            value,
+                            rental_object["property"]["code"],
+                            location_type,
+                        )
+                        if kind == "residence"
+                        and location_type in MAINTENANCE_UNIT_TYPES
+                        else []
+                    )
+                    data.append(
+                        build_form_item(
+                            None,
+                            kind,
+                            rental_object,
+                            maintenance_units,
+                            rental_id=value,
+                        )
+                    )
+                    return data
 
             return None
         except Exception as err:
-            _logger.error(f"An error occurred: {err}")
+            # The error's text can hold the request URL, and so a personnummer.
+            _logger.error("Could not fetch form data: %s", type(err).__name__)
             raise err
 
 

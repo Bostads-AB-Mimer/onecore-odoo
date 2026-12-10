@@ -1,5 +1,7 @@
 from unittest.mock import patch
 
+import requests
+
 from odoo.tests.common import TransactionCase
 from odoo.tests import tagged
 
@@ -16,6 +18,10 @@ from ...utils.test_utils import (
 )
 
 CORE_API_PATH = "odoo.addons.onecore_api.core_api.CoreApi"
+SERVICE_LOGGER = (
+    "odoo.addons.onecore_maintenance_extension.models.services."
+    "record_management_service"
+)
 
 
 def _lease_payload(tenants, lease_id="216-034-03-0101/01"):
@@ -417,3 +423,60 @@ class TestEmptyTenantAutoRefetchHidesFromMyPages(TransactionCase):
         self.assertFalse(request.lease_id.last_debit_date)
         self.assertFalse(request.lease_id.contract_date)
         self.assertFalse(request.lease_id.approval_date)
+
+
+@tagged("onecore")
+class TestEmptyTenantRefetchOutage(TransactionCase):
+    """Reading an ärende with no lease still works when the refetch can't
+    reach OneCore, and leaves the ärende as it was."""
+
+    def setUp(self):
+        super().setUp()
+        rental_property_option = create_rental_property_option(self.env)
+        self.request = create_maintenance_request(
+            self.env,
+            space_caption="Lägenhet",
+            rental_property_option_id=rental_property_option.id,
+        )
+
+    def _read_empty_tenant(self):
+        self.request.invalidate_recordset()
+        _ = self.request.empty_tenant  # triggers _compute_empty_tenant
+
+    def test_unreachable_core_is_logged_and_changes_nothing(self):
+        with patch(CORE_API_PATH, side_effect=requests.ConnectionError("down")):
+            with self.assertLogs(SERVICE_LOGGER, "WARNING") as logs:
+                self._read_empty_tenant()
+
+        self.assertFalse(self.request.lease_id)
+        self.assertFalse(self.request.tenant_id)
+        self.assertEqual(
+            [(record.levelname, record.getMessage()) for record in logs.records],
+            [
+                (
+                    "WARNING",
+                    f"Could not refetch the lease of od-{self.request.id}: down",
+                )
+            ],
+        )
+
+    def test_failing_core_leaves_the_lease_empty(self):
+        response = requests.Response()
+        response.status_code = 500
+
+        with patch(CORE_API_PATH) as MockApi:
+            MockApi.return_value.fetch_form_data.side_effect = requests.HTTPError(
+                response=response
+            )
+            self._read_empty_tenant()
+
+        self.assertFalse(self.request.lease_id)
+
+    def test_unconfigured_core_leaves_the_lease_empty(self):
+        parameters = self.env["ir.config_parameter"].sudo()
+        parameters.set_param("onecore_base_url", "")
+        parameters.set_param("onecore_api_token", "")
+
+        self._read_empty_tenant()
+
+        self.assertFalse(self.request.lease_id)

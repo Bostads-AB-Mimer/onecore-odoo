@@ -78,3 +78,4 @@ from .models import test_contractor_team_priority
 from .models import test_area_overview
 from .models.services import test_home_action_service
 from .models import test_home_action_view
+from .models import test_search_failure
