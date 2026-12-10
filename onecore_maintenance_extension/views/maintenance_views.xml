@@ -110,10 +110,11 @@
                         <filter string="Viktig kundinfo" name="special_attention"
                             domain="[('tenant_id.special_attention', '=', True)]" />
                         <!-- Open, with an unacknowledged message from the
-                             tenant or a newly added tenant. Same definition
+                             tenant, a Ny kundinfo mark or a newly added
+                             tenant (has_new_customer_info). Same definition
                              as Ny kundinfo on the resource group card. -->
                         <filter string="Ny kundinfo" name="new_customer_info"
-                            domain="[('stage_id.done', '=', False), '|', ('customer_message_unread', '=', True), ('recently_added_tenant', '=', True)]" />
+                            domain="[('stage_id.done', '=', False), ('has_new_customer_info', '=', True)]" />
                         <filter string="Spärr skadedjur" name="requires_pest_control"
                             domain="[('requires_pest_control', '=', True)]" />
                         <separator />
@@ -239,6 +240,12 @@
                         invisible="not archive or user_is_external_contractor" />
                     <button name="action_open_cancel_wizard" type="object" string="Makulera"
                         invisible="archive or user_is_external_contractor or not id or not can_cancel" />
+                    <!-- Ny kundinfo without a change of status
+                         (CustomerInfoService). -->
+                    <field name="can_mark_customer_info" invisible="1" />
+                    <button name="action_open_customer_info_wizard" type="object"
+                        string="Markera som ny kundinfo"
+                        invisible="not id or not can_mark_customer_info" />
                 </xpath>
                 <!-- Stock's archive badge; the Makulerad badge is with the
                      other badges below. -->
@@ -251,6 +258,7 @@
                     <field name="has_unread_master_key_change" invisible="1" />
                     <field name="has_unread_new_customer_info" invisible="1" />
                     <field name="has_unread_customer_message" invisible="1" />
+                    <field name="customer_info_marked" invisible="1" />
                     <field name="close_request_pending" invisible="1" />
                 </xpath>
 
@@ -1165,6 +1173,7 @@
                     <field name="hidden_from_my_pages" />
                     <field name="has_unread_new_customer_info" />
                     <field name="has_unread_customer_message" />
+                    <field name="customer_info_marked" />
                     <field name="close_request_pending" />
                     <field name="special_attention" />
                     <field name="requires_pest_control" />

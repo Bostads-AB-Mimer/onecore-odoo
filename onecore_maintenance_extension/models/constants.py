@@ -147,12 +147,14 @@ PLACE_OPTIONAL_SPACES = ("Övrigt", "Gården/Utomhus")
 # own (maintenance.request._order_to_sql).
 SUPPLIER_MESSAGE_SORT_FIELD = "supplier_message_unread"
 
-# The ärende's supplier message stamps and flag. Only the server sets them:
-# create() and write() on maintenance.request ignore them from anyone else.
-SERVER_SET_SUPPLIER_FIELDS = (
+# The ärende's supplier message stamps and flag, and the Ny kundinfo mark.
+# Only the server sets them: create() and write() on maintenance.request
+# ignore them from anyone else.
+SERVER_SET_FIELDS = (
     "last_supplier_message_at",
     "supplier_message_unread",
     "supplier_dialog_ack_at",
+    "customer_info_marked",
 )
 
 # Context key on the resource group card's actions: their grouped views open
