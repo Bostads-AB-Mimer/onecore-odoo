@@ -1,6 +1,7 @@
 from collections.abc import Collection
 
 from odoo import fields, models
+from odoo.exceptions import UserError
 from odoo.fields import Domain
 
 from ..constants import SEARCH_TYPES
@@ -288,7 +289,8 @@ class SearchFieldsMixin(models.AbstractModel):
     @staticmethod
     def _id_search_values(operator, value):
         """(ids, negate) for an Integer id search field, or None when the
-        operator is not handled."""
+        operator is not handled. Raises UserError for a value that is not a
+        number."""
         if operator in ("=", "in"):
             negate = False
         elif operator in ("!=", "not in"):
@@ -296,9 +298,19 @@ class SearchFieldsMixin(models.AbstractModel):
         else:
             return None
         if isinstance(value, Collection) and not isinstance(value, str):
-            ids = [int(v) for v in value if v]
+            values = value
         else:
-            ids = [int(value)] if value else []
+            values = [value]
+        ids = []
+        for v in values:
+            if not v:
+                continue
+            try:
+                ids.append(int(v))
+            except (TypeError, ValueError, OverflowError):
+                raise UserError(
+                    f"Ogiltigt sökvärde {v!r}: ange ett id (ett heltal)."
+                )
         return ids, negate
 
     def _search_in_district_of_team_id(self, operator, value):

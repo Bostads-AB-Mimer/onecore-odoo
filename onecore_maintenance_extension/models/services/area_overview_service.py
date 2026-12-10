@@ -10,9 +10,9 @@ The user's districts are SearchFieldsMixin._my_district_codes, the same as
 "I mitt distrikt"; one box per code.
 
 An area box counts the area's kvartersvärd as a person (STEWARD_BUCKETS):
-Aktiva is what they are Resurs on in Väntar på handläggning, Resurs
-tilldelad, Påbörjad or Väntar på beställda varor, plus what they ordered that
-is Återsänd. Utförda is what they ordered that is Utförd. Ny kundinfo is any
+Aktiva is what they are Resurs on in any active stage (is_active_status,
+Väntar på handläggning and Återsänd included), plus what they ordered that is
+Återsänd, each request counted once. Utförda is what they ordered that is Utförd. Ny kundinfo is any
 open request they are Resurs on or ordered with something new from the
 customer. Förfallna is Aktiva that is is_overdue.
 

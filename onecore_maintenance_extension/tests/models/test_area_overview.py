@@ -32,6 +32,12 @@ STEWARD_NAME = "Kim Testsson"
 
 DISTRICT_BUCKETS = ("active", "new_info", "overdue")
 STEWARD_BUCKETS = ("active", "performed", "new_info", "overdue")
+ID_SEARCH_FIELDS = (
+    "steward_assigned_area_id",
+    "steward_ordered_area_id",
+    "in_district_of_team_id",
+    "ordered_by_team_id",
+)
 NEW_ACTIONS = (
     *(f"action_district_{bucket}" for bucket in DISTRICT_BUCKETS),
     *(f"action_steward_{bucket}" for bucket in STEWARD_BUCKETS),
@@ -141,6 +147,18 @@ class AreaOverviewFixture:
         if new_info:
             request.recently_added_tenant = True
         self.requests |= request
+        return request
+
+    def _returned_with_resource(self, orderer, resource, due=None, kvv_area_code=None):
+        """An Återsänd request ordered by ``orderer`` with ``resource`` as
+        Resurs. The Resurs is set after the return, which clears it."""
+        returned = "onecore_maintenance_extension.stage_atersand"
+        request = self._request(
+            orderer, returned, due=due, kvv_area_code=kvv_area_code
+        )
+        request.with_user(self.viewer).write({"user_id": resource.id})
+        self.assertEqual(request.stage_id, self.env.ref(returned))
+        self.assertEqual(request.user_id, resource)
         return request
 
     def _search(self, domain, user=None):
@@ -378,7 +396,8 @@ class TestAreaOverviewSearch(AreaOverviewFixture, TransactionCase):
             by_stage["stage_0"]
             | by_stage["stage_1"]
             | by_stage["stage_3"]
-            | by_stage["stage_4"],
+            | by_stage["stage_4"]
+            | by_stage["onecore_maintenance_extension.stage_atersand"],
         )
         self.assertEqual(
             self._search([("card_bucket", "=", "steward:returned")]),
@@ -387,6 +406,24 @@ class TestAreaOverviewSearch(AreaOverviewFixture, TransactionCase):
         self.assertEqual(
             self._search([("card_bucket", "=", "steward:performed")]),
             by_stage["stage_5"],
+        )
+
+    def test_steward_assigned_bucket_is_is_active_status(self):
+        for stage in (
+            "stage_0",
+            "stage_1",
+            "stage_3",
+            "stage_4",
+            "stage_5",
+            "stage_6",
+            "onecore_maintenance_extension.stage_atersand",
+        ):
+            self._request(self.other, stage, resource=self.steward)
+        active = self._search([("is_active_status", "=", True)])
+        self.assertEqual(len(active), 5)
+
+        self.assertEqual(
+            self._search([("card_bucket", "=", "steward:assigned")]), active
         )
 
     def test_steward_overdue_bucket_is_is_overdue(self):
@@ -405,6 +442,52 @@ class TestAreaOverviewSearch(AreaOverviewFixture, TransactionCase):
         self.assertEqual(
             self._search([("card_bucket", "=", "steward:overdue")]), overdue
         )
+
+
+    # ------------------------------------------------------------------
+    # Search values
+    # ------------------------------------------------------------------
+    def _search_read(self, domain):
+        return (
+            self.env["maintenance.request"]
+            .with_user(self.viewer)
+            .search_read(domain, ["id"])
+        )
+
+    def _assert_search_value_refused(self, field, operator, value):
+        with self.assertRaisesRegex(UserError, "^Ogiltigt sökvärde"):
+            self._search_read([(field, operator, value)])
+
+    def test_search_value_that_is_not_a_number_is_refused(self):
+        for field in ID_SEARCH_FIELDS:
+            with self.subTest(field=field):
+                self._assert_search_value_refused(field, "=", "x")
+
+    def test_id_search_takes_digit_strings_and_deleted_ids_only(self):
+        """A digit string works as the int, the id of a deleted team matches
+        nothing, and a list holding a non-number is refused."""
+        assigned = self._request(self.other, "stage_3", resource=self.steward)
+        own_requests = ("id", "in", self.requests.ids)
+        for value in (self.area.id, str(self.area.id)):
+            with self.subTest(value=value):
+                rows = self._search_read(
+                    [("steward_assigned_area_id", "=", value), own_requests]
+                )
+                self.assertEqual([row["id"] for row in rows], assigned.ids)
+
+        team = create_maintenance_team(self.env)
+        team_id = team.id
+        team.unlink()
+        self.env.flush_all()
+        self.env.invalidate_all()
+        self.assertEqual(
+            self._search_read([("ordered_by_team_id", "=", team_id), own_requests]),
+            [],
+        )
+
+        for field in ID_SEARCH_FIELDS:
+            with self.subTest(field=field):
+                self._assert_search_value_refused(field, "in", ["1", "x"])
 
 
 @tagged("onecore")
@@ -530,6 +613,20 @@ class TestAreaOverviewCounts(AreaOverviewFixture, TransactionCase):
             self._steward_counts(self.area),
             {"active": 2, "performed": 1, "new_info": 0, "overdue": 2},
         )
+
+    def test_returned_with_the_steward_as_resource_is_active_and_overdue(self):
+        self._returned_with_resource(self.other, self.steward, due=self.yesterday)
+
+        self.assertEqual(
+            self._steward_counts(self.area),
+            {"active": 1, "performed": 0, "new_info": 0, "overdue": 1},
+        )
+
+    def test_returned_as_resource_and_orderer_counts_once(self):
+        self._returned_with_resource(self.steward, self.steward)
+        self._returned_with_resource(self.other, self.steward)
+
+        self.assertEqual(self._steward_counts(self.area)["active"], 2)
 
     def test_steward_counts_leave_out_archived(self):
         archived = self._request(self.other, "stage_3", resource=self.steward)
@@ -876,6 +973,42 @@ class TestAreaOverviewLists(AreaOverviewFixture, TransactionCase):
         )
         self._assert_every_number_matches_its_list(overview)
 
+    def test_returned_with_the_steward_as_resource_is_listed(self):
+        returned = self._returned_with_resource(
+            self.other, self.steward, due=self.yesterday
+        )
+        self.env.invalidate_all()
+
+        for bucket in ("active", "overdue"):
+            with self.subTest(bucket=bucket):
+                action = self.env.ref(
+                    f"onecore_maintenance_extension.action_steward_{bucket}"
+                )
+                self.assertEqual(
+                    self._list(action.domain, self.area.id) & self.requests,
+                    returned,
+                )
+        self._assert_every_number_matches_its_list(
+            self._overview(self.district_user)
+        )
+
+    def test_returned_as_resource_goes_to_the_area_of_its_code(self):
+        self.area_first.responsible_keycloak_id = STEWARD_SUB
+        self._returned_with_resource(self.other, self.steward, kvv_area_code="69142")
+        self.env.invalidate_all()
+
+        overview = self._overview(self.district_user)
+
+        self.assertEqual(
+            self._area_entry(overview, self.area)["counts"],
+            {"active": 1, "performed": 0, "new_info": 0, "overdue": 0},
+        )
+        self.assertEqual(
+            self._area_entry(overview, self.area_first)["counts"],
+            {"active": 0, "performed": 0, "new_info": 0, "overdue": 0},
+        )
+        self._assert_every_number_matches_its_list(overview)
+
     def test_portal_user_cannot_open_the_lists(self):
         portal = create_test_user(
             self.env, group_ids=[(6, 0, [self.env.ref("base.group_portal").id])]
@@ -994,3 +1127,26 @@ class TestAreaOverviewLists(AreaOverviewFixture, TransactionCase):
             for suffix in ("", "_district")
         }
         self.assertFalse(set(names.values()) & card_names)
+
+
+@tagged("onecore")
+class TestAreaOverviewIndexes(TransactionCase):
+    """The columns the overview filters requests on."""
+
+    def test_overview_columns_are_indexed(self):
+        names = [
+            f"maintenance_request__{column}_index"
+            for column in ("cost_center_code", "owner_user_id", "user_id")
+        ]
+        self.cr.execute(
+            "SELECT indexname, indexdef FROM pg_indexes "
+            "WHERE tablename = %s AND indexname IN %s",
+            ("maintenance_request", tuple(names)),
+        )
+        indexes = dict(self.cr.fetchall())
+
+        self.assertEqual(sorted(indexes), names)
+        # Partial: only the rows with a user are indexed.
+        for name in names[1:]:
+            with self.subTest(index=name):
+                self.assertIn("IS NOT NULL", indexes[name])
