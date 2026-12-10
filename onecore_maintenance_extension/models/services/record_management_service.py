@@ -244,9 +244,14 @@ class RecordManagementService:
         if not vals.get("lease_option_id"):
             return
 
-        lease_option_record = self.env["maintenance.lease.option"].search(
-            [("id", "=", vals.get("lease_option_id"))]
+        lease_option_record = self._find_option(
+            "maintenance.lease.option",
+            vals["lease_option_id"],
+            maintenance_request,
         )
+        if not lease_option_record:
+            return
+
         new_lease_record = self.env["maintenance.lease"].create(
             {
                 # OneCore's leaseId - the option's name is a display name, so the
@@ -270,9 +275,13 @@ class RecordManagementService:
         if not vals.get("tenant_option_id"):
             return
 
-        tenant_option_record = self.env["maintenance.tenant.option"].search(
-            [("id", "=", vals.get("tenant_option_id"))]
+        tenant_option_record = self._find_option(
+            "maintenance.tenant.option",
+            vals["tenant_option_id"],
+            maintenance_request,
         )
+        if not tenant_option_record:
+            return
 
         # Use the phone number and email from vals if they exist (modified in form),
         # otherwise use the option record's phone number/email
