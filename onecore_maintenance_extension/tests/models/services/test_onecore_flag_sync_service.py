@@ -986,6 +986,12 @@ class TestFlagSyncCrons(FlagSyncTestMixin, TransactionCase):
         self.assertEqual(kontraktsstatus.interval_type, "hours")
 
 
+def _response(status_code):
+    response = requests.Response()
+    response.status_code = status_code
+    return response
+
+
 def _signed_lease_answer(contact_code="P005468"):
     """CoreApi.fetch_leases for an object with one signed lease."""
     return [_lease_payload([_tenant_payload(contact_code)])]
@@ -1115,8 +1121,7 @@ class TestRefetchMissingTenants(FlagSyncTestMixin, TransactionCase):
 
         def answer(identifier_type, rental_id, space_caption, *args, **kwargs):
             if rental_id == BLOCKED_RENTAL_ID:
-                # What the lease search raises for any HTTP error status.
-                raise core_api.OneCoreException("500")
+                raise requests.HTTPError(response=_response(500))
             return _signed_lease_answer()
 
         with patch(CORE_API_PATH) as MockApi, patch.object(
@@ -1182,6 +1187,37 @@ class TestRefetchMissingTenants(FlagSyncTestMixin, TransactionCase):
 
         self.assertEqual(changed, 0)
         self.assertEqual(MockApi.return_value.fetch_leases.call_count, 1)
+
+    def _assert_first_lookup_stops_the_run(self, error):
+        self._apartment_request(rental_id=BLOCKED_RENTAL_ID)
+        self._apartment_request(rental_id=FREE_RENTAL_ID)
+        self._configure_onecore()
+
+        with patch(CORE_API_PATH) as MockApi:
+            MockApi.return_value.fetch_leases.side_effect = error
+            changed = self.service.refetch_missing_tenants()
+
+        self.assertEqual(changed, 0)
+        self.assertEqual(MockApi.return_value.fetch_leases.call_count, 1)
+
+    def test_timeout_stops_the_run(self):
+        self._assert_first_lookup_stops_the_run(requests.ReadTimeout("slow"))
+
+    def test_failed_token_refresh_stops_the_run(self):
+        self._assert_first_lookup_stops_the_run(
+            core_api.TokenFetchError(response=_response(500))
+        )
+
+    def test_failed_token_fetch_before_the_run_looks_nothing_up(self):
+        self._apartment_request()
+        self._configure_onecore()
+
+        with patch(CORE_API_PATH) as MockApi:
+            MockApi.side_effect = core_api.TokenFetchError(response=_response(500))
+            changed = self.service.refetch_missing_tenants()
+
+        self.assertEqual(changed, 0)
+        MockApi.return_value.fetch_leases.assert_not_called()
 
     def test_each_arende_is_committed(self):
         self._apartment_request(rental_id=BLOCKED_RENTAL_ID)

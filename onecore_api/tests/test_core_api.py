@@ -1,7 +1,7 @@
 import pytest
 from unittest.mock import Mock, MagicMock, patch, call
 import requests
-from core_api import DEFAULT_TIMEOUT, CoreApi, OneCoreException
+from core_api import DEFAULT_TIMEOUT, CoreApi, OneCoreException, TokenFetchError
 
 
 @pytest.fixture
@@ -32,6 +32,13 @@ def api(mock_env):
     """Create a CoreApi instance with mocked environment."""
     with patch('core_api.CoreApi._get_auth_token'):
         return CoreApi(mock_env)
+
+
+def http_error(status_code):
+    """The error requests raises for a response with this status."""
+    response = requests.Response()
+    response.status_code = status_code
+    return requests.HTTPError(response=response)
 
 
 class TestFilterLeaseOnLocationType:
@@ -330,8 +337,9 @@ class TestTokenManagement:
         mock_response.raise_for_status.side_effect = requests.HTTPError()
         mock_post.return_value = mock_response
 
-        with pytest.raises(requests.HTTPError):
+        with pytest.raises(TokenFetchError) as raised:
             api._get_auth_token()
+        assert raised.value.response is mock_response
 
     def test_init_fetches_token_if_none_exists(self):
         """Should fetch auth token during init if none persisted."""
@@ -538,7 +546,7 @@ class TestFetchLeases:
         response.status_code = 500
         mock_get_json.side_effect = requests.HTTPError(response=response)
 
-        with pytest.raises(OneCoreException):
+        with pytest.raises(requests.HTTPError):
             api.fetch_leases("rentalObjectId", "306-001-01-0201", "Lägenhet")
 
         assert mock_get_json.call_count == 1
@@ -589,7 +597,7 @@ class TestFetchLeases:
         response.status_code = 404
         mock_get_json.side_effect = requests.HTTPError(response=response)
 
-        with pytest.raises(OneCoreException):
+        with pytest.raises(requests.HTTPError):
             api.fetch_leases("contactCode", "P123456", "Lägenhet")
 
     @patch.object(CoreApi, '_get_json')
@@ -648,14 +656,12 @@ class TestFetchLeases:
         assert result == [lease]
 
     @patch.object(CoreApi, '_get_json')
-    def test_raises_onecore_exception_on_http_error(self, mock_get_json, api):
-        """Should raise OneCoreException on HTTPError."""
-        mock_get_json.side_effect = requests.HTTPError()
+    def test_http_error_propagates(self, mock_get_json, api):
+        """A failing core reaches the caller as requests' own error."""
+        mock_get_json.side_effect = http_error(500)
 
-        with pytest.raises(OneCoreException) as exc_info:
+        with pytest.raises(requests.HTTPError):
             api.fetch_leases("leaseId", "123", "Bostad")
-
-        assert "Kunde inte hitta något resultat" in str(exc_info.value)
 
 
 class TestFetchBuilding:
@@ -680,6 +686,20 @@ class TestFetchBuilding:
         result = api.fetch_building("B999", "Övrigt")
 
         assert result is None
+
+    @patch.object(CoreApi, '_get_json')
+    def test_only_a_404_is_a_missing_building(self, mock_get_json, api):
+        """An unknown building code is no result; any other failure raises."""
+        mock_get_json.side_effect = http_error(404)
+        assert api.fetch_building("B999", "Byggnad") is None
+
+        mock_get_json.side_effect = http_error(500)
+        with pytest.raises(requests.HTTPError):
+            api.fetch_building("B999", "Byggnad")
+
+        mock_get_json.side_effect = requests.ConnectionError()
+        with pytest.raises(requests.ConnectionError):
+            api.fetch_building("B999", "Byggnad")
 
     @patch.object(CoreApi, '_get_json')
     @patch.object(CoreApi, 'fetch_maintenance_units_for_building')
@@ -1101,6 +1121,104 @@ class TestFetchFormData:
             api.fetch_form_data("leaseId", "123", "Bostad")
 
         assert str(exc_info.value) == "Test error"
+
+    @patch.object(CoreApi, 'fetch_leases', return_value=[])
+    @patch.object(CoreApi, 'fetch_residence')
+    def test_vacant_residence_lookup_tells_a_miss_from_a_failure(
+        self, mock_fetch_residence, mock_fetch_leases, api
+    ):
+        """A 404 for the rental id is no result; an unreachable core raises."""
+        mock_fetch_residence.side_effect = http_error(404)
+        assert api.fetch_form_data(
+            "rentalObjectId", "705-010-04-0101", "Lägenhet"
+        ) is None
+
+        mock_fetch_residence.side_effect = requests.ConnectionError()
+        with pytest.raises(requests.ConnectionError):
+            api.fetch_form_data("rentalObjectId", "705-010-04-0101", "Lägenhet")
+
+    @patch.object(CoreApi, 'fetch_leases', return_value=[])
+    @patch.object(CoreApi, 'fetch_residence')
+    def test_unknown_residence_id_answered_with_500_is_a_miss(
+        self, mock_fetch_residence, mock_fetch_leases, api
+    ):
+        """Core answers 500, not 404, for a residence id it doesn't know."""
+        mock_fetch_residence.side_effect = http_error(500)
+        assert api.fetch_form_data(
+            "rentalObjectId", "705-010-04-9999", "Lägenhet"
+        ) is None
+
+        mock_fetch_residence.side_effect = http_error(503)
+        with pytest.raises(requests.HTTPError):
+            api.fetch_form_data("rentalObjectId", "705-010-04-9999", "Lägenhet")
+
+    @patch.object(CoreApi, 'fetch_leases', return_value=[])
+    @patch.object(CoreApi, 'fetch_residence', return_value={"property": {"code": "P1"}})
+    @patch.object(CoreApi, 'fetch_maintenance_units_for_object')
+    def test_failed_units_of_a_vacant_residence_raise(
+        self, mock_fetch_units, mock_fetch_residence, mock_fetch_leases, api
+    ):
+        mock_fetch_units.side_effect = http_error(500)
+
+        with pytest.raises(requests.HTTPError):
+            api.fetch_form_data("rentalObjectId", "705-010-04-0101", "Tvättstuga")
+
+    @patch.object(CoreApi, 'fetch_leases', return_value=[])
+    @patch.object(CoreApi, 'fetch_parking_space')
+    def test_failed_vacant_parking_space_lookup_raises(
+        self, mock_fetch_parking, mock_fetch_leases, api
+    ):
+        mock_fetch_parking.side_effect = http_error(500)
+
+        with pytest.raises(requests.HTTPError):
+            api.fetch_form_data("rentalObjectId", "705-010-04-0101", "Bilplats")
+
+    @patch.object(CoreApi, 'fetch_leases', return_value=[])
+    @patch.object(CoreApi, 'fetch_facility')
+    def test_failed_vacant_facility_lookup_raises(
+        self, mock_fetch_facility, mock_fetch_leases, api
+    ):
+        mock_fetch_facility.side_effect = requests.Timeout()
+
+        with pytest.raises(requests.Timeout):
+            api.fetch_form_data("rentalObjectId", "705-010-04-0101", "Lokal")
+
+    @patch.object(CoreApi, 'fetch_leases')
+    @patch.object(CoreApi, 'fetch_residence')
+    def test_object_of_a_lease_tells_a_miss_from_a_failure(
+        self, mock_fetch_residence, mock_fetch_leases, api
+    ):
+        """A lease whose object is unknown is skipped; when the object can't be
+        fetched and nothing else was built, the search fails."""
+        mock_fetch_leases.return_value = [
+            {"type": "Bostadskontrakt", "rentalPropertyId": "R1"}
+        ]
+        mock_fetch_residence.side_effect = http_error(404)
+        assert api.fetch_form_data("leaseId", "123", "Lägenhet") == []
+
+        mock_fetch_residence.side_effect = requests.ConnectionError()
+        with pytest.raises(requests.ConnectionError):
+            api.fetch_form_data("leaseId", "123", "Lägenhet")
+
+    @patch.object(CoreApi, 'fetch_leases')
+    @patch.object(CoreApi, 'fetch_residence')
+    def test_failed_object_fetches_raise_only_when_nothing_was_built(
+        self, mock_fetch_residence, mock_fetch_leases, api
+    ):
+        mock_fetch_leases.return_value = [
+            {"type": "Bostadskontrakt", "rentalPropertyId": "R1"},
+            {"type": "Bostadskontrakt", "rentalPropertyId": "R2"},
+        ]
+        mock_fetch_residence.side_effect = [
+            requests.ConnectionError(),
+            {"property": {"code": "P2"}},
+        ]
+        result = api.fetch_form_data("leaseId", "123", "Lägenhet")
+        assert [item["rental_id"] for item in result] == ["R2"]
+
+        mock_fetch_residence.side_effect = requests.ConnectionError()
+        with pytest.raises(requests.ConnectionError):
+            api.fetch_form_data("leaseId", "123", "Lägenhet")
 
 
 class TestParallelGetJson:

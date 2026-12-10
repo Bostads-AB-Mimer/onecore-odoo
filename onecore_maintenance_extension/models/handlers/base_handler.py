@@ -196,6 +196,19 @@ class BaseMaintenanceHandler:
             message = f"Sökträffen hör till Utrymme {space}. Välj {space} och sök igen."
         return {"warning": {"title": "Fel utrymme", "message": message}}
 
+    def _return_search_failed_warning(self):
+        """Return a warning dict when OneCore didn't answer the search."""
+        # Imported here: record_management_service imports the handlers.
+        from ..services.record_management_service import RecordManagementService
+
+        message = (
+            "Sökningen mot OneCore misslyckades. Försök igen om en stund, "
+            "eller kontakta support om felet kvarstår."
+        )
+        if RecordManagementService.requires_place(self.record.space_caption):
+            message += " Ärendet kan inte sparas utan en plats."
+        return {"warning": {"title": "Sökningen misslyckades", "message": message}}
+
     def _return_no_results_warning(self, search_value):
         """Return a warning dict when no results are found (non-disruptive)."""
         # Imported here: record_management_service imports the handlers.

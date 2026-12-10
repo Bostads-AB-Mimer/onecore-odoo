@@ -550,7 +550,8 @@ class OneCoreFlagSyncService:
 
         Each request is committed before the next is looked up, and none is
         started that could run past the cron time limit. An unreachable
-        OneCore stops the run; any other failed lookup skips that request.
+        OneCore or a refused token stops the run; any other failed lookup skips
+        that request.
         Returns the number of requests that got a lease.
         """
         if not self.is_configured():
@@ -595,12 +596,14 @@ class OneCoreFlagSyncService:
             try:
                 with self.env.cr.savepoint():
                     attached += record_service.refetch_missing_tenant(record, api=api)
-            except (requests.ConnectionError, requests.Timeout) as err:
+            except (
+                requests.ConnectionError,
+                requests.Timeout,
+                core_api.TokenFetchError,
+            ) as err:
                 _logger.warning("Missing-tenant refetch stopped: %s", err)
                 break
-            # CoreApi raises OneCoreException when the lease search answers
-            # with an HTTP error status.
-            except (requests.RequestException, core_api.OneCoreException) as err:
+            except requests.RequestException as err:
                 _logger.warning(
                     "Missing-tenant refetch failed for od-%s: %s", record.id, err
                 )

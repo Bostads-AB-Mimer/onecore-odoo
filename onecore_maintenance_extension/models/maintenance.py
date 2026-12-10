@@ -6,6 +6,7 @@ import logging
 import json
 from datetime import timedelta
 
+import requests
 from markupsafe import Markup
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, UserError, ValidationError
@@ -1780,8 +1781,25 @@ class OneCoreMaintenanceRequest(
         saved_name = self.name
         saved_description = self.description
 
+        def search_failed(err):
+            # The error's text can hold the request URL, and so a personnummer.
+            _logger.warning(
+                "OneCore search failed (%s, %s): %s (HTTP status %s)",
+                saved_search_type,
+                saved_space_caption,
+                type(err).__name__,
+                getattr(err.response, "status_code", None),
+            )
+            return BaseMaintenanceHandler(self, None)._return_search_failed_warning()
+
+        # Logging in to OneCore can fail, so do it while the old options remain.
+        try:
+            api = self.get_core_api()
+        except requests.RequestException as err:
+            return search_failed(err)
+
         # Only delete old options when we're about to perform a valid search.
-        base_handler = BaseMaintenanceHandler(self, self.get_core_api())
+        base_handler = BaseMaintenanceHandler(self, api)
         base_handler._delete_options()
 
         # Restore search values after deletion.
@@ -1794,16 +1812,19 @@ class OneCoreMaintenanceRequest(
             self.description = saved_description
 
         handler = HandlerFactory.get_handler(
-            self, self.get_core_api(), self.search_type, self.space_caption
+            self, api, self.search_type, self.space_caption
         )
 
         if not handler:
             return
 
         for record in self:
-            result = handler.handle_search(
-                record.search_type, record.search_value, record.space_caption
-            )
+            try:
+                result = handler.handle_search(
+                    record.search_type, record.search_value, record.space_caption
+                )
+            except requests.RequestException as err:
+                return search_failed(err)
             # If handler returns a warning, propagate it to the UI
             if result and isinstance(result, dict) and result.get("warning"):
                 return result

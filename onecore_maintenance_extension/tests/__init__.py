@@ -83,3 +83,4 @@ from .models import test_area_overview
 from .models.services import test_home_action_service
 from .models import test_home_action_view
 from .models import test_customer_info_mark
+from .models import test_search_failure
