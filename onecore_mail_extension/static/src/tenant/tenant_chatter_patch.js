@@ -276,6 +276,13 @@ patch(Chatter.prototype, {
         method: "action_acknowledge_customer_message",
       });
     }
+    if (data.customer_info_marked) {
+      signals.push({
+        name: _t("Ny kundinfo"),
+        buttonLabel: _t("Markera ny kundinfo som läst"),
+        method: "action_acknowledge_customer_info_mark",
+      });
+    }
     return signals;
   },
 

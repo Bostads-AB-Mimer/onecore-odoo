@@ -5,6 +5,7 @@ from odoo.exceptions import UserError
 from odoo.fields import Domain
 
 from ..constants import SEARCH_TYPES
+from ..request_buckets import NEW_INFO_CONDITION
 from ..services.area_overview_service import AreaOverviewService
 from ..services.ordering_department_service import clean_department
 
@@ -79,6 +80,16 @@ class SearchFieldsMixin(models.AbstractModel):
         search="_search_is_overdue",
         help="Ärenden vars förfallodatum har passerat och som inte är utförda "
         "eller avslutade.",
+    )
+    # Something new from or about the customer: an unacknowledged message, a
+    # Ny kundinfo mark or a newly added tenant (request_buckets.NEW_INFO_FLAGS).
+    # The Ny kundinfo filter adds "open".
+    has_new_customer_info = fields.Boolean(
+        "Ny kundinfo",
+        store=False,
+        search="_search_has_new_customer_info",
+        help="Ärenden med ett okvitterat meddelande från kund, en markering "
+        "om ny kundinfo eller en nyligen tillagd hyresgäst.",
     )
     # The domain behind the resource group card's "Bevakning" numbers
     # (maintenance.team._ordered_domain). Not in the search view: nobody
@@ -231,6 +242,9 @@ class SearchFieldsMixin(models.AbstractModel):
         codes = self._my_kvv_area_codes()
         domain = Domain("kvv_area_code", "in", codes) if codes else Domain(False)
         return self._boolean_search_domain(operator, value, domain)
+
+    def _search_has_new_customer_info(self, operator, value):
+        return self._boolean_search_domain(operator, value, NEW_INFO_CONDITION)
 
     def _search_is_performed(self, operator, value):
         # By xml-id, never by name: stage names are translated and renameable

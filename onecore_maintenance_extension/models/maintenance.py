@@ -29,6 +29,7 @@ from .services import (
     OneCoreFlagSyncService,
     OrderingDepartmentService,
     CancellationService,
+    CustomerInfoService,
     HomeActionService,
 )
 from .constants import (
@@ -46,7 +47,7 @@ from .constants import (
     LOCATION_LINK_FIELDS,
     MISSING_NAME_PLACEHOLDER,
     SUPPLIER_MESSAGE_SORT_FIELD,
-    SERVER_SET_SUPPLIER_FIELDS,
+    SERVER_SET_FIELDS,
     OPEN_ALL_GROUPS_CONTEXT_KEY,
     CANCELLED_COLUMN_CONTEXT_KEY,
     CANCELLED_COLUMN_VALUE,
@@ -98,11 +99,12 @@ class OneCoreMaintenanceRequest(
     _inherit = "maintenance.request"
     # A tenant's close request first — the only signal that asks for a
     # decision rather than an acknowledgement (MIM-2036) — then customer
-    # messages, "ska sorteras högst upp i kanban vyn", then unread supplier
-    # messages (left out for external contractors, see _order_to_sql). _order
+    # messages, "ska sorteras högst upp i kanban vyn", then a Ny kundinfo mark
+    # set by a handläggare, then unread supplier messages (left out for
+    # external contractors, see _order_to_sql), then a newly added tenant. _order
     # takes stored columns only, hence the stored booleans rather than their
     # non-stored has_unread_* mirrors.
-    _order = "close_request_pending desc, customer_message_unread desc, supplier_message_unread desc, recently_added_tenant desc, request_date desc"
+    _order = "close_request_pending desc, customer_message_unread desc, customer_info_marked desc, supplier_message_unread desc, recently_added_tenant desc, request_date desc"
     _unaccent = True
 
     # ============================================================================
@@ -143,6 +145,10 @@ class OneCoreMaintenanceRequest(
         string="Dold på Mina sidor av makulering", copy=False
     )
     can_cancel = fields.Boolean(compute="_compute_can_cancel")
+    # The Markera som ny kundinfo button's visibility (CustomerInfoService).
+    can_mark_customer_info = fields.Boolean(
+        compute="_compute_can_mark_customer_info"
+    )
 
     has_loan_product = fields.Boolean(
         "Låneprodukt utlämnad",
@@ -268,6 +274,15 @@ class OneCoreMaintenanceRequest(
         help="Senaste tidpunkt någon kvitterade ett meddelande från kund. "
         "Delas av alla användare — Mimer-handläggare och externa "
         "entreprenörer — som har tillgång till ärendet (MIM-1960).",
+    )
+    # Ny kundinfo marked by a handläggare without a change of status
+    # (CustomerInfoService). Stored, so _order and the card numbers can use
+    # it; set and cleared by the server only (SERVER_SET_FIELDS).
+    customer_info_marked = fields.Boolean(
+        "Ny kundinfo markerad",
+        default=False,
+        copy=False,
+        readonly=True,
     )
     has_unread_new_customer_info = fields.Boolean(
         string="Okvitterad ny kund",
@@ -1147,6 +1162,32 @@ class OneCoreMaintenanceRequest(
         CancellationService(self.env).reopen(self)
         return {"type": "ir.actions.client", "tag": "soft_reload"}
 
+    # ============================================================================
+    # NY KUNDINFO (CustomerInfoService)
+    # ============================================================================
+
+    def action_open_customer_info_wizard(self):
+        """Open the Markera som ny kundinfo dialog, which asks for the note."""
+        self.ensure_one()
+        self.check_access("write")
+        CustomerInfoService(self.env).check_can_mark(self)
+        return {
+            "type": "ir.actions.act_window",
+            "name": _("Markera som ny kundinfo"),
+            "res_model": "maintenance.request.customer.info.wizard",
+            "view_mode": "form",
+            "views": [(False, "form")],
+            "target": "new",
+            "context": {"default_request_id": self.id},
+        }
+
+    def action_acknowledge_customer_info_mark(self):
+        """Markera som läst: clear the Ny kundinfo mark for everyone."""
+        self.ensure_one()
+        self.check_access("write")
+        CustomerInfoService(self.env).acknowledge(self)
+        return True
+
     def archive_equipment_request(self):
         """Stock's Cancel, replaced by Makulera, which asks for a reason."""
         raise UserError(
@@ -1455,6 +1496,17 @@ class OneCoreMaintenanceRequest(
         closed = service.closed_requests(open_records)
         for record in open_records - closed:
             record.can_cancel = True
+
+    @api.depends("archive", "stage_id")
+    @api.depends_context("uid")
+    def _compute_can_mark_customer_info(self):
+        # The same rules as CustomerInfoService.check_can_mark. Unsaved
+        # records have no button.
+        service = CustomerInfoService(self.env)
+        for record in self:
+            record.can_mark_customer_info = isinstance(
+                record.id, int
+            ) and service.can_mark(record)
 
     @api.depends("contact_code")
     @api.depends_context("uid")
@@ -2313,29 +2365,30 @@ class OneCoreMaintenanceRequest(
                 )
 
         if not self.env.su:
-            maintenance_requests._reset_server_set_supplier_fields()
+            maintenance_requests._reset_server_set_fields()
 
         # Note: The parent's create() method calls activity_update(), which we've
         # overridden to suppress all automatic maintenance activity creation
         return maintenance_requests
 
-    def _reset_server_set_supplier_fields(self):
-        """Clear supplier stamps a client put on new requests, through the
+    def _reset_server_set_fields(self):
+        """Clear server-set stamps and flags a client put on new requests, through the
         values, a ``default_*`` context key or a stored user default."""
         forged = self.sudo().filtered(
-            lambda r: any(r[name] for name in SERVER_SET_SUPPLIER_FIELDS)
+            lambda r: any(r[name] for name in SERVER_SET_FIELDS)
         )
         if forged:
-            forged.write(dict.fromkeys(SERVER_SET_SUPPLIER_FIELDS, False))
+            forged.write(dict.fromkeys(SERVER_SET_FIELDS, False))
 
     def write(self, vals):
         if not self.env.su:
             # The server alone says when a supplier wrote and when Mimer read
-            # it; readonly=True does not stop a write over RPC.
+            # it, and sets the Ny kundinfo mark; readonly=True does not stop a
+            # write over RPC.
             vals = {
                 name: value
                 for name, value in vals.items()
-                if name not in SERVER_SET_SUPPLIER_FIELDS
+                if name not in SERVER_SET_FIELDS
             }
 
         # Makulerad is set and cleared only by CancellationService, as the

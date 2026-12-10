@@ -51,6 +51,15 @@ STEWARD_BUCKETS = {
     "performed": ("maintenance.stage_5",),
     "new_info": None,
 }
+# The flags that make an open request "Ny kundinfo": an unacknowledged
+# message from the tenant, a mark a handläggare set (CustomerInfoService) or
+# a newly added tenant. The filter, the card and the overview all use these.
+NEW_INFO_FLAGS = (
+    "customer_message_unread",
+    "customer_info_marked",
+    "recently_added_tenant",
+)
+NEW_INFO_CONDITION = Domain.OR(Domain(flag, "=", True) for flag in NEW_INFO_FLAGS)
 # Förfallna and Meddelande från leverantör are not sets of stages but
 # conditions on the request, so they have no entry in the stage-set bucket
 # dicts above and are handled explicitly, in both blocks.

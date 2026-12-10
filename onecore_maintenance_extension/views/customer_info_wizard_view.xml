@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <data>
+        <record id="maintenance_request_customer_info_wizard_form" model="ir.ui.view">
+            <field name="name">maintenance.request.customer.info.wizard.form</field>
+            <field name="model">maintenance.request.customer.info.wizard</field>
+            <field name="arch" type="xml">
+                <form string="Markera som ny kundinfo">
+                    <sheet>
+                        <field name="request_id" invisible="1" />
+                        <p class="text-muted">Anteckningen sparas i ärendets logg. Ingen avisering skickas.</p>
+                        <group>
+                            <field name="note"
+                                placeholder="Till exempel: Hyresgästen ringde och är inte hemma på tisdag." />
+                        </group>
+                    </sheet>
+                    <footer>
+                        <button name="action_confirm" type="object" string="Markera"
+                            class="btn-primary" data-hotkey="q" />
+                        <button string="Avbryt" class="btn-secondary" special="cancel"
+                            data-hotkey="x" />
+                    </footer>
+                </form>
+            </field>
+        </record>
+    </data>
+</odoo>

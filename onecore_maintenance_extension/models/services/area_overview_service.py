@@ -33,6 +33,7 @@ from ..request_buckets import (
     CONDITION_BUCKETS,
     DISTRICT_ACTIVE,
     DISTRICT_LIST_BUCKETS,
+    NEW_INFO_FLAGS,
     OVERDUE_BUCKET,
     QUEUE_BUCKETS,
     STEWARD_BUCKETS,
@@ -183,9 +184,8 @@ class AreaOverviewService:
         ) & Domain("archive", "=", False)
         stage_ids = self.env["maintenance.team"]._bucket_stage_ids(STEWARD_BUCKETS)
         Request = self.env["maintenance.request"]
-        flagged = ["customer_message_unread", "recently_added_tenant"]
         groupby = ["user_id", "owner_user_id", "kvv_area_code", "stage_id"]
-        rows = Request._read_group(domain, groupby + flagged, ["__count"])
+        rows = Request._read_group(domain, [*groupby, *NEW_INFO_FLAGS], ["__count"])
         overdue_rows = Request._read_group(
             domain & CONDITION_BUCKETS[OVERDUE_BUCKET], groupby, ["__count"]
         )
@@ -210,7 +210,10 @@ class AreaOverviewService:
                 hit.add(found["ordered"])
             return hit
 
-        for user, owner, code, stage, message_unread, new_tenant, count in rows:
+        size = len(groupby)
+        for row in rows:
+            user, owner, code, stage = row[:size]
+            flags, count = row[size:-1], row[-1]
             found = roles(user, owner, code)
             for area_id in active_areas(found, stage.id):
                 if area_id in result:
@@ -218,7 +221,7 @@ class AreaOverviewService:
             if "ordered" in found and stage.id in stage_ids["performed"]:
                 if found["ordered"] in result:
                     result[found["ordered"]]["performed"] += count
-            if (message_unread or new_tenant) and stage.id in stage_ids["new_info"]:
+            if any(flags) and stage.id in stage_ids["new_info"]:
                 for area_id in set(found.values()):
                     if area_id in result:
                         result[area_id]["new_info"] += count

@@ -460,6 +460,8 @@ class FieldChangeTracker:
         "close_request_resolved_at",
         "close_request_pending",
         "recently_added_tenant",  # technical flag, English label — never log
+        # Ny kundinfo mark (CustomerInfoService): the note is logged instead
+        "customer_info_marked",
         "priority_from_category_default",  # form-only flag, not stored
         # OneCore management-area snapshot (ManagementAreaService) — written
         # lazily from the button/backfill; not a user change worth a note
