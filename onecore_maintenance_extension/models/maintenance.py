@@ -361,7 +361,7 @@ class OneCoreMaintenanceRequest(
     kvv_area_display = fields.Char(
         "Kvartersvärdsområde", compute="_compute_kvv_area_display"
     )
-    cost_center_code = fields.Char("Distrikt (kod)", readonly=True)
+    cost_center_code = fields.Char("Distrikt (kod)", readonly=True, index=True)
     cost_center_name = fields.Char("Distrikt (namn)", readonly=True)
     cost_center_display = fields.Char(
         "Tillhör distrikt", compute="_compute_cost_center_display"
@@ -426,6 +426,7 @@ class OneCoreMaintenanceRequest(
     owner_user_id = fields.Many2one(
         string="Beställare",
         copy=False,
+        index="btree_not_null",
         falsy_value_label="Ingen beställare",
         help="Den som beställde ärendet: den som skapade det. Saknar ärendet "
         "en beställare som kan följa upp det blir den som skickar det vidare "
@@ -437,7 +438,9 @@ class OneCoreMaintenanceRequest(
     # copy=False: a duplicate starts without a Resurs, so it is not assigned
     # to, and followed by, the original's Resurs. The falsy_value_label names
     # the empty group when grouping by Resurs.
-    user_id = fields.Many2one(copy=False, falsy_value_label="Ej tilldelad")
+    user_id = fields.Many2one(
+        copy=False, index="btree_not_null", falsy_value_label="Ej tilldelad"
+    )
     ordering_department = fields.Char(
         "Beställande enhet",
         readonly=True,

@@ -34,15 +34,18 @@ ORDERED_BUCKETS = {
     "new_info": None,
 }
 # A kvartersvärd as a person (the area boxes of the overview,
-# AreaOverviewService). "assigned" is what they are Resurs on, "returned" and
-# "performed" what they ordered that came back or was done. The area's Aktiva
-# number is assigned on their Resurs side plus returned on their orderer side.
+# AreaOverviewService). "assigned" is what they are Resurs on in any active
+# stage (is_active_status, Väntar på handläggning and Återsänd included),
+# "returned" and "performed" what they ordered that came back or was done. The
+# area's Aktiva number is assigned on their Resurs side plus returned on their
+# orderer side, each request counted once.
 STEWARD_BUCKETS = {
     "assigned": (
         "maintenance.stage_0",
         "maintenance.stage_1",
         "maintenance.stage_3",
         "maintenance.stage_4",
+        "onecore_maintenance_extension.stage_atersand",
     ),
     "returned": ("onecore_maintenance_extension.stage_atersand",),
     "performed": ("maintenance.stage_5",),
