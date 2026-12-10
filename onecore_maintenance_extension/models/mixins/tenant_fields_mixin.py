@@ -21,7 +21,10 @@ class TenantFieldsMixin(models.AbstractModel):
     special_attention = fields.Boolean("Viktig kundinfo", related="tenant_id.special_attention", depends=["tenant_id"])
     
     # Additional tenant-related fields
-    recently_added_tenant = fields.Boolean(string="Recently added tenant", store=True, default=False)
+    # Not copied: a duplicate has its tenant from the start.
+    recently_added_tenant = fields.Boolean(
+        string="Recently added tenant", store=True, default=False, copy=False
+    )
     empty_tenant = fields.Boolean(string="No tenant", store=False, compute="_compute_empty_tenant")
     # Set when the user deliberately attaches a rental object with no contract via
     # the backfill wizard. Suppresses the empty-tenant auto-fetch so the object

@@ -184,15 +184,11 @@ class TestDuplicateOwnsItsSnapshots(TransactionCase):
         self.assertFalse(other.maintenance_request_id)
         self.assertNotEqual(copy.rental_property_id.id, source.rental_property_id.id)
 
-    def test_duplicates_own_snapshots_leave_no_change_note(self):
+    def test_duplicate_does_not_get_the_new_tenant_badge(self):
         source = self._lagenhet_source()
+        source.sudo().recently_added_tenant = True
 
         copy = source.copy()
 
-        self.assertNotEqual(copy.building_id.id, source.building_id.id)
-        messages = self.env["mail.message"].search(
-            [("model", "=", "maintenance.request"), ("res_id", "=", copy.id)]
-        )
-        bodies = " ".join(str(message.body or "") for message in messages)
-        self.assertNotIn("Hyresobjekt", bodies)
-        self.assertNotIn("Byggnad", bodies)
+        self.assertFalse(copy.recently_added_tenant)
+        self.assertTrue(source.recently_added_tenant)

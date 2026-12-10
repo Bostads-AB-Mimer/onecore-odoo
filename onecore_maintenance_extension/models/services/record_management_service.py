@@ -450,7 +450,6 @@ class RecordManagementService:
         still_linked = (
             self.env["maintenance.request"]
             .sudo()
-            .with_context(active_test=False)
             .search_count(
                 Domain.OR(
                     [(field, "in", record.ids)]
