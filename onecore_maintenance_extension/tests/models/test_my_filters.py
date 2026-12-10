@@ -739,6 +739,64 @@ class TestShippedFavorites(MyFiltersFixture, TransactionCase):
         self.assertEqual(self.district_user.sudo().action_id.id, action.id)
 
 
+@tagged("onecore")
+class TestInMyDistrictAsDistrictChef(MyFiltersFixture, TransactionCase):
+    """in_my_district also covers the districts a user leads or deputises,
+    matched on the Keycloak ids the nightly cost-center sync stores."""
+
+    def setUp(self):
+        super().setUp()
+        CostCenter = self.env["maintenance.cost.center"]
+        # Öst has a chef and no deputy: the empty deputy id must never match
+        # a user without a Keycloak id.
+        CostCenter.create(
+            {"code": "61120", "name": "Distrikt Öst", "lead_keycloak_id": "kc-chef-ost"}
+        )
+        CostCenter.create(
+            {
+                "code": "61140",
+                "name": "Distrikt Väst",
+                "lead_keycloak_id": "kc-chef-vast",
+                "deputy_keycloak_id": "kc-dep-vast",
+            }
+        )
+        self.ost_chef = create_internal_user(self.env, oauth_uid="kc-chef-ost")
+        self.vast_deputy = create_internal_user(self.env, oauth_uid="kc-dep-vast")
+
+    def test_chef_in_no_team_finds_the_district_they_lead(self):
+        self.assertMatches(
+            self.ost_chef, [("in_my_district", "=", True)], self.own_elsewhere
+        )
+        self.assertMatches(
+            self.ost_chef,
+            [("in_my_district", "=", False)],
+            self.own_here | self.other_here | self.blank | self.done,
+        )
+
+    def test_deputy_in_no_team_finds_the_district_they_deputise(self):
+        self.assertMatches(
+            self.vast_deputy,
+            [("in_my_district", "=", True)],
+            self.own_here | self.other_here | self.done,
+        )
+
+    def test_user_without_keycloak_id_or_team_still_finds_nothing(self):
+        self.assertMatches(
+            self.blank_user,
+            [("in_my_district", "=", True)],
+            self.env["maintenance.request"],
+        )
+
+    def test_team_member_who_leads_another_district_finds_both(self):
+        self.district_user.sudo().oauth_uid = "kc-chef-ost"
+
+        self.assertMatches(
+            self.district_user,
+            [("in_my_district", "=", True)],
+            self.own_here | self.own_elsewhere | self.other_here | self.done,
+        )
+
+
 MY_FILTER_NAMES = (
     "ordered_by_me",
     "ordered_by_my_department",

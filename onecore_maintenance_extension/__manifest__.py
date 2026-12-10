@@ -8,8 +8,16 @@
     "category": "Manufacturing/Maintenance",
     "description": "Extends the maintenance module with ONECore features.",
     # auth_oauth: res.users.oauth_uid, read by the ordering-department rules.
+    # onecore_base_extension: the Menyanpassning (action_id) field on the
+    # user form, which views/res_users_view.xml limits to the start pages.
     # mail: the JS patches and templates in contractor_contact_privacy.
-    "depends": ["maintenance", "onecore_ui", "auth_oauth", "mail"],
+    "depends": [
+        "maintenance",
+        "onecore_ui",
+        "auth_oauth",
+        "onecore_base_extension",
+        "mail",
+    ],
     "summary": "Extends the maintenance module with ONECore features.",
     "website": "https://www.odoo.com/app/maintenance",
     "data": [

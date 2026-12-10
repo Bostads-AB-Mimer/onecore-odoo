@@ -58,3 +58,42 @@ class TestAutoCreateHooks(TransactionCase):
         self.assertIn(self.env.ref("maintenance.group_equipment_manager").id, group_ids)
         self.assertEqual(values["notification_type"], "inbox")
         self.assertEqual(values["tz"], "Europe/Stockholm")
+
+    # ------------------------------------------------------------------
+    # MIM-1978: start page at every Keycloak login
+    # ------------------------------------------------------------------
+    def test_after_signin_hook_gives_a_kvv_their_start_page(self):
+        from ..utils.test_utils import create_internal_user
+
+        self.env["maintenance.kvv.area"].sudo().create(
+            {"code": "61141", "name": "Väst 1", "responsible_keycloak_id": "kc-hook"}
+        )
+        kvv = create_internal_user(self.env, oauth_uid="kc-hook")
+        self.assertFalse(kvv.action_id)
+
+        self.env["res.users"]._after_keycloak_signin(kvv.login, {"user_id": "kc-hook"})
+
+        self.assertEqual(
+            kvv.action_id.id,
+            self.env.ref("onecore_maintenance_extension.action_my_kvv_area_requests").id,
+        )
+
+    def test_after_signin_hook_keeps_a_chosen_start_page(self):
+        from ..utils.test_utils import create_internal_user
+
+        self.env["maintenance.cost.center"].sudo().create(
+            {"code": "61140", "name": "Distrikt Väst", "lead_keycloak_id": "kc-chef"}
+        )
+        stock = self.env.ref("maintenance.hr_equipment_request_action")
+        chef = create_internal_user(self.env, oauth_uid="kc-chef", action_id=stock.id)
+        fresh_chef = create_internal_user(self.env, oauth_uid="kc-chef")
+
+        Users = self.env["res.users"]
+        Users._after_keycloak_signin(chef.login, {"user_id": "kc-chef"})
+        Users._after_keycloak_signin(fresh_chef.login, {"user_id": "kc-chef"})
+
+        self.assertEqual(chef.action_id.id, stock.id)
+        self.assertEqual(
+            fresh_chef.action_id.id,
+            self.env.ref("onecore_maintenance_extension.action_my_district_requests").id,
+        )

@@ -30,6 +30,8 @@ class OnecoreMaintenanceCostCenter(models.Model):
     deputy_name = fields.Char("Biträdande distriktschef")
     deputy_email = fields.Char("Biträdande e-post")
     deputy_phone = fields.Char("Biträdande telefon")
+    lead_keycloak_id = fields.Char("Distriktschef Keycloak-id", index=True)
+    deputy_keycloak_id = fields.Char("Biträdande Keycloak-id", index=True)
     synced_at = fields.Datetime("Senast ändrad vid synk", readonly=True)
 
     @api.depends("code", "name")

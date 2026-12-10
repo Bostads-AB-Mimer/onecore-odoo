@@ -1,5 +1,7 @@
 from odoo import api, fields, models
 
+from .services.home_action_service import HomeActionService
+
 
 class ResUsers(models.Model):
     _inherit = "res.users"
@@ -82,3 +84,15 @@ class ResUsers(models.Model):
         values = dict(parent(validation) if parent else {})
         values["notification_type"] = "inbox"
         return values
+
+    @api.model
+    def _after_keycloak_signin(self, login, validation):
+        """Give a kvartersvärd or distriktschef without a start page theirs
+        at every Keycloak login (HomeActionService). onecore_auth calls this
+        in a savepoint and never lets it block the login."""
+        parent = getattr(super(), "_after_keycloak_signin", None)
+        if parent:
+            parent(login, validation)
+        user = self.sudo().search([("login", "=", login)], limit=1)
+        if user:
+            HomeActionService(self.env).apply(user)

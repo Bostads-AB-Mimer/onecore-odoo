@@ -37,7 +37,8 @@ class SearchFieldsMixin(models.AbstractModel):
         store=False,
         search="_search_in_my_district",
         help="Ärenden i de distrikt (kostnadsställen) vars resursgrupper jag "
-        "är medlem i, oavsett vilken resursgrupp ärendet ligger hos.",
+        "är medlem i, eller där jag är distriktschef eller biträdande, "
+        "oavsett vilken resursgrupp ärendet ligger hos.",
     )
     at_my_teams = fields.Boolean(
         "Hos mina resursgrupper",
@@ -132,6 +133,24 @@ class SearchFieldsMixin(models.AbstractModel):
         )
         return [area.code for area in areas if area.code]
 
+    def _my_led_cost_center_codes(self):
+        """Codes of the districts the current user leads or deputises."""
+        keycloak_id = self.env.user.sudo().oauth_uid
+        if not keycloak_id:
+            return []
+        cost_centers = (
+            self.env["maintenance.cost.center"]
+            .sudo()
+            .search(
+                [
+                    "|",
+                    ("lead_keycloak_id", "=", keycloak_id),
+                    ("deputy_keycloak_id", "=", keycloak_id),
+                ]
+            )
+        )
+        return [cost_center.code for cost_center in cost_centers if cost_center.code]
+
     # ------------------------------------------------------------------
     # Search methods
     # ------------------------------------------------------------------
@@ -163,10 +182,11 @@ class SearchFieldsMixin(models.AbstractModel):
         return self._boolean_search_domain(operator, value, domain)
 
     def _search_in_my_district(self, operator, value):
-        codes = [
+        codes = {
             team.cost_center_code for team in self._my_teams() if team.cost_center_code
-        ]
-        domain = Domain("cost_center_code", "in", codes) if codes else Domain(False)
+        }
+        codes.update(self._my_led_cost_center_codes())
+        domain = Domain("cost_center_code", "in", sorted(codes)) if codes else Domain(False)
         return self._boolean_search_domain(operator, value, domain)
 
     def _search_at_my_teams(self, operator, value):
