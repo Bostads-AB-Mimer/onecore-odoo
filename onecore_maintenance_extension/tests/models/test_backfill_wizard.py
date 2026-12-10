@@ -353,6 +353,7 @@ class TestBackfillWizard(TransactionCase):
         old_tenant_id = request.tenant_id.id
         self.assertTrue(old_lease_id)
         self.assertTrue(old_tenant_id)
+        request.recently_added_tenant = True
 
         self._onecore_returns([], residence=RESIDENCE)
         wiz2 = self._wizard(request, "rental_object")
@@ -367,6 +368,7 @@ class TestBackfillWizard(TransactionCase):
         self.assertTrue(reloaded.rental_property_id)
         self.assertFalse(reloaded.lease_id)
         self.assertFalse(reloaded.tenant_id)
+        self.assertFalse(reloaded.recently_added_tenant)
         self.assertTrue(reloaded.manually_vacated)
         self.assertFalse(self.env["maintenance.lease"].browse(old_lease_id).exists())
         self.assertFalse(self.env["maintenance.tenant"].browse(old_tenant_id).exists())
