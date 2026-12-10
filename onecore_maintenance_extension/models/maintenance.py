@@ -647,7 +647,7 @@ class OneCoreMaintenanceRequest(
         self, domain, specification, offset=0, limit=None, order=None, count_limit=None
     ):
         # Ärenden with the same value in the chosen column follow the standard
-        # order.
+        # order, and then newest first so that paging is stable.
         if order:
             chosen = [term.split()[:1] for term in order.split(",")]
             rest = [
@@ -655,6 +655,8 @@ class OneCoreMaintenanceRequest(
                 for term in self._order.split(",")
                 if term.split()[:1] not in chosen
             ]
+            if ["id"] not in chosen:
+                rest.append("id desc")
             order = ", ".join([order, *rest])
         return super().web_search_read(
             domain,

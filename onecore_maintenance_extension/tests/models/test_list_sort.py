@@ -498,3 +498,14 @@ class TestListSort(TransactionCase):
         )
         # With no column chosen the standard order applies as before.
         self.assertEqual(self._web_ids(requests), standard)
+
+    def test_list_puts_the_newest_first_among_otherwise_equal_arenden(self):
+        (team,) = self._teams(["Samma"])
+        first, second, third = [
+            self._request(maintenance_team_id=team.id) for _ in range(3)
+        ]
+
+        self.assertEqual(
+            self._web_ids([first, second, third], order="maintenance_team_id ASC"),
+            [third.id, second.id, first.id],
+        )
