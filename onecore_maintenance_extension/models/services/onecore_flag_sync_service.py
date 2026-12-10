@@ -604,7 +604,9 @@ class OneCoreFlagSyncService:
             except (requests.ConnectionError, requests.Timeout) as err:
                 _logger.warning("Missing-tenant refetch stopped: %s", err)
                 break
-            except requests.RequestException as err:
+            # CoreApi raises OneCoreException when the lease search answers
+            # with an HTTP error status.
+            except (requests.RequestException, core_api.OneCoreException) as err:
                 _logger.warning(
                     "Missing-tenant refetch failed for od-%s: %s", record.id, err
                 )

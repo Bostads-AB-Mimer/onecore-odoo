@@ -13,6 +13,7 @@ from unittest.mock import patch
 import requests
 
 from odoo import fields
+from odoo.addons.onecore_api import core_api
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase
 
@@ -1040,14 +1041,15 @@ class TestRefetchMissingTenants(FlagSyncTestMixin, TransactionCase):
         self.assertEqual(changed, 0)
         MockApi.assert_not_called()
 
-    def test_http_error_on_one_arende_does_not_stop_the_others(self):
+    def test_failed_lookup_on_one_arende_does_not_stop_the_others(self):
         failing = self._apartment_request(rental_id=BLOCKED_RENTAL_ID)
         working = self._apartment_request(rental_id=FREE_RENTAL_ID)
         self._configure_onecore()
 
         def answer(identifier_type, rental_id, space_caption, *args, **kwargs):
             if rental_id == BLOCKED_RENTAL_ID:
-                raise requests.HTTPError("500")
+                # What the lease search raises for any HTTP error status.
+                raise core_api.OneCoreException("500")
             return _signed_lease_answer()
 
         with patch(CORE_API_PATH) as MockApi, patch.object(
