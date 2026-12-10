@@ -987,8 +987,8 @@ class TestFlagSyncCrons(FlagSyncTestMixin, TransactionCase):
 
 
 def _signed_lease_answer(contact_code="P005468"):
-    """CoreApi.fetch_form_data for an object with one signed lease."""
-    return [{"lease": _lease_payload([_tenant_payload(contact_code)])}]
+    """CoreApi.fetch_leases for an object with one signed lease."""
+    return [_lease_payload([_tenant_payload(contact_code)])]
 
 
 @tagged("onecore")
@@ -996,18 +996,18 @@ class TestRefetchMissingTenants(FlagSyncTestMixin, TransactionCase):
     def _run_expecting_no_lookup(self):
         self._configure_onecore()
         with patch(CORE_API_PATH) as MockApi:
-            MockApi.return_value.fetch_form_data.return_value = _signed_lease_answer()
+            MockApi.return_value.fetch_leases.return_value = _signed_lease_answer()
             changed = self.service.refetch_missing_tenants()
 
         self.assertEqual(changed, 0)
-        MockApi.return_value.fetch_form_data.assert_not_called()
+        MockApi.return_value.fetch_leases.assert_not_called()
 
     def test_open_arende_without_a_lease_gets_the_tenant(self):
         request = self._apartment_request()
         self._configure_onecore()
 
         with patch(CORE_API_PATH) as MockApi:
-            MockApi.return_value.fetch_form_data.return_value = _signed_lease_answer()
+            MockApi.return_value.fetch_leases.return_value = _signed_lease_answer()
             changed = self.service.refetch_missing_tenants()
 
         self.assertEqual(changed, 1)
@@ -1031,6 +1031,73 @@ class TestRefetchMissingTenants(FlagSyncTestMixin, TransactionCase):
     def test_arende_with_a_lease_is_not_looked_up(self):
         self._request_with_lease()
         self._run_expecting_no_lookup()
+
+    def test_arende_with_a_tenant_but_no_lease_is_not_looked_up(self):
+        request = self._apartment_request()
+        tenant = create_tenant(self.env, maintenance_request_id=request.id)
+        request.sudo().write({"tenant_id": tenant.id})
+
+        self._run_expecting_no_lookup()
+
+        self.assertEqual(request.tenant_id, tenant)
+        self.assertFalse(request.recently_added_tenant)
+
+    def test_inspection_arende_is_not_looked_up(self):
+        category = self.env["maintenance.request.category"].create(
+            {"name": "Besiktning"}
+        )
+        self._apartment_request(maintenance_request_category_id=category.id)
+        self._run_expecting_no_lookup()
+
+    def test_inspection_arende_in_an_archived_category_is_not_looked_up(self):
+        category = self.env["maintenance.request.category"].create(
+            {"name": "Besiktning"}
+        )
+        self._apartment_request(maintenance_request_category_id=category.id)
+        category.active = False
+        self._run_expecting_no_lookup()
+
+    def test_arende_in_another_category_gets_the_tenant(self):
+        category = self.env["maintenance.request.category"].create({"name": "VVS"})
+        request = self._apartment_request(maintenance_request_category_id=category.id)
+        self._configure_onecore()
+
+        with patch(CORE_API_PATH) as MockApi:
+            MockApi.return_value.fetch_leases.return_value = _signed_lease_answer()
+            changed = self.service.refetch_missing_tenants()
+
+        self.assertEqual(changed, 1)
+        self.assertTrue(request.tenant_id)
+
+    def test_parking_space_and_facility_arenden_are_left_alone(self):
+        parking = create_maintenance_request(
+            self.env,
+            space_caption="Bilplats",
+            parking_space_option_id=create_parking_space_option(self.env).id,
+        )
+        facility = create_maintenance_request(
+            self.env,
+            space_caption="Lokal",
+            facility_option_id=create_facility_option(self.env).id,
+        )
+
+        self._run_expecting_no_lookup()
+
+        self.assertFalse(parking.lease_id)
+        self.assertFalse(facility.lease_id)
+
+    def test_only_the_leases_are_asked_for(self):
+        self._apartment_request()
+        self._configure_onecore()
+
+        with patch(CORE_API_PATH) as MockApi:
+            MockApi.return_value.fetch_leases.return_value = []
+            self.service.refetch_missing_tenants()
+
+        MockApi.return_value.fetch_leases.assert_called_once_with(
+            "rentalObjectId", BLOCKED_RENTAL_ID, "Lägenhet"
+        )
+        MockApi.return_value.fetch_form_data.assert_not_called()
 
     def test_unconfigured_onecore_is_a_no_op(self):
         self._apartment_request()
@@ -1057,7 +1124,7 @@ class TestRefetchMissingTenants(FlagSyncTestMixin, TransactionCase):
         ) as mock_random:
             # The failing ärende goes first.
             mock_random.shuffle.side_effect = lambda ids: ids.sort()
-            MockApi.return_value.fetch_form_data.side_effect = answer
+            MockApi.return_value.fetch_leases.side_effect = answer
             changed = self.service.refetch_missing_tenants()
 
         self.assertEqual(changed, 1)
@@ -1070,20 +1137,23 @@ class TestRefetchMissingTenants(FlagSyncTestMixin, TransactionCase):
         self._configure_onecore()
 
         def answer(identifier_type, rental_id, space_caption, *args, **kwargs):
-            if rental_id == BLOCKED_RENTAL_ID:
-                # A payload without a key the client reads.
-                raise KeyError("property")
-            return _signed_lease_answer()
+            if rental_id != BLOCKED_RENTAL_ID:
+                return _signed_lease_answer()
+            # The lease is attached before the tenant's missing key is read.
+            tenant = _tenant_payload("P000009")
+            del tenant["contactKey"]
+            return [_lease_payload([tenant])]
 
         with patch(CORE_API_PATH) as MockApi, patch.object(
             sync_module, "random"
         ) as mock_random:
             mock_random.shuffle.side_effect = lambda ids: ids.sort()
-            MockApi.return_value.fetch_form_data.side_effect = answer
+            MockApi.return_value.fetch_leases.side_effect = answer
             changed = self.service.refetch_missing_tenants()
 
         self.assertEqual(changed, 1)
         self.assertEqual(working.tenant_id.contact_code, "P005468")
+        self.assertFalse(failing.lease_id)
         self.assertFalse(failing.tenant_id)
 
     def test_no_arende_is_started_that_could_pass_the_cron_time_limit(self):
@@ -1094,10 +1164,10 @@ class TestRefetchMissingTenants(FlagSyncTestMixin, TransactionCase):
         with patch(CORE_API_PATH) as MockApi, patch.object(
             sync_module, "_cron_time_limit", return_value=1
         ):
-            MockApi.return_value.fetch_form_data.return_value = []
+            MockApi.return_value.fetch_leases.return_value = []
             self.service.refetch_missing_tenants()
 
-        self.assertEqual(MockApi.return_value.fetch_form_data.call_count, 1)
+        self.assertEqual(MockApi.return_value.fetch_leases.call_count, 1)
 
     def test_connection_error_stops_the_run(self):
         self._apartment_request(rental_id=BLOCKED_RENTAL_ID)
@@ -1105,13 +1175,13 @@ class TestRefetchMissingTenants(FlagSyncTestMixin, TransactionCase):
         self._configure_onecore()
 
         with patch(CORE_API_PATH) as MockApi:
-            MockApi.return_value.fetch_form_data.side_effect = (
+            MockApi.return_value.fetch_leases.side_effect = (
                 requests.ConnectionError("down")
             )
             changed = self.service.refetch_missing_tenants()
 
         self.assertEqual(changed, 0)
-        self.assertEqual(MockApi.return_value.fetch_form_data.call_count, 1)
+        self.assertEqual(MockApi.return_value.fetch_leases.call_count, 1)
 
     def test_each_arende_is_committed(self):
         self._apartment_request(rental_id=BLOCKED_RENTAL_ID)
@@ -1119,7 +1189,7 @@ class TestRefetchMissingTenants(FlagSyncTestMixin, TransactionCase):
         self._configure_onecore()
 
         with patch(CORE_API_PATH) as MockApi:
-            MockApi.return_value.fetch_form_data.return_value = []
+            MockApi.return_value.fetch_leases.return_value = []
             self.service.refetch_missing_tenants()
 
         self.assertEqual(self.commit_progress.call_count, 2)
@@ -1137,7 +1207,7 @@ class TestRefetchMissingTenants(FlagSyncTestMixin, TransactionCase):
         request = self._apartment_request()
         self._configure_onecore()
         with patch(CORE_API_PATH) as MockApi:
-            MockApi.return_value.fetch_form_data.return_value = _signed_lease_answer()
+            MockApi.return_value.fetch_leases.return_value = _signed_lease_answer()
             self.env["maintenance.request"]._cron_refetch_missing_tenants()
 
         self.assertEqual(request.tenant_id.contact_code, "P005468")
@@ -1188,6 +1258,15 @@ class TestExpireRecentlyAddedTenants(FlagSyncTestMixin, TransactionCase):
             (request.id,),
         )
         self.assertEqual(self.env.cr.fetchone(), old_write)
+
+    def test_makulerat_arende_is_cleared(self):
+        request = self._flagged_request(timedelta(days=20))
+        request.sudo().write({"archive": True})
+
+        changed = self.service.expire_recently_added_tenants(now=self.NOW)
+
+        self.assertEqual(changed, 1)
+        self.assertFalse(request.recently_added_tenant)
 
     def test_a_fourteen_day_old_tenant_stays_new(self):
         request = self._flagged_request(timedelta(days=14))

@@ -259,8 +259,8 @@ class TestEmptyTenantAutoRefetchHidesFromMyPages(TransactionCase):
         self.assertFalse(request.hidden_from_my_pages)
 
         with patch(CORE_API_PATH) as MockApi:
-            MockApi.return_value.fetch_form_data.return_value = [
-                {"lease": _lease_payload([_tenant_payload()])}
+            MockApi.return_value.fetch_leases.return_value = [
+                _lease_payload([_tenant_payload()])
             ]
             request.invalidate_recordset()
             RecordManagementService(self.env).refetch_missing_tenant(request)
@@ -290,9 +290,9 @@ class TestEmptyTenantAutoRefetchHidesFromMyPages(TransactionCase):
         leases_before = self.env["maintenance.lease"].search_count([])
 
         with patch(CORE_API_PATH) as MockApi:
-            MockApi.return_value.fetch_form_data.return_value = [
-                {"lease": upcoming},
-                {"lease": draft},
+            MockApi.return_value.fetch_leases.return_value = [
+                upcoming,
+                draft,
             ]
             request.invalidate_recordset()
             RecordManagementService(self.env).refetch_missing_tenant(request)
@@ -326,8 +326,8 @@ class TestEmptyTenantAutoRefetchHidesFromMyPages(TransactionCase):
         )
 
         with patch(CORE_API_PATH) as MockApi:
-            MockApi.return_value.fetch_form_data.return_value = [
-                {"lease": _lease_payload([withheld])}
+            MockApi.return_value.fetch_leases.return_value = [
+                _lease_payload([withheld])
             ]
             request.invalidate_recordset()
             RecordManagementService(self.env).refetch_missing_tenant(request)
@@ -357,9 +357,9 @@ class TestEmptyTenantAutoRefetchHidesFromMyPages(TransactionCase):
         )
 
         with patch(CORE_API_PATH) as MockApi:
-            MockApi.return_value.fetch_form_data.return_value = [
-                {"lease": draft},
-                {"lease": pending},
+            MockApi.return_value.fetch_leases.return_value = [
+                draft,
+                pending,
             ]
             request.invalidate_recordset()
             RecordManagementService(self.env).refetch_missing_tenant(request)
@@ -387,7 +387,7 @@ class TestEmptyTenantAutoRefetchHidesFromMyPages(TransactionCase):
         tenants_before = self.env["maintenance.tenant"].search_count([])
 
         with patch(CORE_API_PATH) as MockApi:
-            MockApi.return_value.fetch_form_data.return_value = [{"lease": lease}]
+            MockApi.return_value.fetch_leases.return_value = [lease]
             request.invalidate_recordset()
             RecordManagementService(self.env).refetch_missing_tenant(request)
 
@@ -410,7 +410,7 @@ class TestEmptyTenantAutoRefetchHidesFromMyPages(TransactionCase):
             del lease[key]
 
         with patch(CORE_API_PATH) as MockApi:
-            MockApi.return_value.fetch_form_data.return_value = [{"lease": lease}]
+            MockApi.return_value.fetch_leases.return_value = [lease]
             request.invalidate_recordset()
             RecordManagementService(self.env).refetch_missing_tenant(request)
 
@@ -438,8 +438,8 @@ class TestEmptyTenantAutoRefetchHidesFromMyPages(TransactionCase):
         before = self.env["mail.message"].search(domain)
 
         with patch(CORE_API_PATH) as MockApi:
-            MockApi.return_value.fetch_form_data.return_value = [
-                {"lease": _lease_payload([_tenant_payload()])}
+            MockApi.return_value.fetch_leases.return_value = [
+                _lease_payload([_tenant_payload()])
             ]
             attached = RecordManagementService(self.env).refetch_missing_tenant(request)
         self.env.flush_all()
@@ -455,6 +455,30 @@ class TestEmptyTenantAutoRefetchHidesFromMyPages(TransactionCase):
                 [("mail_message_id", "in", notes.ids)]
             )
         )
+
+    def test_refetch_note_says_nothing_about_an_already_hidden_arende(self):
+        rental_property_option = create_rental_property_option(self.env)
+        request = create_maintenance_request(
+            self.env,
+            space_caption="Lägenhet",
+            rental_property_option_id=rental_property_option.id,
+        )
+        request.write({"hidden_from_my_pages": True})
+        self.env.flush_all()
+        domain = [("model", "=", "maintenance.request"), ("res_id", "=", request.id)]
+        before = self.env["mail.message"].search(domain)
+
+        with patch(CORE_API_PATH) as MockApi:
+            MockApi.return_value.fetch_leases.return_value = [
+                _lease_payload([_tenant_payload()])
+            ]
+            RecordManagementService(self.env).refetch_missing_tenant(request)
+        self.env.flush_all()
+
+        note = self.env["mail.message"].search(domain) - before
+        self.assertEqual(len(note), 1)
+        self.assertIn("Hyresgäst:", note.body)
+        self.assertNotIn("Dold från Mimer.nu", note.body)
 
     def test_refetch_leaves_an_arende_with_a_lease_alone(self):
         rental_property_option = create_rental_property_option(self.env)
@@ -474,5 +498,5 @@ class TestEmptyTenantAutoRefetchHidesFromMyPages(TransactionCase):
             attached = RecordManagementService(self.env).refetch_missing_tenant(request)
 
         self.assertIs(attached, False)
-        MockApi.return_value.fetch_form_data.assert_not_called()
+        MockApi.return_value.fetch_leases.assert_not_called()
         self.assertEqual(request.lease_id, lease)

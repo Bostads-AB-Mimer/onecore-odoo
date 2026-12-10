@@ -261,7 +261,7 @@ class TestRemoveTenant(TransactionCase):
             attached = self.service.refetch_missing_tenant(request)
 
         self.assertIs(attached, False)
-        MockApi.return_value.fetch_form_data.assert_not_called()
+        MockApi.return_value.fetch_leases.assert_not_called()
 
     def test_clears_the_new_tenant_flag(self):
         request = self._request_with_everything()

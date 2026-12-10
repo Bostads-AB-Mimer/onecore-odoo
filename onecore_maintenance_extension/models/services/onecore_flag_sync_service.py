@@ -535,19 +535,15 @@ class OneCoreFlagSyncService:
     # Missing tenant and "Ny hyresgäst"
     # ------------------------------------------------------------------
     def missing_tenant_requests(self):
-        """Open requests on a rental property that have no lease and were not
-        deliberately left vacant."""
+        """Open, non-archived requests that lack a tenant OneCore may have."""
         return (
             self.env["maintenance.request"]
             .sudo()
+            # An archived Besiktning category still marks an inspection.
+            .with_context(active_test=False)
             .search(
-                [
-                    ("stage_id.done", "=", False),
-                    ("archive", "=", False),
-                    ("rental_property_id", "!=", False),
-                    ("lease_id", "=", False),
-                    ("manually_vacated", "=", False),
-                ]
+                [("stage_id.done", "=", False), ("archive", "=", False)]
+                + RecordManagementService(self.env).missing_tenant_domain()
             )
         )
 
@@ -582,7 +578,7 @@ class OneCoreFlagSyncService:
         started = time.monotonic()
         attached = 0
         for index, record in enumerate(candidates.browse(request_ids)):
-            # Two timeouts: one request takes several calls to OneCore.
+            # Two timeouts: a core without the new lease route is asked twice.
             if (
                 index
                 and time_limit

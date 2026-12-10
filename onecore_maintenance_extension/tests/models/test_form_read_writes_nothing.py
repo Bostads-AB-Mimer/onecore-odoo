@@ -88,8 +88,8 @@ class TestFormReadWritesNothing(TransactionCase):
         return spec
 
     def _answer_with_a_signed_lease(self, MockApi):
-        MockApi.return_value.fetch_form_data.return_value = [
-            {"lease": _lease_payload([_tenant_payload()])}
+        MockApi.return_value.fetch_leases.return_value = [
+            _lease_payload([_tenant_payload()])
         ]
 
     def test_opening_the_form_without_a_lease_writes_nothing(self):
@@ -150,6 +150,8 @@ class TestFormReadWritesNothing(TransactionCase):
             self._open(request, "form")
             self.assertEqual(self._stamps(request), unchanged, "form")
 
+        MockApi.assert_not_called()
+
     def test_empty_tenant_only_says_whether_a_saved_arende_has_a_lease(self):
         without_lease = self._apartment_request()
         with_lease = self._apartment_request()
@@ -167,3 +169,5 @@ class TestFormReadWritesNothing(TransactionCase):
             self.assertIs(with_lease.with_user(self.reader).empty_tenant, False)
             unsaved = Form(self.env["maintenance.request"].with_user(self.reader))
             self.assertIs(unsaved.empty_tenant, False)
+
+        MockApi.assert_not_called()

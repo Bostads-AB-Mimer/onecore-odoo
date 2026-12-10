@@ -448,7 +448,7 @@ class TestBackfillWizard(TransactionCase):
         with patch("odoo.addons.onecore_api.core_api.CoreApi") as MockApi:
             OneCoreFlagSyncService(self.env).refetch_missing_tenants()
 
-        MockApi.return_value.fetch_form_data.assert_not_called()
+        MockApi.return_value.fetch_leases.assert_not_called()
         self.assertFalse(reloaded.lease_id)
         self.assertFalse(reloaded.tenant_id)
 

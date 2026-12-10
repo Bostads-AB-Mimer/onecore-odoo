@@ -3,7 +3,6 @@ byggnad or fastighet it still has.
 
 A maintenance unit, or another kind's object, is not such a place.
 """
-from unittest.mock import patch
 
 from lxml import etree
 
@@ -127,12 +126,10 @@ class TestPlaceWithoutObjectForm(TransactionCase):
         self.assertEqual(request.form_state, "building")
 
     def test_lagenhet_with_its_rental_property_has_no_place_address(self):
-        # The flat has no lease, so reading the ärende would ask OneCore for one.
-        with patch.object(RecordManagementService, "_create_missing_lease_and_tenant"):
-            request = self._request("Lägenhet", RENTAL_PROPERTY, BUILDING)
+        request = self._request("Lägenhet", RENTAL_PROPERTY, BUILDING)
 
-            self.assertEqual(request.form_state, "rental-property")
-            self.assertIs(request.place_address, False)
+        self.assertEqual(request.form_state, "rental-property")
+        self.assertIs(request.place_address, False)
 
     def test_byggnad_with_a_building_has_no_place_address(self):
         request = self._request("Byggnad", BUILDING)
