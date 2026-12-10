@@ -10,6 +10,7 @@ from markupsafe import Markup
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.fields import Domain
+from odoo.orm.utils import parse_field_expr
 from odoo.tools import SQL, is_html_empty
 
 from ...onecore_api import core_api
@@ -17,7 +18,7 @@ from .handlers import HandlerFactory, BaseMaintenanceHandler
 from .utils import validators
 from .utils.helpers import close_request_reason_html
 from .utils.priority import priority_days_from, priority_label_for
-from .utils.sql_collation import ensure_column_collation
+from .utils.sql_collation import collate_if_available, ensure_column_collation
 from .maintenance_time_report_wizard import WORK_ORDER_PREFIX
 from .services import (
     FieldChangeTracker,
@@ -52,8 +53,10 @@ from .constants import (
     CANCELLED_COLUMN_CONTEXT_KEY,
     CANCELLED_COLUMN_VALUE,
     CANCELLED_COLUMN_LABEL,
-    ADDRESS_COLLATION,
-    ADDRESS_COLLATION_ICU_LOCALE,
+    SWEDISH_COLLATION,
+    SWEDISH_COLLATION_ICU_LOCALE,
+    NAME_SORTED_MANY2ONES,
+    SWEDISH_SORTED_FIELD_TYPES,
 )
 from .mixins import (
     SearchFieldsMixin,
@@ -541,8 +544,8 @@ class OneCoreMaintenanceRequest(
             self.env.cr,
             self._table,
             "address",
-            ADDRESS_COLLATION,
-            ADDRESS_COLLATION_ICU_LOCALE,
+            SWEDISH_COLLATION,
+            SWEDISH_COLLATION_ICU_LOCALE,
         )
 
     def get_core_api(self):
@@ -565,6 +568,119 @@ class OneCoreMaintenanceRequest(
 
             order = without_supplier_term(order) or without_supplier_term(self._order)
         return super()._order_to_sql(order, query, alias=alias, reverse=reverse)
+
+    def _order_field_to_sql(self, alias, field_name, direction, nulls, query):
+        # A column sorts on what it shows. What is not handled here, and any
+        # "field.property" term, keeps Odoo's order.
+        fname, property_name = parse_field_expr(field_name)
+        field = self._fields.get(fname)
+        exprs = []
+        if property_name or not field:
+            pass
+        elif fname in NAME_SORTED_MANY2ONES:
+            exprs = self._name_order_sql(alias, fname, query)
+        elif fname == "priority_label":
+            exprs = [self._priority_order_sql(alias, query)]
+        elif fname == "cost_center_display":
+            # As _compute_cost_center_display.
+            district = SQL(
+                "NULLIF(CONCAT_WS(' - ', NULLIF(%s, ''), NULLIF(%s, '')), '')",
+                self._field_to_sql(alias, "cost_center_code", query),
+                self._field_to_sql(alias, "cost_center_name", query),
+            )
+            exprs = [collate_if_available(self.env.cr, district, SWEDISH_COLLATION)]
+        elif fname == "kvv_area_display":
+            # As _compute_kvv_area_display.
+            area = SQL(
+                "COALESCE(NULLIF(%s, ''), NULLIF(%s, ''))",
+                self._field_to_sql(alias, "kvv_area_code", query),
+                self._field_to_sql(alias, "kvv_area_name", query),
+            )
+            exprs = [collate_if_available(self.env.cr, area, SWEDISH_COLLATION)]
+        elif fname == "kvv_area_responsible":
+            exprs = [self._kvv_responsible_order_sql(alias, query)]
+        elif field.type in SWEDISH_SORTED_FIELD_TYPES:
+            # Raises ValueError for a non-stored compute, which keeps it
+            # unsortable.
+            value = self._field_to_sql(alias, fname, query)
+            exprs = [collate_if_available(self.env.cr, value, SWEDISH_COLLATION)]
+
+        if not exprs:
+            return super()._order_field_to_sql(
+                alias, field_name, direction, nulls, query
+            )
+        # A grouped query must also group by what it orders on.
+        query._order_groupby.extend(exprs)
+        return SQL(", ").join(
+            SQL("%s %s %s", expr, direction, nulls) for expr in exprs
+        )
+
+    def _name_order_sql(self, alias, fname, query) -> list[SQL]:
+        comodel, coalias = self._fields[fname].join(self, alias, query)
+        return [
+            collate_if_available(
+                self.env.cr,
+                comodel._field_to_sql(coalias, name, query),
+                SWEDISH_COLLATION,
+            )
+            for name in NAME_SORTED_MANY2ONES[fname]
+        ]
+
+    def _priority_order_sql(self, alias, query) -> SQL:
+        # priority_days is 0 both for Akut and for no priority at all, so
+        # priority_label says whether a priority is set.
+        return SQL(
+            "CASE WHEN %s IS NULL THEN NULL ELSE %s END",
+            self._field_to_sql(alias, "priority_label", query),
+            self._field_to_sql(alias, "priority_days", query),
+        )
+
+    def _kvv_responsible_order_sql(self, alias, query) -> SQL:
+        # sudo as in _compute_kvv_area_responsible. The code is unique, so the
+        # join adds no rows.
+        areas = self.env["maintenance.kvv.area"].sudo()
+        kvv_alias = query.make_alias(alias, "kvv_area")
+        query.add_join(
+            "LEFT JOIN",
+            kvv_alias,
+            areas._table,
+            SQL(
+                "%s = %s",
+                self._field_to_sql(alias, "kvv_area_code", query),
+                areas._field_to_sql(kvv_alias, "code", query),
+            ),
+        )
+        responsible = SQL(
+            "NULLIF(%s, '')",
+            areas._field_to_sql(kvv_alias, "responsible_name", query),
+        )
+        return collate_if_available(self.env.cr, responsible, SWEDISH_COLLATION)
+
+    @api.model
+    @api.readonly
+    def web_search_read(
+        self, domain, specification, offset=0, limit=None, order=None, count_limit=None
+    ):
+        # Ärenden with the same value in the chosen column follow the standard
+        # order, and then newest first so that paging is stable.
+        if order:
+            chosen = [term.split()[:1] for term in order.split(",")]
+            rest = [
+                term.strip()
+                for term in self._order.split(",")
+                if term.split()[:1] not in chosen
+            ]
+            if ["id"] not in chosen:
+                rest.append("id desc")
+            order = ", ".join([order, *rest])
+        return super().web_search_read(
+            domain,
+            specification,
+            offset=offset,
+            limit=limit,
+            order=order,
+            count_limit=count_limit,
+        )
 
     @api.depends(
         "rental_property_id.address",

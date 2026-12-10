@@ -62,6 +62,7 @@ from .models import test_status_filters
 from .models import test_create_location_links
 from .models import test_location_address
 from .models import test_address_collation
+from .models import test_list_sort
 from .models import test_require_place
 from .models import test_duplicate_snapshots
 from .models import test_place_without_object

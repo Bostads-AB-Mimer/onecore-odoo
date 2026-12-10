@@ -175,7 +175,20 @@ CANCELLED_COLUMN_CONTEXT_KEY = "onecore_cancelled_column"
 CANCELLED_COLUMN_VALUE = -1
 CANCELLED_COLUMN_LABEL = "Makulerade"
 
-# The collation of maintenance_request.address: Swedish letter order, with
-# digit runs compared as numbers (maintenance.request.init).
-ADDRESS_COLLATION = "sv_natural"
-ADDRESS_COLLATION_ICU_LOCALE = "sv-u-kn-true"
+# Swedish letter order, with digit runs compared as numbers. Used by the Adress
+# column (maintenance.request.init) and the ärende list's sorts.
+SWEDISH_COLLATION = "sv_natural"
+SWEDISH_COLLATION_ICU_LOCALE = "sv-u-kn-true"
+
+# Many2one columns of the ärende list that sort on these fields of the linked
+# record instead of the comodel's _order.
+NAME_SORTED_MANY2ONES = {
+    "maintenance_team_id": ("name",),
+    "maintenance_request_category_id": ("name",),
+    "rental_property_id": ("name",),
+    "user_id": ("name", "login"),
+    "owner_user_id": ("name", "login"),
+}
+
+# Field types whose columns sort in SWEDISH_COLLATION.
+SWEDISH_SORTED_FIELD_TYPES = ("char", "text", "selection")
