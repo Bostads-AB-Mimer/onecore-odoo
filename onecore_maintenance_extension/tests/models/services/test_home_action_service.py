@@ -33,12 +33,6 @@ class TestHomeActionService(TransactionCase):
         # res.users.action_id points at ir.actions.actions; records of
         # different models never compare equal, so browse the refs as that.
         Actions = self.env["ir.actions.actions"]
-        self.my_area = Actions.browse(
-            self.env.ref("onecore_maintenance_extension.action_my_kvv_area_requests").id
-        )
-        self.my_district = Actions.browse(
-            self.env.ref("onecore_maintenance_extension.action_my_district_requests").id
-        )
         self.stock_requests = Actions.browse(
             self.env.ref("maintenance.hr_equipment_request_action").id
         )
@@ -100,6 +94,12 @@ class TestHomeActionService(TransactionCase):
                      self.contractor, self.no_keycloak, self.nobody):
             self.assertFalse(user.action_id, "fixture: no start page yet")
 
+    @property
+    def overview(self):
+        return self.env["ir.actions.actions"].browse(
+            self.env.ref("onecore_maintenance_extension.action_area_overview").id
+        )
+
     def _clear_masters(self):
         self.env["maintenance.kvv.area"].sudo().search([]).unlink()
         self.env["maintenance.cost.center"].sudo().search([]).unlink()
@@ -122,23 +122,23 @@ class TestHomeActionService(TransactionCase):
     # ------------------------------------------------------------------
     # apply
     # ------------------------------------------------------------------
-    def test_kvv_without_start_page_gets_my_area(self):
+    def test_kvv_without_start_page_gets_the_overview(self):
         changed = self.service.apply(self.kvv)
 
         self.assertEqual(changed, self.kvv)
-        self.assertEqual(self.kvv.action_id, self.my_area)
+        self.assertEqual(self.kvv.action_id, self.overview)
 
-    def test_chef_and_deputy_get_my_district(self):
+    def test_chef_and_deputy_get_the_overview(self):
         changed = self.service.apply(self.lead | self.deputy)
 
         self.assertEqual(changed, self.lead | self.deputy)
-        self.assertEqual(self.lead.action_id, self.my_district)
-        self.assertEqual(self.deputy.action_id, self.my_district)
+        self.assertEqual(self.lead.action_id, self.overview)
+        self.assertEqual(self.deputy.action_id, self.overview)
 
-    def test_kvv_who_is_also_chef_gets_my_area(self):
+    def test_kvv_who_is_also_chef_gets_the_overview(self):
         self.service.apply(self.both)
 
-        self.assertEqual(self.both.action_id, self.my_area)
+        self.assertEqual(self.both.action_id, self.overview)
 
     def test_a_chosen_start_page_is_kept(self):
         changed = self.service.apply(self.chosen | self.kvv)
@@ -177,10 +177,10 @@ class TestHomeActionService(TransactionCase):
         self.assertEqual(
             {user.oauth_uid: user.action_id for user in everyone},
             {
-                "kc-kvv": self.my_area,
-                "kc-lead": self.my_district,
-                "kc-dep": self.my_district,
-                "kc-both": self.my_area,
+                "kc-kvv": self.overview,
+                "kc-lead": self.overview,
+                "kc-dep": self.overview,
+                "kc-both": self.overview,
                 "kc-chosen": self.stock_requests,
                 "kc-archived": self.env["ir.actions.actions"],
                 "kc-contractor": self.env["ir.actions.actions"],
@@ -196,10 +196,10 @@ class TestHomeActionService(TransactionCase):
         changed = self.service.apply_all()
 
         self.assertEqual(changed, self.kvv | self.lead | self.deputy | self.both)
-        self.assertEqual(self.kvv.action_id, self.my_area)
-        self.assertEqual(self.both.action_id, self.my_area)
-        self.assertEqual(self.lead.action_id, self.my_district)
-        self.assertEqual(self.deputy.action_id, self.my_district)
+        self.assertEqual(self.kvv.action_id, self.overview)
+        self.assertEqual(self.both.action_id, self.overview)
+        self.assertEqual(self.lead.action_id, self.overview)
+        self.assertEqual(self.deputy.action_id, self.overview)
         self.assertEqual(self.chosen.action_id, self.stock_requests)
         self.assertFalse(self.archived.action_id)
         self.assertFalse(self.contractor.action_id)
@@ -215,8 +215,8 @@ class TestHomeActionService(TransactionCase):
             result = self.env["maintenance.request"]._cron_sync_kvv_areas()
 
         self.assertEqual(result, 3)
-        self.assertEqual(self.kvv.action_id, self.my_area)
-        self.assertEqual(self.lead.action_id, self.my_district)
+        self.assertEqual(self.kvv.action_id, self.overview)
+        self.assertEqual(self.lead.action_id, self.overview)
         self.assertEqual(self.chosen.action_id, self.stock_requests)
 
     def test_cron_applies_from_stored_rows_when_onecore_is_not_configured(self):
@@ -225,8 +225,8 @@ class TestHomeActionService(TransactionCase):
         result = self.env["maintenance.request"]._cron_sync_kvv_areas()
 
         self.assertEqual(result, 0)
-        self.assertEqual(self.kvv.action_id, self.my_area)
-        self.assertEqual(self.deputy.action_id, self.my_district)
+        self.assertEqual(self.kvv.action_id, self.overview)
+        self.assertEqual(self.deputy.action_id, self.overview)
 
     def test_cron_keeps_the_sync_when_applying_start_pages_fails(self):
         """A database error while applying start pages aborts the

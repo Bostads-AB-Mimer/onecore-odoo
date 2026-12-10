@@ -1150,3 +1150,50 @@ class TestAreaOverviewIndexes(TransactionCase):
         for name in names[1:]:
             with self.subTest(index=name):
                 self.assertIn("IS NOT NULL", indexes[name])
+
+
+@tagged("onecore")
+class TestAreaOverviewMenu(TransactionCase):
+    def _menu(self):
+        return self.env.ref("onecore_maintenance_extension.menu_area_overview")
+
+    def test_menu_opens_the_overview_client_action(self):
+        menu = self._menu()
+        action = self.env.ref("onecore_maintenance_extension.action_area_overview")
+
+        self.assertEqual(menu.name, "Översikt")
+        self.assertEqual(menu.action, action)
+        self.assertEqual(action._name, "ir.actions.client")
+        self.assertEqual(action.name, "Översikt")
+        self.assertEqual(action.tag, "onecore_maintenance_extension.area_overview")
+        self.assertEqual(action.path, "oversikt")
+
+    def test_menu_is_under_requests_for_equipment_managers(self):
+        menu = self._menu()
+
+        self.assertEqual(menu.parent_id, self.env.ref("maintenance.menu_m_request"))
+        self.assertEqual(
+            menu.group_ids, self.env.ref("maintenance.group_equipment_manager")
+        )
+
+    def test_menu_is_listed_first_under_requests(self):
+        menu = self._menu()
+        children = (
+            self.env["ir.ui.menu"]
+            .with_context({"ir.ui.menu.full_list": True})
+            .search([("parent_id", "=", self.env.ref("maintenance.menu_m_request").id)])
+        )
+
+        self.assertIn(self.env.ref("maintenance.menu_m_request_form"), children)
+        self.assertEqual(
+            children.sorted(lambda child: (child.sequence, child.id))[0], menu
+        )
+
+    def test_menu_is_visible_to_internal_users_but_not_contractors(self):
+        menu = self._menu()
+        internal = create_internal_user(self.env)
+        contractor = create_external_contractor_user(self.env)
+        Menu = self.env["ir.ui.menu"]
+
+        self.assertIn(menu.id, Menu.with_user(internal)._visible_menu_ids())
+        self.assertNotIn(menu.id, Menu.with_user(contractor)._visible_menu_ids())

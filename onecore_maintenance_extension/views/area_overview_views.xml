@@ -84,4 +84,21 @@
         <field name="domain">['&amp;', '&amp;', ('archive', '=', False), ('card_bucket', '=', 'steward:overdue'), '|', '&amp;', ('steward_assigned_area_id', '=', active_id), ('card_bucket', '=', 'steward:assigned'), '&amp;', ('steward_ordered_area_id', '=', active_id), ('card_bucket', '=', 'steward:returned')]</field>
         <field name="context">{'group_by': ['stage_id'], 'onecore_open_all_groups': True}</field>
     </record>
+
+    <!-- The overview page (static/src/js/area_overview.js). Sequence 0 puts it
+         first under Ärenden. -->
+    <record id="action_area_overview" model="ir.actions.client">
+        <field name="name">Översikt</field>
+        <field name="tag">onecore_maintenance_extension.area_overview</field>
+        <field name="path">oversikt</field>
+    </record>
+
+    <menuitem
+        id="menu_area_overview"
+        name="Översikt"
+        parent="maintenance.menu_m_request"
+        action="action_area_overview"
+        groups="maintenance.group_equipment_manager"
+        sequence="0"
+    />
 </odoo>
