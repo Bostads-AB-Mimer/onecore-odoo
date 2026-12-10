@@ -1,5 +1,10 @@
+import uuid
+from datetime import datetime
+
+import pytz
+
 from odoo import _, api, fields, models
-from odoo.exceptions import AccessError, ValidationError
+from odoo.exceptions import AccessError, UserError, ValidationError
 
 from .services import ComponentEventSyncService, ExternalContractorService
 
@@ -25,6 +30,14 @@ SYNC_STATES = [
     ("rejected", "Nekad"),
 ]
 RENEWAL_FIELDS = ("renewal_ncs_code", "renewal_subtype_id", "renewal_subtype_name")
+REPLACEMENT_FIELDS = (
+    "replacement_model_id",
+    "replacement_model_name",
+    "replacement_serial_number",
+    "replacement_installation_date",
+)
+# The day a new component's installation date can't be after
+REPLACEMENT_TZ = pytz.timezone("Europe/Stockholm")
 SYNC_CRON = "onecore_maintenance_extension.ir_cron_sync_component_events"
 # Set by the server: write() drops a non-superuser's values, create()
 # overwrites them after the rows exist
@@ -35,6 +48,7 @@ SERVER_SET_FIELDS = frozenset(
         "sync_state",
         "sync_error",
         "core_event_id",
+        "replacement_component_id",
         "sync_attempted_at",
         "auto_matched",
     }
@@ -99,6 +113,15 @@ class MaintenanceRequestComponent(models.Model):
     renewal_ncs_code = fields.Char("Ny färg (NCS)", size=15)
     renewal_subtype_id = fields.Char("Nytt material, id (OneCore)")
     renewal_subtype_name = fields.Char("Nytt material")
+    # Only with Utbytt: the new component. Sent to OneCore once the model is
+    # known; the new component's id is OneCore's answer.
+    replacement_model_id = fields.Char("Ny modell, id (OneCore)")
+    replacement_model_name = fields.Char("Ny modell")
+    replacement_serial_number = fields.Char("Nytt serienummer")
+    replacement_installation_date = fields.Date("Installationsdatum, ny komponent")
+    replacement_component_id = fields.Char(
+        "Ny komponent, id (OneCore)", readonly=True, copy=False
+    )
 
     # The outcome as a component event in OneCore, sent by the sync cron
     sync_state = fields.Selection(
@@ -118,6 +141,69 @@ class MaintenanceRequestComponent(models.Model):
                     _("Utfallet går inte att välja för %s.", component._summary_name())
                 )
 
+    @api.constrains(*REPLACEMENT_FIELDS)
+    def _check_replacement(self):
+        for component in self:
+            error = component._replacement_error(
+                component.replacement_model_id,
+                component.replacement_model_name,
+                component.replacement_installation_date,
+            )
+            if error:
+                raise ValidationError(error)
+
+    def _replacement_error(self, model_id, model_name, installation_date):
+        """Why a new component with these details can't be stored, or None:
+        the model id must be a UUID, a model needs its name and installation
+        date, and the date can't be after today in Sweden.
+
+        :param installation_date: a date or False
+        """
+        self.ensure_one()
+        name = self._summary_name()
+        if model_id:
+            try:
+                uuid.UUID(model_id)
+            except ValueError:
+                model_id = None
+            if not model_id or not model_name:
+                return f"Modellen för {name} kunde inte läsas. Välj modellen igen."
+        if installation_date and installation_date > datetime.now(REPLACEMENT_TZ).date():
+            return (
+                f"Installationsdatumet för {name} kan inte vara senare än i dag. Ange "
+                "dagen den nya komponenten installerades."
+            )
+        if model_id and not installation_date:
+            return (
+                f"Installationsdatum saknas för {name}. Ange dagen den nya "
+                "komponenten installerades."
+            )
+        return None
+
+    def _check_replacement_kept(self, vals):
+        """Refuse vals that would take Utbytt or the new component's details
+        from a row OneCore has already replaced. A value written unchanged
+        passes."""
+        if "outcome" not in vals and not any(field in vals for field in REPLACEMENT_FIELDS):
+            return
+        for component in self.filtered("replacement_component_id"):
+            leaves = (
+                component.outcome == "REPLACED"
+                and "outcome" in vals
+                and (vals["outcome"] or False) != "REPLACED"
+            )
+            if leaves or any(
+                field in vals
+                and (component[field] or False) != component._comparable(field, vals[field])
+                for field in REPLACEMENT_FIELDS
+            ):
+                raise UserError(
+                    f"{ComponentEventSyncService._work_order(component)}: "
+                    f"{component._summary_name()} är redan utbytt i OneCore. Utfallet "
+                    "och den nya komponenten kan inte ändras. Kontakta en "
+                    "administratör om bytet är fel."
+                )
+
     def _outcome_options(self):
         """[(key, label)] of the outcomes this component can get, in button
         order. A component without a category type counts as equipment."""
@@ -126,7 +212,15 @@ class MaintenanceRequestComponent(models.Model):
         labels = dict(self._fields["outcome"]._description_selection(self.env))
         return [(key, labels[key]) for key in keys]
 
-    @api.depends("outcome", "outcome_action", "outcome_note", "category_type", *RENEWAL_FIELDS)
+    @api.depends(
+        "outcome",
+        "outcome_action",
+        "outcome_note",
+        "category_type",
+        *RENEWAL_FIELDS,
+        *REPLACEMENT_FIELDS,
+        "replacement_component_id",
+    )
     def _compute_outcome_line(self):
         for component in self:
             if not component.outcome:
@@ -149,7 +243,8 @@ class MaintenanceRequestComponent(models.Model):
 
     def _outcome_text(self):
         """The outcome's label with the action, then a new colour and
-        material after Förnyad, e.g. 'Förnyad (Målning), ny färg S 1002-Y'."""
+        material after Förnyad, e.g. 'Förnyad (Målning), ny färg S 1002-Y',
+        or the new component after Utbytt."""
         self.ensure_one()
         text = dict(self._outcome_options())[self.outcome]
         if self.outcome_action:
@@ -159,6 +254,25 @@ class MaintenanceRequestComponent(models.Model):
                 text = f"{text}, ny färg {self.renewal_ncs_code}"
             if self.renewal_subtype_name:
                 text = f"{text}, nytt material {self.renewal_subtype_name}"
+        elif self.outcome == "REPLACED":
+            text = f"{text}{self._replacement_text()}"
+        return text
+
+    def _replacement_text(self):
+        """', ny modell X, serienummer Y, installerad Z, ny komponent W' with
+        the parts that are set, or ', ny komponent saknas' without a model."""
+        self.ensure_one()
+        if not self.replacement_model_id:
+            return ", ny komponent saknas"
+        text = ""
+        if self.replacement_model_name:
+            text = f"{text}, ny modell {self.replacement_model_name}"
+        if self.replacement_serial_number:
+            text = f"{text}, serienummer {self.replacement_serial_number}"
+        if self.replacement_installation_date:
+            text = f"{text}, installerad {self.replacement_installation_date.isoformat()}"
+        if self.replacement_component_id:
+            text = f"{text}, ny komponent {self.replacement_component_id}"
         return text
 
     def _summary_name(self):
@@ -231,10 +345,16 @@ class MaintenanceRequestComponent(models.Model):
                 component.sync_state
                 or component.sync_error
                 or component.core_event_id
+                or component.replacement_component_id
                 or component.sync_attempted_at
             ):
                 cleared_ids.append(component.id)
-        no_result = {"sync_error": False, "core_event_id": False, "sync_attempted_at": False}
+        no_result = {
+            "sync_error": False,
+            "core_event_id": False,
+            "replacement_component_id": False,
+            "sync_attempted_at": False,
+        }
         if cleared_ids:
             super(MaintenanceRequestComponent, self.browse(cleared_ids)).write(
                 {"sync_state": False, **no_result}
@@ -271,6 +391,7 @@ class MaintenanceRequestComponent(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
+        vals_list = [self._stripped_replacement(vals) for vals in vals_list]
         records = super().create(vals_list)
         # After create: the ärende may come from a context default, not vals.
         # For the same reason the stamps and the queue overwrite the
@@ -287,6 +408,8 @@ class MaintenanceRequestComponent(models.Model):
         return records
 
     def write(self, vals):
+        vals = self._stripped_replacement(vals)
+        self._check_replacement_kept(vals)
         if "outcome" in vals and "outcome_action" not in vals:
             moved = self.filtered(
                 lambda c: c.outcome_action
@@ -310,7 +433,7 @@ class MaintenanceRequestComponent(models.Model):
             changed = self.filtered(lambda c: c._outcome_changes(vals))
         old_event_types = (
             {c.id: ComponentEventSyncService.event_type(c) for c in self}
-            if "outcome" in vals
+            if "outcome" in vals or "replacement_model_id" in vals
             else None
         )
         result = super().write(vals)
@@ -320,16 +443,49 @@ class MaintenanceRequestComponent(models.Model):
         return result
 
     @staticmethod
+    def _stripped_replacement(vals):
+        """vals with the new component's texts stripped, False when blank."""
+        texts = ("replacement_model_id", "replacement_model_name", "replacement_serial_number")
+        if not any(isinstance(vals.get(field), str) for field in texts):
+            return vals
+        return {
+            **vals,
+            **{
+                field: vals[field].strip() or False
+                for field in texts
+                if isinstance(vals.get(field), str)
+            },
+        }
+
+    @staticmethod
     def _without_server_set(vals):
         return {key: value for key, value in vals.items() if key not in SERVER_SET_FIELDS}
 
     def _outcome_changes(self, vals):
-        """Whether vals change this component's outcome, action or note."""
+        """Whether vals change this component's outcome, action, note or
+        what the outcome put in place."""
         self.ensure_one()
         return any(
-            field in vals and (self[field] or False) != (vals[field] or False)
-            for field in ("outcome", "outcome_action", "outcome_note", *RENEWAL_FIELDS)
+            field in vals
+            and (self[field] or False) != self._comparable(field, vals[field])
+            for field in (
+                "outcome",
+                "outcome_action",
+                "outcome_note",
+                *RENEWAL_FIELDS,
+                *REPLACEMENT_FIELDS,
+            )
         )
+
+    def _comparable(self, field, value):
+        """value as the record holds it: a date for a date field written as
+        a string. A value that doesn't parse is returned as is."""
+        if value and self._fields[field].type == "date":
+            try:
+                return fields.Date.to_date(value)
+            except ValueError:
+                return value
+        return value or False
 
     def unlink(self):
         self._check_contractor_may_change(self.maintenance_request_id)

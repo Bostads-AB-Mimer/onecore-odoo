@@ -2,7 +2,9 @@ import urllib.parse
 import uuid
 import logging
 import json
+import re
 import time
+from datetime import date
 
 import requests
 
@@ -55,6 +57,10 @@ _logger = logging.getLogger(__name__)
 RENEWAL_NCS_MAX = 15
 RENEWAL_OPTIONS_TIMEOUT = (2, 5)
 ACTION_OPTIONS_TIMEOUT = (2, 3)
+REPLACEMENT_OPTIONS_TIMEOUT = (2, 5)
+REPLACEMENT_MODEL_LIMIT = 10
+# The Ny komponent step's installation date
+REPLACEMENT_DATE_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 # Per-worker cache so the pest control badge doesn't trigger a OneCore call on
 # every form read (web_save re-reads included). Worst-case staleness = TTL.
@@ -541,10 +547,12 @@ class OneCoreMaintenanceRequest(
         "component_ids.sync_state",
         "component_ids.sync_error",
         "component_ids.write_date",
+        "component_ids.outcome",
+        "component_ids.replacement_model_id",
     )
     def _compute_component_sync_pending(self):
         lines = {}
-        for row in self._unsynced_component_rows():
+        for row in self._unsynced_component_rows() | self._missing_replacement_rows():
             lines.setdefault(row.maintenance_request_id.id, []).append(
                 ComponentEventSyncService.status_text(row)
             )
@@ -574,6 +582,22 @@ class OneCoreMaintenanceRequest(
                 "&",
                 ("sync_state", "=", "pending"),
                 ("write_date", "<", overdue),
+            ]
+        )
+
+    def _missing_replacement_rows(self):
+        """The Utbytt rows without the new component's model, as superuser:
+        they can't be sent to OneCore until the model is set, so they count
+        in the badge "Komponent ej synkad" from the start."""
+        Component = self.env["maintenance.request.component"].sudo()
+        request_ids = self._origin.ids
+        if not request_ids:
+            return Component
+        return Component.search(
+            [
+                ("maintenance_request_id", "in", request_ids),
+                ("outcome", "=", "REPLACED"),
+                ("replacement_model_id", "=", False),
             ]
         )
 
@@ -1372,6 +1396,17 @@ class OneCoreMaintenanceRequest(
                     "renewal_ncs_code": component.renewal_ncs_code or "",
                     "renewal_subtype_id": component.renewal_subtype_id or "",
                     "renewal_subtype_name": component.renewal_subtype_name or "",
+                    "replacement_model_id": component.replacement_model_id or "",
+                    "replacement_model_name": component.replacement_model_name or "",
+                    "replacement_serial_number": (
+                        component.replacement_serial_number or ""
+                    ),
+                    "replacement_installation_date": (
+                        component.replacement_installation_date.isoformat()
+                        if component.replacement_installation_date
+                        else ""
+                    ),
+                    "replacement_component_id": component.replacement_component_id or "",
                     "actions": [
                         (name, outcome, dict(component._outcome_options())[outcome])
                         for name, outcome in (actions or {}).get(component.id, [])
@@ -1422,10 +1457,12 @@ class OneCoreMaintenanceRequest(
 
         :param outcomes: [{"id": component id, "outcome": key, "note": text,
             "action": name, "renewal": {"ncs_code", "subtype_id",
-            "subtype_name"}}], one per component on the ärende; action and
-            renewal are optional, renewal is read only for RENEWED. An action
-            OneCore offers sets the outcome; one it does not offer is dropped.
-            When OneCore cannot be read, the action is kept as sent.
+            "subtype_name"}, "replacement": {"model_id", "model_name",
+            "serial_number", "installation_date"}}], one per component on the
+            ärende; action, renewal and replacement are optional, renewal is
+            read only for RENEWED and replacement only for REPLACED. An
+            action OneCore offers sets the outcome; one it does not offer is
+            dropped. When OneCore cannot be read, the action is kept as sent.
         """
         self.ensure_one()
         self.check_access("write")
@@ -1482,11 +1519,17 @@ class OneCoreMaintenanceRequest(
                 if outcome == "RENEWED"
                 else (False, False, False)
             )
+            replacement = (
+                self._replacement_values(component, answer.get("replacement"))
+                if outcome == "REPLACED"
+                else (False, False, False, False)
+            )
             key = (
                 outcome,
                 action,
                 (note.strip() if isinstance(note, str) else "") or False,
                 *renewal,
+                *replacement,
             )
             groups[key] = groups.get(key, components.browse()) | component
 
@@ -1500,6 +1543,10 @@ class OneCoreMaintenanceRequest(
                 ncs_code,
                 subtype_id,
                 subtype_name,
+                model_id,
+                model_name,
+                serial_number,
+                installation_date,
             ), group in groups.items():
                 # outcome_user_id is set by the component model
                 group.write(
@@ -1510,6 +1557,10 @@ class OneCoreMaintenanceRequest(
                         "renewal_ncs_code": ncs_code,
                         "renewal_subtype_id": subtype_id,
                         "renewal_subtype_name": subtype_name,
+                        "replacement_model_id": model_id,
+                        "replacement_model_name": model_name,
+                        "replacement_serial_number": serial_number,
+                        "replacement_installation_date": installation_date,
                     }
                 )
             self.message_post(
@@ -1540,6 +1591,102 @@ class OneCoreMaintenanceRequest(
             )
         subtype_id = text("subtype_id")
         return ncs_code, subtype_id, subtype_id and text("subtype_name")
+
+    @staticmethod
+    def _replacement_values(component, replacement):
+        """(model_id, model_name, serial_number, installation_date) from a
+        REPLACED answer's replacement, False where not given. A replacement
+        that isn't a dict counts as none. A row whose replacement OneCore
+        already made keeps it."""
+        if component.outcome == "REPLACED" and component.replacement_component_id:
+            return (
+                component.replacement_model_id or False,
+                component.replacement_model_name or False,
+                component.replacement_serial_number or False,
+                component.replacement_installation_date or False,
+            )
+        if not isinstance(replacement, dict):
+            return False, False, False, False
+
+        def text(key):
+            value = replacement.get(key)
+            return (value.strip() if isinstance(value, str) else "") or False
+
+        model_id = text("model_id")
+        model_name = text("model_name") if model_id else False
+        installation_date = text("installation_date")
+        if installation_date:
+            try:
+                if not REPLACEMENT_DATE_PATTERN.fullmatch(installation_date):
+                    raise ValueError(installation_date)
+                installation_date = date.fromisoformat(installation_date)
+            except ValueError:
+                raise UserError(
+                    f"Installationsdatumet för {component._summary_name()} kunde inte "
+                    "läsas. Ange det som ÅÅÅÅ-MM-DD."
+                ) from None
+        error = component._replacement_error(model_id, model_name, installation_date)
+        if error:
+            raise UserError(error)
+        return model_id, model_name, text("serial_number"), installation_date
+
+    def get_replacement_options(self, component_row_id, search_text=""):
+        """Run by the Ny komponent step: the models of the old component's
+        subtype whose name matches search_text, read from OneCore, at most
+        REPLACEMENT_MODEL_LIMIT. No search under 2 characters. {"ok": False}
+        when OneCore can't answer, so the step can tell that from no hits."""
+        self.ensure_one()
+        self.check_access("read")
+        if (
+            not isinstance(component_row_id, int)
+            or isinstance(component_row_id, bool)
+            or not isinstance(search_text, str)
+        ):
+            raise UserError(
+                "Komponenten kunde inte läsas. Stäng och öppna Markera som utförd igen."
+            )
+        row = self.component_ids.filtered(lambda c: c.id == component_row_id)
+        if not row or row.category_type == "SURFACE":
+            raise UserError("Komponenten är inte utrustning på ärendet.")
+        if not ManagementAreaService(self.env).is_configured():
+            return {"ok": False}
+        text = search_text.strip()
+        try:
+            api = core_api.CoreApi(self.env)
+            component = api.fetch_component(
+                row.onecore_component_id, timeout=REPLACEMENT_OPTIONS_TIMEOUT
+            )
+            subtype = component.get("subtype") if isinstance(component, dict) else None
+            if not isinstance(subtype, dict) or not subtype.get("id"):
+                raise ValueError("component without a subtype")
+            found = []
+            if len(text) >= 2:
+                found = api.fetch_component_models(
+                    text,
+                    page=1,
+                    limit=REPLACEMENT_MODEL_LIMIT,
+                    subtype_id=subtype["id"],
+                    timeout=REPLACEMENT_OPTIONS_TIMEOUT,
+                )
+                if not isinstance(found, list):
+                    raise ValueError("component models are not a list")
+        except (requests.RequestException, ValueError, KeyError, TypeError) as err:
+            _logger.warning(
+                "Replacement options for component row %s not read: %s", row.id, err
+            )
+            return {"ok": False}
+        return {
+            "ok": True,
+            "models": [
+                {
+                    "id": model["id"],
+                    "name": model.get("modelName") or "",
+                    "manufacturer": model.get("manufacturer") or "",
+                }
+                for model in found
+                if isinstance(model, dict) and model.get("id")
+            ],
+        }
 
     def get_renewal_options(self, component_row_id):
         """Run when the Nytt ytskikt step opens: the surface's colour and the

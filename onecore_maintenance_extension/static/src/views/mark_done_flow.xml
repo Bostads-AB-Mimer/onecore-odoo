@@ -38,8 +38,21 @@
                         <span class="fw-bold">Felanmält:</span> <t t-esc="component.note" />
                     </div>
 
+                    <!-- OneCore has replaced the component: Utbytt, no other choice -->
+                    <t t-if="outcomeFixed(component)">
+                        <div class="alert alert-info mt-3 mb-2" role="status">
+                            Komponenten är redan utbytt i OneCore. Utfallet kan inte ändras.
+                        </div>
+                        <div class="d-grid mb-3">
+                            <div class="btn btn-lg btn-primary mimer-mark-done-outcome mimer-mark-done-outcome-fixed"
+                                aria-disabled="true">
+                                <i class="fa fa-lock me-2" />
+                                <t t-esc="outcomeLabel(component)" />
+                            </div>
+                        </div>
+                    </t>
                     <!-- The actions OneCore offers, each with the outcome it gives -->
-                    <t t-if="showsActions(component)">
+                    <t t-elif="showsActions(component)">
                         <div class="d-grid gap-2 mt-3 mb-2" role="group" aria-label="Åtgärd">
                             <t t-foreach="component.actions" t-as="action" t-key="action[0]">
                                 <t t-set="chosen" t-value="answer.action === action[0]" />
@@ -180,6 +193,136 @@
                     </t>
                 </t>
 
+                <!-- After Utbytt: the new component's model, serial number and
+                     installation date -->
+                <t t-elif="current.kind === 'replacement'">
+                    <t t-set="component" t-value="current.component" />
+                    <t t-set="answer" t-value="answerFor(component)" />
+                    <t t-set="options" t-value="state.replacementOptions[component.id] or {status: 'loading', models: [], text: '', searched: '', searching: false, searchedOnce: false}" />
+                    <div class="mb-3">
+                        <div class="small text-muted mb-1">
+                            Komponent <t t-esc="current.position + 1" /> av <t t-esc="props.components.length" />
+                        </div>
+                        <div class="progress mimer-mark-done-progress" role="progressbar"
+                            t-att-aria-valuenow="current.position + 1" aria-valuemin="1"
+                            t-att-aria-valuemax="props.components.length">
+                            <div class="progress-bar" t-attf-style="width: {{ progressPercent }}%" />
+                        </div>
+                    </div>
+                    <div t-if="component.space_name" class="small text-muted"
+                        t-esc="component.space_name" />
+                    <h4 class="mb-0">
+                        Ny komponent – <t t-esc="component.name" /><t t-if="component.space_name"> (<t t-esc="component.space_name" />)</t>
+                    </h4>
+                    <div t-if="component.subtype_name" class="text-muted mb-3">
+                        Samma undertyp: <t t-esc="component.subtype_name" />
+                    </div>
+                    <div t-else="" class="mb-3" />
+
+                    <!-- OneCore already made the new component: shown, not changed -->
+                    <t t-if="replacementLocked(component)">
+                        <div class="alert alert-info mb-0" role="status">
+                            Den nya komponenten finns redan i OneCore och kan inte ändras här.
+                        </div>
+                        <dl class="mt-3 mb-0 mimer-mark-done-replacement-stored">
+                            <dt>Ny modell</dt>
+                            <dd t-esc="component.replacement_model_name" />
+                            <t t-if="component.replacement_serial_number">
+                                <dt>Serienummer</dt>
+                                <dd t-esc="component.replacement_serial_number" />
+                            </t>
+                            <t t-if="component.replacement_installation_date">
+                                <dt>Installerad</dt>
+                                <dd t-esc="component.replacement_installation_date" />
+                            </t>
+                        </dl>
+                    </t>
+                    <t t-else="">
+                        <label class="form-label" t-att-for="'mimer_mark_done_model_' + component.id">
+                            Ny modell
+                        </label>
+                        <div t-if="answer.modelId" class="mimer-mark-done-chosen-model mb-2"
+                            role="status">
+                            <i class="fa fa-check me-2" />
+                            Vald: <span class="fw-bold" t-esc="answer.modelName" />
+                        </div>
+                        <t t-if="options.status === 'loading'">
+                            <div class="small text-muted mb-2">Hämtar modeller…</div>
+                            <div class="d-grid gap-2 placeholder-glow" aria-hidden="true">
+                                <span class="placeholder btn btn-lg disabled" />
+                                <span class="placeholder btn btn-lg disabled" />
+                            </div>
+                        </t>
+                        <t t-elif="options.status === 'error'">
+                            <div class="alert alert-warning mb-2" role="alert">
+                                Modeller kan inte hämtas från OneCore just nu. Försök igen, eller
+                                fortsätt utan modell – bytet skickas då inte till OneCore förrän
+                                modellen är angiven.
+                            </div>
+                            <button type="button" class="btn btn-outline-secondary mb-2"
+                                t-on-click="() => this.retryReplacementOptions(component)">
+                                <i class="fa fa-refresh me-1" /> Försök igen
+                            </button>
+                        </t>
+                        <t t-else="">
+                            <input type="search" class="form-control"
+                                placeholder="Sök modell, minst 2 tecken"
+                                autocomplete="off"
+                                t-att-id="'mimer_mark_done_model_' + component.id"
+                                t-att-value="options.text"
+                                t-on-input="(ev) => this.setModelSearch(component, ev.target.value)" />
+                            <div t-if="options.searching" class="small text-muted mt-2">Söker…</div>
+                            <div t-elif="options.searched and !options.models.length"
+                                class="small text-muted mt-2">
+                                Inga modeller hittades för ”<t t-esc="options.searched" />”.
+                            </div>
+                            <div t-if="options.models.length" class="d-grid gap-2 mt-2"
+                                role="group" aria-label="Modeller">
+                                <t t-foreach="options.models" t-as="model" t-key="model.id">
+                                    <t t-set="chosen" t-value="answer.modelId === model.id" />
+                                    <button type="button" class="btn btn-lg mimer-mark-done-outcome"
+                                        t-att-class="chosen ? 'btn-primary' : 'btn-outline-primary'"
+                                        t-att-aria-pressed="chosen ? 'true' : 'false'"
+                                        t-on-click="() => this.selectModel(component, model)">
+                                        <i t-if="chosen" class="fa fa-check me-2" />
+                                        <t t-esc="modelLabel(model)" />
+                                    </button>
+                                </t>
+                            </div>
+                        </t>
+                        <div t-if="options.status === 'error' or answer.withoutModel or (options.status === 'ready' and options.searchedOnce)"
+                            class="d-grid mt-2">
+                            <button type="button" class="btn btn-lg mimer-mark-done-outcome"
+                                t-att-class="answer.withoutModel ? 'btn-primary' : 'btn-outline-primary'"
+                                t-att-aria-pressed="answer.withoutModel ? 'true' : 'false'"
+                                t-on-click="() => this.continueWithoutModel(component)">
+                                <i t-if="answer.withoutModel" class="fa fa-check me-2" />
+                                Fortsätt utan modell
+                            </button>
+                        </div>
+
+                        <label class="form-label mt-3" t-att-for="'mimer_mark_done_serial_' + component.id">
+                            Serienummer (valfritt)
+                        </label>
+                        <input type="text" class="form-control" autocomplete="off"
+                            t-att-id="'mimer_mark_done_serial_' + component.id"
+                            t-att-value="answer.serialNumber or ''"
+                            t-on-input="(ev) => this.setSerial(component, ev.target.value)" />
+
+                        <label class="form-label mt-3" t-att-for="'mimer_mark_done_installed_' + component.id">
+                            Installationsdatum
+                        </label>
+                        <input type="date" class="form-control"
+                            t-att-max="today"
+                            t-att-id="'mimer_mark_done_installed_' + component.id"
+                            t-att-value="answer.installationDate or ''"
+                            t-on-input="(ev) => this.setInstallationDate(component, ev.target.value)" />
+                        <div t-if="!validDate(answer.installationDate)" class="form-text text-danger">
+                            Ange ett datum, senast i dag.
+                        </div>
+                    </t>
+                </t>
+
                 <!-- Every component with its outcome; tap one to change it -->
                 <t t-elif="current.kind === 'summary'">
                     <h4>Sammanfattning</h4>
@@ -202,6 +345,9 @@
                                 </div>
                                 <div t-if="renewalText(component)" class="small text-muted mt-1"
                                     t-esc="renewalText(component)" />
+                                <div t-if="replacementText(component)" class="small mt-1"
+                                    t-att-class="replacementReady(component) ? 'text-muted' : 'text-danger'"
+                                    t-esc="replacementText(component)" />
                                 <div t-if="answer.note" class="small text-muted mt-1"
                                     t-esc="answer.note" />
                             </button>

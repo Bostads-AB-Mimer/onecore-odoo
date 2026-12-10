@@ -413,7 +413,7 @@ class CoreApi:
         )
 
     def fetch_component_models(
-        self, model_name, page=1, limit=20, type_id=None, subtype_id=None
+        self, model_name, page=1, limit=20, type_id=None, subtype_id=None, **kwargs
     ):
         """Fetch component models matching the given model name.
 
@@ -433,7 +433,7 @@ class CoreApi:
             params["typeId"] = type_id
         if subtype_id:
             params["subtypeId"] = subtype_id
-        return self._get_json("/component-models", params=params)
+        return self._get_json("/component-models", params=params, **kwargs)
 
     def fetch_component_categories(self):
         """Fetch all component categories."""
@@ -493,6 +493,14 @@ class CoreApi:
             f"/components/{urllib.parse.quote(str(component_id), safe='')}/renewals",
             json=payload,
             **kwargs,
+        )
+
+    def replace_component(self, payload, **kwargs):
+        """POST /processes/replace-component: deinstall the old component and
+        install a new one. Returns the response without checking its status,
+        as create_component_event does."""
+        return self.request(
+            "POST", "/processes/replace-component", json=payload, **kwargs
         )
 
     def fetch_component(self, component_id, **kwargs):

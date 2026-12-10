@@ -38,6 +38,11 @@ from .test_mark_done import MarkDoneCase, _surface_vals
 
 BASE_URL = "https://core.test"
 EVENT_ID = "6f0c4a52-3d3e-4c8e-9a51-1f2d3c4b5a60"
+# The new component's model, and what core's replace process creates
+MODEL_ID = "9c8b7a6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+NEW_COMPONENT_ID = "3e4f5a6b-7c8d-4e9f-a0b1-c2d3e4f5a6b7"
+INSTALLED_EVENT_ID = "8a9b0c1d-2e3f-4a5b-9c6d-7e8f9a0b1c2d"
+REPLACE_URL = f"{BASE_URL}/processes/replace-component"
 SERVICE_LOGGER = (
     "odoo.addons.onecore_maintenance_extension.models.services."
     "component_event_sync_service"
@@ -74,6 +79,47 @@ def _event(status=201, event_id=EVENT_ID):
                 "actor": "someone",
                 "note": None,
                 "createdAt": "2026-11-25T10:00:00.000Z",
+            },
+            "metadata": {},
+        },
+    )
+
+
+def _replacement(
+    status=201,
+    component_id=NEW_COMPONENT_ID,
+    event_id=EVENT_ID,
+    already_applied=False,
+    model_id=MODEL_ID,
+):
+    """Core's answer to a replacement, created (201) or repeated (200).
+    component.modelId is the new component's model (core's ComponentSchema)."""
+    return _response(
+        status,
+        {
+            "content": {
+                "component": {
+                    "id": component_id,
+                    "modelId": model_id,
+                    "serialNumber": "ABC",
+                    "status": "ACTIVE",
+                },
+                "installationId": "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b",
+                "events": {
+                    "replaced": {
+                        "id": event_id,
+                        "componentId": "comp-frys",
+                        "eventType": "REPLACED",
+                        "relatedComponentId": component_id,
+                    },
+                    "installed": {
+                        "id": INSTALLED_EVENT_ID,
+                        "componentId": component_id,
+                        "eventType": "INSTALLED",
+                        "relatedComponentId": "comp-frys",
+                    },
+                },
+                "alreadyApplied": already_applied,
             },
             "metadata": {},
         },
@@ -131,6 +177,8 @@ class ComponentEventCase(MarkDoneCase):
         self.calls.append({"method": method, "url": url, **kwargs})
         if url.endswith("/renewals"):
             return self._answer(self.answers, _renewal)
+        if url.endswith("/processes/replace-component"):
+            return self._answer(self.answers, _replacement)
         if not url.endswith("/events"):
             raise requests.ConnectionError(f"No fake OneCore route for {url}")
         return self._answer(self.answers, _event)
@@ -199,6 +247,24 @@ class ComponentEventCase(MarkDoneCase):
         self._register(request, self._answers(request, outcome, note), user=user)
         return self.env["maintenance.request"].browse(request.id)
 
+    def _replaced(self, serial_number=" ABC ", model_id=MODEL_ID):
+        """An ärende whose Frys an internal user marked Utbytt with a new
+        model, serial number and installation date, in one write."""
+        request = self._request(_link_vals())
+        request.component_ids.with_user(self.internal_user).write(
+            {
+                "outcome": "REPLACED",
+                "replacement_model_id": model_id,
+                "replacement_model_name": "Bosch SMS4",
+                "replacement_serial_number": serial_number,
+                "replacement_installation_date": "2026-12-08",
+            }
+        )
+        return self.env["maintenance.request"].browse(request.id)
+
+    def _replace_calls(self):
+        return [call for call in self.calls if call["url"] == REPLACE_URL]
+
     def _later(self, components):
         """As if the last try was long enough ago to retry."""
         components.write(
@@ -234,7 +300,7 @@ class TestComponentEventQueue(ComponentEventCase):
         self.assertEqual(request.component_ids.outcome_user_id, contractor)
         self.assertEqual(self._triggers(), triggers_before + 1)
 
-    def test_replaced_is_not_queued_and_renewed_is(self):
+    def test_replaced_with_a_model_is_queued_and_renewed_is(self):
         request = self._request(_link_vals(), _surface_vals())
         fridge = request.component_ids.filtered(lambda c: c.component_name == "Frys")
         floor = request.component_ids - fridge
@@ -243,14 +309,95 @@ class TestComponentEventQueue(ComponentEventCase):
         self._register(
             request,
             [
-                {"id": fridge.id, "outcome": "REPLACED", "note": ""},
+                {
+                    "id": fridge.id,
+                    "outcome": "REPLACED",
+                    "note": "",
+                    "replacement": {
+                        "model_id": MODEL_ID,
+                        "model_name": "Bosch SMS4",
+                        "serial_number": "123",
+                        "installation_date": "2026-12-08",
+                    },
+                },
                 {"id": floor.id, "outcome": "RENEWED", "note": ""},
             ],
         )
 
-        self.assertFalse(fridge.sync_state)
+        self.assertEqual(fridge.replacement_model_id, MODEL_ID)
+        self.assertEqual(fridge.sync_state, "pending")
         self.assertEqual(floor.sync_state, "pending")
+        # One trigger per outcome group written: Frys and golv
+        self.assertEqual(self._triggers(), triggers_before + 2)
+        self.assertFalse(self._replace_calls())
+
+    def test_replaced_without_a_model_is_not_queued(self):
+        # A model name, serial number and date are not enough: core needs
+        # the model's id
+        request = self._request(_link_vals())
+        component = request.component_ids.with_user(self.internal_user)
+        triggers_before = self._triggers()
+
+        component.write(
+            {
+                "outcome": "REPLACED",
+                "replacement_model_name": "Bosch SMS4",
+                "replacement_serial_number": "123",
+                "replacement_installation_date": "2026-12-08",
+            }
+        )
+
+        self.assertFalse(component.replacement_model_id)
+        self.assertFalse(component.sync_state)
+        self.assertEqual(self._triggers(), triggers_before)
+
+    def test_a_model_added_to_a_replaced_row_queues_it(self):
+        request = self._request(_link_vals())
+        component = request.component_ids.with_user(self.internal_user)
+        component.write({"outcome": "REPLACED"})
+        self.assertFalse(component.sync_state)
+        triggers_before = self._triggers()
+
+        component.write(
+            {
+                "replacement_model_id": MODEL_ID,
+                "replacement_model_name": "Bosch SMS4",
+                "replacement_installation_date": "2026-12-08",
+            }
+        )
+
+        self.assertEqual(component.sync_state, "pending")
         self.assertEqual(self._triggers(), triggers_before + 1)
+
+    def test_a_client_cannot_set_the_new_component_id(self):
+        request = self._replaced()
+        component = request.component_ids.with_user(self.internal_user)
+
+        component.write({"replacement_component_id": "x"})
+
+        self.assertFalse(component.replacement_component_id)
+        self.assertEqual(component.sync_state, "pending")
+
+    def test_a_synced_replacement_cannot_change_to_another_outcome(self):
+        request = self._replaced()
+        component = request.component_ids
+        # As the sync cron stores core's answer
+        component.write(
+            {
+                "sync_state": "synced",
+                "core_event_id": EVENT_ID,
+                "replacement_component_id": NEW_COMPONENT_ID,
+            }
+        )
+
+        with self.assertRaises(UserError):
+            component.with_user(self.internal_user).write({"outcome": "NO_ACTION"})
+
+        self.env.invalidate_all()
+        self.assertEqual(component.outcome, "REPLACED")
+        self.assertEqual(component.sync_state, "synced")
+        self.assertEqual(component.replacement_component_id, NEW_COMPONENT_ID)
+        self.assertEqual(component.core_event_id, EVENT_ID)
 
     def test_superuser_writes_are_queued_too(self):
         request = self._request(_link_vals())
@@ -547,7 +694,6 @@ class TestComponentEventSync(ComponentEventCase):
         for answer in (
             _response(400, text="Bad Request"),
             _response(403, {"error": "Forbidden"}),
-            _response(409, {"error": "Conflict"}),
         ):
             with self.subTest(status=answer.status_code):
                 request = self._registered()
@@ -645,6 +791,30 @@ class TestComponentEventSync(ComponentEventCase):
             f"od-{request.id}: OneCore tog inte emot utfallet för Frys (Kök): "
             "Component not found. Kontakta en administratör. När felet är rättat "
             "kan administratören skicka utfallet igen från ärendet.",
+        )
+
+        self._later(component)
+        self.calls.clear()
+        self._sync()
+
+        self.assertFalse(self._event_calls())
+        self.assertEqual(component.sync_state, "rejected")
+
+    def test_a_json_409_from_core_is_rejected_and_not_retried(self):
+        request = self._registered()
+        component = request.component_ids
+
+        self._sync(
+            _response(409, {"error": "conflicting-event", "reason": "a later event exists"})
+        )
+
+        self.assertEqual(component.sync_state, "rejected")
+        self.assertEqual(
+            component.sync_error,
+            f"od-{request.id}: OneCore tog inte emot utfallet för Frys (Kök): "
+            "conflicting-event: a later event exists. Kontakta en administratör. "
+            "När felet är rättat kan administratören skicka utfallet igen från "
+            "ärendet.",
         )
 
         self._later(component)
@@ -1154,6 +1324,339 @@ class TestRenewalSync(ComponentEventCase):
         self._sync(_response(404, text="Not Found"))
 
         self.assertEqual(request.component_ids.sync_state, "failed")
+
+
+@tagged("onecore")
+class TestReplacementSync(ComponentEventCase):
+    """Utbytt with a new model goes to core's replace process, which
+    deinstalls the old component and installs the new one."""
+
+    def test_sends_the_replacement_core_expects(self):
+        request = self._replaced()
+        component = request.component_ids
+
+        self._sync()
+
+        # One call per row: the replace process, no event
+        [call] = self.calls
+        self.assertEqual(call["method"], "POST")
+        self.assertEqual(call["url"], REPLACE_URL)
+        self.assertEqual(call["headers"], {"Authorization": "Bearer test-token"})
+        self.assertEqual(call["timeout"], SEND_TIMEOUT)
+        self.assertEqual(
+            call["json"],
+            {
+                "componentId": "comp-frys",
+                "sourceType": "WORK_ORDER",
+                "sourceId": f"od-{request.id}",
+                "actor": self.internal_user.login,
+                "installationDate": "2026-12-08",
+                "serialNumber": "ABC",
+                "modelId": MODEL_ID,
+            },
+        )
+        self.assertEqual(component.sync_state, "synced")
+        self.assertEqual(component.core_event_id, EVENT_ID)
+        self.assertEqual(component.replacement_component_id, NEW_COMPONENT_ID)
+        self.assertFalse(component.sync_error)
+        self.assertTrue(
+            component.outcome_line.endswith(f", ny komponent {NEW_COMPONENT_ID}")
+        )
+
+    def test_without_a_serial_number_it_is_none(self):
+        self._replaced(serial_number=False)
+
+        self._sync()
+
+        [call] = self._replace_calls()
+        self.assertIsNone(call["json"]["serialNumber"])
+
+    def test_a_replacement_already_applied_is_synced_with_its_ids(self):
+        request = self._replaced()
+        component = request.component_ids
+        other_event = "1d2e3f40-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+        other_component = "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e"
+
+        self._sync(_replacement(200, other_component, other_event, already_applied=True))
+
+        self.assertEqual(component.sync_state, "synced")
+        self.assertEqual(component.core_event_id, other_event)
+        self.assertEqual(component.replacement_component_id, other_component)
+
+    def test_a_replacement_already_applied_with_another_model_is_rejected(self):
+        # Core's earlier replacement for this ärende installed another model
+        # than the row asks for: not ours to take as done
+        request = self._replaced()
+        component = request.component_ids
+        other_model = "7d6c5b4a-3f2e-4d1c-9b0a-8f7e6d5c4b3a"
+        other_component = "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e"
+
+        self._sync(
+            _replacement(
+                200,
+                other_component,
+                "1d2e3f40-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+                already_applied=True,
+                model_id=other_model,
+            )
+        )
+
+        self.assertEqual(component.sync_state, "rejected")
+        self.assertFalse(component.core_event_id)
+        self.assertFalse(component.replacement_component_id)
+        self.assertTrue(component.sync_error.startswith(f"od-{request.id}: "))
+        self.assertIn(MODEL_ID, component.sync_error)
+        self.assertIn(other_model, component.sync_error)
+        self.assertIn("Kontakta en administratör.", component.sync_error)
+
+        self._later(component)
+        self.calls.clear()
+        self._sync()
+
+        self.assertFalse(self._replace_calls())
+        self.assertEqual(component.sync_state, "rejected")
+
+    def test_a_replacement_without_its_ids_fails(self):
+        whole = json.loads(_replacement().content)["content"]
+        for name, content in (
+            ("no component", {**whole, "component": None}),
+            ("no component id", {**whole, "component": {"modelId": MODEL_ID}}),
+            ("no events", {**whole, "events": {}}),
+            ("event id not a string", {**whole, "events": {"replaced": {"id": 5}}}),
+        ):
+            with self.subTest(name):
+                request = self._replaced()
+                component = request.component_ids
+                # A new component id left from an earlier try
+                component.write({"replacement_component_id": "c-old"})
+
+                self._sync(_response(201, {"content": content}))
+
+                self.assertEqual(component.sync_state, "failed")
+                self.assertFalse(component.core_event_id)
+                self.assertFalse(component.replacement_component_id)
+                self.assertTrue(component.sync_error.startswith(f"od-{request.id}: "))
+
+    def test_core_down_fails_and_a_later_run_syncs(self):
+        request = self._replaced()
+        component = request.component_ids
+
+        self._sync(requests.ConnectionError("down"))
+
+        self.assertEqual(component.sync_state, "failed")
+        self.assertIn("OneCore svarade inte.", component.sync_error)
+
+        self._later(component)
+        self._sync()
+
+        self.assertEqual(component.sync_state, "synced")
+        self.assertEqual(component.replacement_component_id, NEW_COMPONENT_ID)
+        self.assertEqual(len(self._replace_calls()), 2)
+
+    def test_a_conflict_is_rejected_with_cores_reason(self):
+        request = self._replaced()
+        component = request.component_ids
+
+        self._sync(
+            _response(409, {"error": "conflicting-event", "reason": "a renewal exists"})
+        )
+
+        self.assertEqual(component.sync_state, "rejected")
+        self.assertIn("conflicting-event: a renewal exists", component.sync_error)
+        self.assertIn("Kontakta en administratör.", component.sync_error)
+        self.assertFalse(component.replacement_component_id)
+
+        self._later(component)
+        self.calls.clear()
+        self._sync()
+
+        self.assertFalse(self._replace_calls())
+        self.assertEqual(component.sync_state, "rejected")
+
+    def test_a_replacement_core_refuses_is_rejected(self):
+        for answer, core_error in (
+            (_response(404, {"error": "no-active-installation"}), "no-active-installation"),
+            (_response(400, {"error": "model-subtype-mismatch"}), "model-subtype-mismatch"),
+        ):
+            with self.subTest(core_error=core_error):
+                request = self._replaced()
+                component = request.component_ids
+
+                self._sync(answer)
+
+                self.assertEqual(component.sync_state, "rejected")
+                self.assertTrue(component.sync_error.startswith(f"od-{request.id}: "))
+                self.assertIn(core_error, component.sync_error)
+
+    def test_a_404_without_json_or_a_500_is_retried(self):
+        for answer in (
+            _response(404, text="Not Found"),
+            _response(500, {"error": "internal-error"}),
+        ):
+            with self.subTest(status=answer.status_code):
+                request = self._replaced()
+                component = request.component_ids
+
+                self._sync(answer)
+
+                self.assertEqual(component.sync_state, "failed")
+                self.assertIn(f"(HTTP {answer.status_code})", component.sync_error)
+                self.assertIn("skickas igen automatiskt", component.sync_error)
+
+
+@tagged("onecore")
+class TestReplacementGuard(ComponentEventCase):
+    """A row core has replaced keeps Utbytt and its new component; the
+    replacement's details are checked however they are written."""
+
+    def _synced(self):
+        request = self._replaced()
+        component = request.component_ids
+        # As the sync cron stores core's answer
+        component.write(
+            {
+                "sync_state": "synced",
+                "core_event_id": EVENT_ID,
+                "replacement_component_id": NEW_COMPONENT_ID,
+            }
+        )
+        return request, component
+
+    def _assert_unchanged(self, component):
+        self.env.invalidate_all()
+        self.assertEqual(component.outcome, "REPLACED")
+        self.assertEqual(component.replacement_model_id, MODEL_ID)
+        self.assertEqual(component.replacement_model_name, "Bosch SMS4")
+        self.assertEqual(component.replacement_serial_number, "ABC")
+        self.assertEqual(str(component.replacement_installation_date), "2026-12-08")
+        self.assertEqual(component.replacement_component_id, NEW_COMPONENT_ID)
+        self.assertEqual(component.core_event_id, EVENT_ID)
+        self.assertEqual(component.sync_state, "synced")
+
+    def _assert_names_the_row(self, message, request):
+        self.assertIn(f"od-{request.id}", message)
+        self.assertIn("Frys (Kök)", message)
+        self.assertIn("OneCore", message)
+
+    def test_a_replaced_row_cannot_leave_utbytt(self):
+        for outcome in ("REPAIRED", "NO_ACTION", False):
+            with self.subTest(outcome=outcome):
+                request, component = self._synced()
+
+                with self.assertRaises(UserError) as refused:
+                    component.with_user(self.internal_user).write({"outcome": outcome})
+
+                self._assert_names_the_row(refused.exception.args[0], request)
+                self._assert_unchanged(component)
+
+    def test_a_replaced_row_keeps_its_new_component_details(self):
+        for vals in (
+            {"replacement_model_id": "0a1b2c3d-4e5f-4a6b-9c8d-7e6f5a4b3c2d"},
+            {"replacement_model_name": "Siemens SN23"},
+            {"replacement_serial_number": "999"},
+            {"replacement_installation_date": "2026-12-01"},
+        ):
+            with self.subTest(vals=vals):
+                request, component = self._synced()
+
+                with self.assertRaises(UserError) as refused:
+                    component.with_user(self.internal_user).write(vals)
+
+                self._assert_names_the_row(refused.exception.args[0], request)
+                self._assert_unchanged(component)
+
+    def _utbytt(self):
+        request = self._request(_link_vals())
+        component = request.component_ids.with_user(self.internal_user)
+        component.write({"outcome": "REPLACED"})
+        return component
+
+    def _assert_refused_and_not_queued(self, component, vals):
+        triggers_before = self._triggers()
+
+        with self.assertRaises(UserError) as refused:
+            component.write(vals)
+
+        self.assertIn("Frys (Kök)", refused.exception.args[0])
+        self.env.invalidate_all()
+        self.assertFalse(component.replacement_model_id)
+        self.assertFalse(component.sync_state)
+        self.assertEqual(self._triggers(), triggers_before)
+
+    def test_an_installation_date_after_today_is_refused(self):
+        component = self._utbytt()
+
+        self._assert_refused_and_not_queued(
+            component,
+            {
+                "replacement_model_id": MODEL_ID,
+                "replacement_model_name": "Bosch SMS4",
+                "replacement_installation_date": "2099-01-01",
+            },
+        )
+
+    def test_a_model_id_that_is_not_a_uuid_is_refused(self):
+        component = self._utbytt()
+
+        self._assert_refused_and_not_queued(
+            component,
+            {
+                "replacement_model_id": "abc",
+                "replacement_model_name": "Bosch SMS4",
+                "replacement_installation_date": "2026-12-08",
+            },
+        )
+
+    def test_a_model_without_its_name_or_date_is_refused(self):
+        for vals in (
+            {
+                "replacement_model_id": MODEL_ID,
+                "replacement_installation_date": "2026-12-08",
+            },
+            {"replacement_model_id": MODEL_ID, "replacement_model_name": "Bosch SMS4"},
+        ):
+            with self.subTest(vals=vals):
+                self._assert_refused_and_not_queued(self._utbytt(), vals)
+
+    def test_a_row_created_with_an_installation_date_after_today_is_refused(self):
+        request = self._request()
+        triggers_before = self._triggers()
+
+        with self.assertRaises(UserError) as refused:
+            self.env["maintenance.request.component"].with_user(
+                self.internal_user
+            ).create(
+                {
+                    "maintenance_request_id": request.id,
+                    "outcome": "REPLACED",
+                    "replacement_model_id": MODEL_ID,
+                    "replacement_model_name": "Bosch SMS4",
+                    "replacement_installation_date": "2099-01-01",
+                    **_link_vals(),
+                }
+            )
+
+        self.assertIn("Frys (Kök)", refused.exception.args[0])
+        self.env.invalidate_all()
+        self.assertFalse(request.component_ids)
+        self.assertEqual(self._triggers(), triggers_before)
+
+
+@tagged("onecore")
+class TestReplaceComponentCall(ComponentEventCase):
+    def test_posts_the_payload_and_returns_any_status(self):
+        self._configure_core()
+        self.answers = [_response(409, {"error": "conflicting-event"})]
+
+        response = core_api.CoreApi(self.env).replace_component(
+            {"componentId": "a"}, timeout=7
+        )
+
+        self.assertEqual(response.status_code, 409)
+        [call] = self._replace_calls()
+        self.assertEqual(call["method"], "POST")
+        self.assertEqual(call["json"], {"componentId": "a"})
+        self.assertEqual(call["timeout"], 7)
 
 
 @tagged("onecore")
