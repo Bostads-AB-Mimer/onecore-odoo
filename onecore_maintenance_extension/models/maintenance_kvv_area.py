@@ -1,11 +1,8 @@
 from odoo import api, fields, models
 from odoo.exceptions import UserError
 
-from .maintenance_team import BUCKET_LABELS
+from .request_buckets import BUCKET_LABELS, STEWARD_LIST_BUCKETS
 from .services.area_overview_service import AreaOverviewService
-
-# The numbers of an area box, each with its list (views/area_overview_views.xml).
-STEWARD_LIST_BUCKETS = ("active", "performed", "new_info", "overdue")
 
 
 class OnecoreMaintenanceKvvArea(models.Model):

@@ -1,9 +1,13 @@
 """The overview's numbers: a box per district and one per kvartersvärdsområde.
 
 A district box counts what is in the district: Väntar på handläggning at the
-district's own team (QUEUE_BUCKETS "waiting"), Aktiva and Ny kundinfo on
-cost_center_code at any team (QUEUE_BUCKETS "active" and "new_info"), and
-Förfallna on cost_center_code (CONDITION_BUCKETS "overdue", i.e. is_overdue).
+district's own team (QUEUE_BUCKETS "waiting"), and on cost_center_code at any
+team Aktiva (DISTRICT_ACTIVE, i.e. is_active_status), Ny kundinfo
+(QUEUE_BUCKETS "new_info") and Förfallna (CONDITION_BUCKETS "overdue", i.e.
+is_overdue).
+
+The user's districts are SearchFieldsMixin._my_district_codes, the same as
+"I mitt distrikt"; one box per code.
 
 An area box counts the area's kvartersvärd as a person (STEWARD_BUCKETS):
 Aktiva is what they are Resurs on in Väntar på handläggning, Resurs
@@ -25,16 +29,18 @@ from collections import defaultdict
 
 from odoo.fields import Domain
 
-from ..maintenance_team import (
+from ..request_buckets import (
     CONDITION_BUCKETS,
+    DISTRICT_ACTIVE,
+    DISTRICT_LIST_BUCKETS,
     OVERDUE_BUCKET,
     QUEUE_BUCKETS,
     STEWARD_BUCKETS,
+    STEWARD_LIST_BUCKETS,
 )
 from .management_area_service import ManagementAreaService
 
-DISTRICT_COUNT_KEYS = ("waiting", "active", "new_info", "overdue")
-STEWARD_COUNT_KEYS = ("active", "performed", "new_info", "overdue")
+DISTRICT_COUNT_KEYS = ("waiting", *DISTRICT_LIST_BUCKETS)
 STEWARD_ROLE_FIELDS = {"assigned": "user_id", "ordered": "owner_user_id"}
 
 
@@ -100,23 +106,25 @@ class AreaOverviewService:
     # Which districts and areas
     # ------------------------------------------------------------------
     def _my_areas(self):
-        keycloak_id = self.env.user.sudo().oauth_uid
-        if not keycloak_id:
-            return self.env["maintenance.kvv.area"].sudo().browse()
-        return self._areas_of_stewards([keycloak_id])[keycloak_id]
+        return self.env["maintenance.request"]._my_kvv_areas()
 
     def my_district_teams(self):
-        """The user's teams with a cost center code, plus the district teams
-        of the areas where the user is the steward. Archived teams included:
-        they still carry the district's code. sudo."""
-        Team = self.env["maintenance.team"].sudo().with_context(active_test=False)
-        teams = self.env["maintenance.request"]._my_teams().filtered(
-            "cost_center_code"
+        """One team per district of the user (_my_district_codes), the lowest
+        id when several teams share a code. Archived teams included: they
+        still carry the district's code. sudo."""
+        codes = self.env["maintenance.request"]._my_district_codes()
+        if not codes:
+            return self.env["maintenance.team"].sudo().browse()
+        teams = (
+            self.env["maintenance.team"]
+            .sudo()
+            .with_context(active_test=False)
+            .search([("cost_center_code", "in", codes)], order="id")
         )
-        area_codes = sorted({a.cost_center_code for a in self._my_areas()} - {False})
-        if area_codes:
-            teams |= Team.search([("cost_center_code", "in", area_codes)])
-        return teams.sorted(lambda t: (t.cost_center_code, t.id))
+        by_code = {}
+        for team in teams:
+            by_code.setdefault(team.cost_center_code, team)
+        return teams.browse([by_code[code].id for code in sorted(by_code)])
 
     # ------------------------------------------------------------------
     # Counts
@@ -132,13 +140,15 @@ class AreaOverviewService:
         in_codes = Domain("cost_center_code", "in", codes)
         buckets = {
             "waiting": QUEUE_BUCKETS["waiting"],
-            "active": QUEUE_BUCKETS["active"],
             "new_info": QUEUE_BUCKETS["new_info"],
         }
         counts = Team._count_requests_by_bucket(
             Domain("maintenance_team_id", "in", team_ids) | in_codes,
             ["maintenance_team_id", "cost_center_code"],
             buckets,
+        )
+        active = Team._count_requests_matching(
+            in_codes, ["cost_center_code"], DISTRICT_ACTIVE
         )
         overdue = Team._count_requests_matching(
             in_codes, ["cost_center_code"], CONDITION_BUCKETS[OVERDUE_BUCKET]
@@ -149,14 +159,14 @@ class AreaOverviewService:
                 if at_team_id == team.id:
                     team_counts["waiting"] += bucket_counts["waiting"]
                 if code and code == team.cost_center_code:
-                    team_counts["active"] += bucket_counts["active"]
                     team_counts["new_info"] += bucket_counts["new_info"]
+            team_counts["active"] = active.get((team.cost_center_code,), 0)
             team_counts["overdue"] = overdue.get((team.cost_center_code,), 0)
         return result
 
     def steward_counts(self, areas):
         """{area id: {"active", "performed", "new_info", "overdue": int}}."""
-        result = {area.id: dict.fromkeys(STEWARD_COUNT_KEYS, 0) for area in areas}
+        result = {area.id: dict.fromkeys(STEWARD_LIST_BUCKETS, 0) for area in areas}
         keycloak_ids = {area.sudo().responsible_keycloak_id for area in areas}
         users_by_steward = ManagementAreaService(self.env).steward_users(keycloak_ids)
         if not users_by_steward:

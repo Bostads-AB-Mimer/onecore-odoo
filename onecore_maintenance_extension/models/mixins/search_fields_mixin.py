@@ -38,8 +38,8 @@ class SearchFieldsMixin(models.AbstractModel):
         store=False,
         search="_search_in_my_district",
         help="Ärenden i de distrikt (kostnadsställen) vars resursgrupper jag "
-        "är medlem i, eller där jag är distriktschef eller biträdande, "
-        "oavsett vilken resursgrupp ärendet ligger hos.",
+        "är medlem i, där jag är distriktschef eller biträdande, eller där "
+        "jag är kvartersvärd, oavsett vilken resursgrupp ärendet ligger hos.",
     )
     at_my_teams = fields.Boolean(
         "Hos mina resursgrupper",
@@ -143,17 +143,19 @@ class SearchFieldsMixin(models.AbstractModel):
             .search([("member_ids", "in", [self.env.user.id])])
         )
 
-    def _my_kvv_area_codes(self):
-        """Codes of the kvv areas the current user is the steward of."""
+    def _my_kvv_areas(self):
+        """The kvv areas the current user is the steward of, by code."""
+        Area = self.env["maintenance.kvv.area"].sudo()
         keycloak_id = self.env.user.sudo().oauth_uid
         if not keycloak_id:
-            return []
-        areas = (
-            self.env["maintenance.kvv.area"]
-            .sudo()
-            .search([("responsible_keycloak_id", "=", keycloak_id)])
+            return Area.browse()
+        return Area.search(
+            [("responsible_keycloak_id", "=", keycloak_id)], order="code, id"
         )
-        return [area.code for area in areas if area.code]
+
+    def _my_kvv_area_codes(self):
+        """Codes of the kvv areas the current user is the steward of."""
+        return [area.code for area in self._my_kvv_areas() if area.code]
 
     def _my_led_cost_center_codes(self):
         """Codes of the districts the current user leads or deputises."""
@@ -172,6 +174,15 @@ class SearchFieldsMixin(models.AbstractModel):
             )
         )
         return [cost_center.code for cost_center in cost_centers if cost_center.code]
+
+    def _my_district_codes(self):
+        """Codes of the current user's districts: those of their teams, those
+        they lead or deputise, and those of the kvv areas they are the
+        steward of. Sorted."""
+        codes = {team.cost_center_code for team in self._my_teams()}
+        codes.update(self._my_led_cost_center_codes())
+        codes.update(area.cost_center_code for area in self._my_kvv_areas())
+        return sorted(codes - {False, None, ""})
 
     # ------------------------------------------------------------------
     # Search methods
@@ -204,11 +215,8 @@ class SearchFieldsMixin(models.AbstractModel):
         return self._boolean_search_domain(operator, value, domain)
 
     def _search_in_my_district(self, operator, value):
-        codes = {
-            team.cost_center_code for team in self._my_teams() if team.cost_center_code
-        }
-        codes.update(self._my_led_cost_center_codes())
-        domain = Domain("cost_center_code", "in", sorted(codes)) if codes else Domain(False)
+        codes = self._my_district_codes()
+        domain = Domain("cost_center_code", "in", codes) if codes else Domain(False)
         return self._boolean_search_domain(operator, value, domain)
 
     def _search_at_my_teams(self, operator, value):
@@ -263,16 +271,10 @@ class SearchFieldsMixin(models.AbstractModel):
     def _search_ordered_by_team_id(self, operator, value):
         """Requests ordered by any department a member of the team belongs to
         (see maintenance.team._member_departments)."""
-        if operator in ("=", "in"):
-            negate = False
-        elif operator in ("!=", "not in"):
-            negate = True
-        else:
+        parsed = self._id_search_values(operator, value)
+        if parsed is None:
             return NotImplemented
-        if isinstance(value, Collection) and not isinstance(value, str):
-            team_ids = [int(v) for v in value if v]
-        else:
-            team_ids = [int(value)] if value else []
+        team_ids, negate = parsed
         # browse, not search: archived teams still have members with
         # departments.
         departments = self.env["maintenance.team"].browse(team_ids)._member_departments()
@@ -307,9 +309,13 @@ class SearchFieldsMixin(models.AbstractModel):
         team_ids, negate = parsed
         # browse, not search: archived district teams carry the code too.
         codes = sorted(
-            set(self.env["maintenance.team"].sudo().browse(team_ids).mapped(
-                "cost_center_code"
-            ))
+            set(
+                self.env["maintenance.team"]
+                .sudo()
+                .browse(team_ids)
+                .exists()
+                .mapped("cost_center_code")
+            )
             - {False}
         )
         domain = Domain("cost_center_code", "in", codes) if codes else Domain(False)

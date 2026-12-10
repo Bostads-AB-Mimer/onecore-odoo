@@ -6,7 +6,8 @@
     list survives a new tab, a shared link or browser Back.
 
     District box: active_id is the district team; the requests carry its cost
-    center code, at any team, grouped on kvartersvärdsområde code. Väntar på
+    center code, at any team, grouped on kvartersvärdsområde code. Aktiva is
+    is_active_status, as in Mitt distrikt with the Aktiva filter. Väntar på
     handläggning opens the card's action_team_queue_waiting_district.
 
     Area box: active_id is the kvv area; the requests are its kvartersvärd's
@@ -14,17 +15,17 @@
     (steward_ordered_area_id), grouped on stage.
     -->
     <record id="action_district_active" model="ir.actions.act_window">
-        <field name="name">Aktiva</field>
+        <field name="name">Hela distriktet: Aktiva</field>
         <field name="res_model">maintenance.request</field>
         <field name="view_id" ref="maintenance_request_list_team_card"/>
         <field name="path">district-active</field>
         <field name="view_mode">list,kanban,form,pivot,graph,calendar,activity</field>
         <field name="mobile_view_mode">list</field>
-        <field name="domain">[('in_district_of_team_id', '=', active_id), ('archive', '=', False), ('card_bucket', '=', 'queue:active')]</field>
+        <field name="domain">[('in_district_of_team_id', '=', active_id), ('archive', '=', False), ('is_active_status', '=', True)]</field>
         <field name="context">{'group_by': ['kvv_area_code'], 'onecore_open_all_groups': True}</field>
     </record>
     <record id="action_district_new_info" model="ir.actions.act_window">
-        <field name="name">Ny kundinfo</field>
+        <field name="name">Hela distriktet: Ny kundinfo</field>
         <field name="res_model">maintenance.request</field>
         <field name="view_id" ref="maintenance_request_list_team_card"/>
         <field name="path">district-new-info</field>
@@ -34,7 +35,7 @@
         <field name="context">{'group_by': ['kvv_area_code'], 'onecore_open_all_groups': True}</field>
     </record>
     <record id="action_district_overdue" model="ir.actions.act_window">
-        <field name="name">Förfallna</field>
+        <field name="name">Hela distriktet: Förfallna</field>
         <field name="res_model">maintenance.request</field>
         <field name="view_id" ref="maintenance_request_list_team_card"/>
         <field name="path">district-overdue</field>
@@ -44,7 +45,7 @@
         <field name="context">{'group_by': ['kvv_area_code'], 'onecore_open_all_groups': True}</field>
     </record>
     <record id="action_steward_active" model="ir.actions.act_window">
-        <field name="name">Aktiva</field>
+        <field name="name">Kvartersvärd: Aktiva</field>
         <field name="res_model">maintenance.request</field>
         <field name="view_id" ref="maintenance_request_list_team_card"/>
         <field name="path">steward-active</field>
@@ -54,7 +55,7 @@
         <field name="context">{'group_by': ['stage_id'], 'onecore_open_all_groups': True}</field>
     </record>
     <record id="action_steward_performed" model="ir.actions.act_window">
-        <field name="name">Utförda</field>
+        <field name="name">Kvartersvärd: Utförda</field>
         <field name="res_model">maintenance.request</field>
         <field name="view_id" ref="maintenance_request_list_team_card"/>
         <field name="path">steward-performed</field>
@@ -64,7 +65,7 @@
         <field name="context">{'group_by': ['stage_id'], 'onecore_open_all_groups': True}</field>
     </record>
     <record id="action_steward_new_info" model="ir.actions.act_window">
-        <field name="name">Ny kundinfo</field>
+        <field name="name">Kvartersvärd: Ny kundinfo</field>
         <field name="res_model">maintenance.request</field>
         <field name="view_id" ref="maintenance_request_list_team_card"/>
         <field name="path">steward-new-info</field>
@@ -74,7 +75,7 @@
         <field name="context">{'group_by': ['stage_id'], 'onecore_open_all_groups': True}</field>
     </record>
     <record id="action_steward_overdue" model="ir.actions.act_window">
-        <field name="name">Förfallna</field>
+        <field name="name">Kvartersvärd: Förfallna</field>
         <field name="res_model">maintenance.request</field>
         <field name="view_id" ref="maintenance_request_list_team_card"/>
         <field name="path">steward-overdue</field>

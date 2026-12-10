@@ -16,6 +16,7 @@ from odoo.tests.common import TransactionCase
 from odoo.tools.safe_eval import safe_eval
 
 from ..utils.test_utils import (
+    create_external_contractor_user,
     create_internal_user,
     create_maintenance_request,
     create_maintenance_team,
@@ -201,8 +202,19 @@ class AreaOverviewFixture:
         )
         self._request(S, "stage_3", resource=S, kvv_area_code="69142")
         self._request(X, "stage_3", resource=self.district_user, kvv_area_code="69141")
-        archived = self._request(S, "stage_3", resource=S, cost_center_code=DISTRICT)
-        archived.sudo().write({"archive": True})
+        # S's roles: ordered, overdue and not Återsänd is not S's Förfallna;
+        # Resurs on an Utförd request is not S's Utförda.
+        self._request(S, "stage_3", resource=X, due=y)
+        self._request(X, "stage_5", resource=S)
+        # Makulerade: overdue, flagged and Utförd, so every number would see
+        # them without the archive filter.
+        archived = self._request(
+            S, "stage_3", resource=S, cost_center_code=DISTRICT, due=y, new_info=True
+        )
+        archived_performed = self._request(
+            S, "stage_5", resource=X, cost_center_code=DISTRICT, kvv_area_code="69142"
+        )
+        (archived | archived_performed).sudo().write({"archive": True})
         self.env.invalidate_all()
 
 
@@ -326,6 +338,18 @@ class TestAreaOverviewSearch(AreaOverviewFixture, TransactionCase):
             at_vast | at_ost,
         )
 
+    def test_district_of_an_archived_team(self):
+        """District teams are archived in prod until kvartersvärdarna start."""
+        at_ost = self._request(
+            self.other, "stage_3", team=self.vast, cost_center_code=OTHER_DISTRICT
+        )
+        self._request(self.other, "stage_3", team=self.ost, cost_center_code=DISTRICT)
+        self.ost.active = False
+
+        self.assertEqual(
+            self._search([("in_district_of_team_id", "=", self.ost.id)]), at_ost
+        )
+
     def test_team_without_cost_center_matches_nothing(self):
         self._request(self.other, "stage_3", team=self.contractor_team)
         self._request(self.other, "stage_3", team=self.contractor_team, cost_center_code=DISTRICT)
@@ -391,7 +415,18 @@ class TestAreaOverviewCounts(AreaOverviewFixture, TransactionCase):
     # District box
     # ------------------------------------------------------------------
     def test_district_active_counts_the_cost_center_at_any_team(self):
+        """Aktiva is is_active_status: Väntar på handläggning and Återsänd
+        count, at any team, as in Mitt distrikt with the Aktiva filter."""
         X = self.other
+        kundcenter = self.env.ref("onecore_maintenance_extension.7")
+        self._request(X, "stage_0", team=kundcenter, cost_center_code=DISTRICT)
+        returned = self._request(
+            self.district_user,
+            "onecore_maintenance_extension.stage_atersand",
+            team=self.vast,
+            cost_center_code=DISTRICT,
+        )
+        self.assertEqual(returned.maintenance_team_id, self.vast)
         self._request(X, "stage_1", team=self.vast, cost_center_code=DISTRICT)
         self._request(X, "stage_3", team=self.ost, cost_center_code=DISTRICT)
         self._request(X, "stage_4", team=self.contractor_team, cost_center_code=DISTRICT)
@@ -403,7 +438,7 @@ class TestAreaOverviewCounts(AreaOverviewFixture, TransactionCase):
 
         self.assertEqual(
             self._district_counts(self.vast),
-            {"waiting": 0, "active": 3, "new_info": 0, "overdue": 0},
+            {"waiting": 0, "active": 5, "new_info": 0, "overdue": 0},
         )
 
     def test_district_new_info_counts_open_flagged_requests(self):
@@ -433,7 +468,7 @@ class TestAreaOverviewCounts(AreaOverviewFixture, TransactionCase):
 
         self.assertEqual(
             self._district_counts(self.vast),
-            {"waiting": 0, "active": 2, "new_info": 0, "overdue": 2},
+            {"waiting": 0, "active": 3, "new_info": 0, "overdue": 2},
         )
 
     def test_district_waiting_is_the_district_teams_own_queue(self):
@@ -442,7 +477,7 @@ class TestAreaOverviewCounts(AreaOverviewFixture, TransactionCase):
 
         self.assertEqual(
             self._district_counts(self.vast),
-            {"waiting": 1, "active": 0, "new_info": 0, "overdue": 0},
+            {"waiting": 1, "active": 2, "new_info": 0, "overdue": 0},
         )
 
     # ------------------------------------------------------------------
@@ -532,7 +567,14 @@ class TestAreaOverviewCounts(AreaOverviewFixture, TransactionCase):
         )
 
     def test_steward_in_no_district_team_sees_their_areas_district(self):
+        """Also when the district team is archived; and "I mitt distrikt"
+        finds the same district."""
         ost_steward = create_internal_user(self.env, oauth_uid="keycloak-sub-ost")
+        in_ost = self._request(
+            self.other, "stage_3", team=self.vast, cost_center_code=OTHER_DISTRICT
+        )
+        self._request(self.other, "stage_3", team=self.ost, cost_center_code=DISTRICT)
+        self.ost.active = False
 
         overview = self._overview(ost_steward)
 
@@ -540,6 +582,90 @@ class TestAreaOverviewCounts(AreaOverviewFixture, TransactionCase):
         self.assertEqual(
             [(a["code"], a["is_mine"]) for a in overview[0]["areas"]],
             [("69121", True)],
+        )
+        self.assertEqual(
+            self._search([("in_my_district", "=", True)], user=ost_steward), in_ost
+        )
+
+    def _cost_center(self, code, **vals):
+        return self.env["maintenance.cost.center"].sudo().create(
+            dict(code=code, name=f"Distrikt {code}", **vals)
+        )
+
+    def test_district_chef_in_no_team_sees_the_district_they_lead(self):
+        self._cost_center(OTHER_DISTRICT, lead_keycloak_id="kc-test-chef-ost")
+        chef = create_internal_user(self.env, oauth_uid="kc-test-chef-ost")
+        in_ost = self._request(
+            self.other, "stage_3", team=self.vast, cost_center_code=OTHER_DISTRICT
+        )
+        self._request(self.other, "stage_3", team=self.ost, cost_center_code=DISTRICT)
+
+        overview = self._overview(chef)
+
+        self.assertEqual([d["team_id"] for d in overview], [self.ost.id])
+        self.assertEqual(
+            [(a["code"], a["is_mine"]) for a in overview[0]["areas"]],
+            [("69121", False)],
+        )
+        self.assertEqual(
+            self._search([("in_my_district", "=", True)], user=chef), in_ost
+        )
+
+    def test_deputy_in_no_team_sees_the_district_they_deputise(self):
+        self._cost_center(
+            DISTRICT, lead_keycloak_id="kc-test-chef-vast",
+            deputy_keycloak_id="kc-test-deputy-vast",
+        )
+        deputy = create_internal_user(self.env, oauth_uid="kc-test-deputy-vast")
+        in_vast = self._request(
+            self.other, "stage_3", team=self.ost, cost_center_code=DISTRICT
+        )
+        self._request(self.other, "stage_3", team=self.vast, cost_center_code=OTHER_DISTRICT)
+
+        overview = self._overview(deputy)
+
+        self.assertEqual([d["team_id"] for d in overview], [self.vast.id])
+        self.assertEqual(
+            [a["code"] for a in overview[0]["areas"]], ["69141", "69142", "69143"]
+        )
+        self.assertEqual(
+            self._search([("in_my_district", "=", True)], user=deputy), in_vast
+        )
+
+    def test_two_teams_with_one_code_give_one_box(self):
+        """One box per district code: the lowest id, the team
+        find_team_for_cost_center picks."""
+        vast_extra = create_maintenance_team(
+            self.env, name="Distrikt Väst extra (test)", cost_center_code=DISTRICT
+        )
+        vast_extra.member_ids = [(4, self.district_user.id)]
+        self.assertLess(self.vast.id, vast_extra.id)
+
+        overview = self._overview(self.district_user)
+
+        self.assertEqual(
+            [(d["team_id"], d["cost_center_code"]) for d in overview],
+            [(self.vast.id, DISTRICT)],
+        )
+
+    def test_member_of_several_districts_gets_a_box_per_district(self):
+        """Each box holds only its own district's areas; a team without a
+        cost center gets no box."""
+        member = create_internal_user(self.env)
+        for team in self.vast | self.ost | self.contractor_team:
+            team.member_ids = [(4, member.id)]
+
+        overview = self._overview(member)
+
+        self.assertEqual(
+            [
+                (d["team_id"], d["cost_center_code"], [a["code"] for a in d["areas"]])
+                for d in overview
+            ],
+            [
+                (self.ost.id, OTHER_DISTRICT, ["69121"]),
+                (self.vast.id, DISTRICT, ["69141", "69142", "69143"]),
+            ],
         )
 
     def test_user_with_no_district_and_no_area_gets_nothing(self):
@@ -592,25 +718,28 @@ class TestAreaOverviewCounts(AreaOverviewFixture, TransactionCase):
 class TestAreaOverviewLists(AreaOverviewFixture, TransactionCase):
     """A real list behind every number."""
 
-    def _list(self, action_domain, active_id):
+    def _list(self, action_domain, active_id, user=None):
         """Search the way the web client evaluates a restored action."""
-        return self.env["maintenance.request"].with_user(self.district_user).search(
-            safe_eval(action_domain, {"active_id": active_id})
+        return (
+            self.env["maintenance.request"]
+            .with_user(user or self.district_user)
+            .search(safe_eval(action_domain, {"active_id": active_id}))
         )
 
-    def test_every_number_opens_the_requests_it_counts(self):
-        self._mixed_requests()
-        overview = self._overview(self.district_user)
+    def _assert_every_number_matches_its_list(self, overview, user=None):
+        """Each number of ``overview`` equals the length of its list, both
+        seen as ``user``. Returns the sum of the numbers."""
+        user = user or self.district_user
         Team = self.env["maintenance.team"]
         total = 0
         for district in overview:
             team = Team.browse(district["team_id"])
-            waiting = team.with_user(self.district_user).with_context(
+            waiting = team.with_user(user).with_context(
                 request_bucket="waiting"
             ).action_open_queue_requests()
             with self.subTest(district=team.name, bucket="waiting"):
                 self.assertEqual(
-                    len(self._list(waiting["domain"], team.id)),
+                    len(self._list(waiting["domain"], team.id, user)),
                     district["counts"]["waiting"],
                 )
             total += district["counts"]["waiting"]
@@ -620,7 +749,7 @@ class TestAreaOverviewLists(AreaOverviewFixture, TransactionCase):
                 )
                 with self.subTest(district=team.name, bucket=bucket):
                     self.assertEqual(
-                        len(self._list(action.domain, team.id)),
+                        len(self._list(action.domain, team.id, user)),
                         district["counts"][bucket],
                     )
                 total += district["counts"][bucket]
@@ -631,20 +760,118 @@ class TestAreaOverviewLists(AreaOverviewFixture, TransactionCase):
                     )
                     with self.subTest(area=area["code"], bucket=bucket):
                         self.assertEqual(
-                            len(self._list(action.domain, area["id"])),
+                            len(self._list(action.domain, area["id"], user)),
                             area["counts"][bucket],
                         )
                     total += area["counts"][bucket]
+        return total
+
+    def test_every_number_opens_the_requests_it_counts(self):
+        self._mixed_requests()
+        overview = self._overview(self.district_user)
+        total = self._assert_every_number_matches_its_list(overview)
         # The fixture gives every bucket something to count.
         self.assertEqual(
             self._district(overview, self.vast)["counts"],
-            {"waiting": 1, "active": 4, "new_info": 3, "overdue": 3},
+            {"waiting": 1, "active": 6, "new_info": 3, "overdue": 3},
         )
         self.assertEqual(
             self._area_entry(overview, self.area)["counts"],
             {"active": 4, "performed": 1, "new_info": 2, "overdue": 2},
         )
         self.assertGreater(total, 0)
+
+    def test_district_active_list_is_my_district_with_the_active_filter(self):
+        X = self.other
+        kundcenter = self.env.ref("onecore_maintenance_extension.7")
+        expected = self._request(X, "stage_0", team=kundcenter, cost_center_code=DISTRICT)
+        expected |= self._request(
+            self.district_user,
+            "onecore_maintenance_extension.stage_atersand",
+            team=self.vast,
+            cost_center_code=DISTRICT,
+        )
+        expected |= self._request(X, "stage_0", team=self.vast, cost_center_code=DISTRICT)
+        expected |= self._request(X, "stage_1", team=self.ost, cost_center_code=DISTRICT)
+        expected |= self._request(X, "stage_3", team=self.vast, cost_center_code=DISTRICT)
+        expected |= self._request(X, "stage_4", team=self.vast, cost_center_code=DISTRICT)
+        self._request(X, "stage_5", team=self.vast, cost_center_code=DISTRICT)
+        self._request(X, "stage_6", team=self.vast, cost_center_code=DISTRICT)
+        self._request(X, "stage_3", team=self.vast, cost_center_code=OTHER_DISTRICT)
+        archived = self._request(X, "stage_0", team=self.vast, cost_center_code=DISTRICT)
+        archived.sudo().write({"archive": True})
+        self.env.invalidate_all()
+        action = self.env.ref("onecore_maintenance_extension.action_district_active")
+
+        listed = self._list(action.domain, self.vast.id) & self.requests
+
+        self.assertEqual(listed, expected)
+        self.assertEqual(
+            self._search(
+                [
+                    ("in_my_district", "=", True),
+                    ("is_active_status", "=", True),
+                    ("archive", "=", False),
+                ],
+                user=self.district_user,
+            ),
+            expected,
+        )
+        self.assertEqual(self._district_counts(self.vast)["active"], len(expected))
+
+    def test_contractor_counts_only_what_they_can_read(self):
+        """A contractor in the district team sees the requests at that team,
+        not those with the district's code at other teams."""
+        self._mixed_requests()
+        contractor = create_external_contractor_user(self.env)
+        self.vast.member_ids = [(4, contractor.id)]
+
+        overview = self._overview(contractor)
+
+        self.assertEqual([d["team_id"] for d in overview], [self.vast.id])
+        self.assertEqual(
+            overview[0]["counts"],
+            {"waiting": 1, "active": 2, "new_info": 1, "overdue": 0},
+        )
+        self._assert_every_number_matches_its_list(overview, contractor)
+
+    def test_steward_of_two_areas_numbers_match_their_lists(self):
+        S, X = self.steward, self.other
+        self.area_first.responsible_keycloak_id = STEWARD_SUB
+        returned = "onecore_maintenance_extension.stage_atersand"
+        self._request(X, "stage_3", resource=S, kvv_area_code="69141")
+        self._request(X, "stage_3", resource=S, kvv_area_code="69142")
+        self._request(X, "stage_3", resource=S)
+        self._request(X, "stage_3", resource=S, kvv_area_code="69199", due=self.yesterday)
+        self._request(S, returned, resource=X, kvv_area_code="69142", due=self.yesterday)
+        self._request(S, returned, resource=X)
+        self._request(S, "stage_5", resource=X, kvv_area_code="69141", new_info=True)
+        self.env.invalidate_all()
+
+        overview = self._overview(self.district_user)
+
+        self.assertEqual(
+            self._area_entry(overview, self.area_first)["counts"],
+            {"active": 4, "performed": 1, "new_info": 1, "overdue": 1},
+        )
+        self.assertEqual(
+            self._area_entry(overview, self.area)["counts"],
+            {"active": 2, "performed": 0, "new_info": 0, "overdue": 1},
+        )
+        self._assert_every_number_matches_its_list(overview)
+
+    def test_portal_user_cannot_open_the_lists(self):
+        portal = create_test_user(
+            self.env, group_ids=[(6, 0, [self.env.ref("base.group_portal").id])]
+        )
+        with self.assertRaises(AccessError):
+            self.vast.with_user(portal).with_context(
+                request_bucket="active"
+            ).action_open_district_requests()
+        with self.assertRaises(AccessError):
+            self.area.with_user(portal).with_context(
+                request_bucket="active"
+            ).action_open_steward_requests()
 
     def test_clicks_return_the_action_records(self):
         self._mixed_requests()
@@ -692,13 +919,15 @@ class TestAreaOverviewLists(AreaOverviewFixture, TransactionCase):
     def test_unknown_bucket_is_refused(self):
         for bucket in ("performed", "waiting", "returned", None):
             with self.subTest(bucket=bucket):
-                with self.assertRaises(UserError):
+                with self.assertRaisesRegex(UserError, "^Okänd siffra i distriktet"):
                     self.vast.with_user(self.district_user).with_context(
                         request_bucket=bucket
                     ).action_open_district_requests()
         for bucket in ("waiting", "returned", None):
             with self.subTest(bucket=bucket):
-                with self.assertRaises(UserError):
+                with self.assertRaisesRegex(
+                    UserError, "^Okänd siffra i kvartersvärdsområdet"
+                ):
                     self.area.with_user(self.district_user).with_context(
                         request_bucket=bucket
                     ).action_open_steward_requests()
@@ -707,7 +936,9 @@ class TestAreaOverviewLists(AreaOverviewFixture, TransactionCase):
         action = self.vast.with_user(self.district_user).with_context(
             request_bucket="active"
         ).action_open_district_requests()
-        self.assertEqual(action["display_name"], "Distrikt Väst (test): Aktiva")
+        self.assertEqual(
+            action["display_name"], "Distrikt Väst (test), hela distriktet: Aktiva"
+        )
         self.assertEqual(action["name"], action["display_name"])
         context = safe_eval(action["context"], {"active_id": self.vast.id})
         self.assertEqual(context["group_by"], ["kvv_area_code"])
@@ -720,3 +951,30 @@ class TestAreaOverviewLists(AreaOverviewFixture, TransactionCase):
         self.assertEqual(action["name"], action["display_name"])
         context = safe_eval(action["context"], {"active_id": self.area.id})
         self.assertEqual(context["group_by"], ["stage_id"])
+
+    def test_action_records_are_named_apart_from_the_team_card(self):
+        """The names show after a reload, so they differ from the card's."""
+        names = {
+            xml_id: self.env.ref(f"onecore_maintenance_extension.{xml_id}").name
+            for xml_id in NEW_ACTIONS
+        }
+        self.assertEqual(
+            names,
+            {
+                "action_district_active": "Hela distriktet: Aktiva",
+                "action_district_new_info": "Hela distriktet: Ny kundinfo",
+                "action_district_overdue": "Hela distriktet: Förfallna",
+                "action_steward_active": "Kvartersvärd: Aktiva",
+                "action_steward_performed": "Kvartersvärd: Utförda",
+                "action_steward_new_info": "Kvartersvärd: Ny kundinfo",
+                "action_steward_overdue": "Kvartersvärd: Förfallna",
+            },
+        )
+        card_names = {
+            self.env.ref(
+                f"onecore_maintenance_extension.action_team_{block}_{bucket}{suffix}"
+            ).name
+            for block, bucket in CARD_ACTIONS
+            for suffix in ("", "_district")
+        }
+        self.assertFalse(set(names.values()) & card_names)
