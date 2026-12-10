@@ -33,7 +33,7 @@
                                 <div t-if="numbers.length" class="d-flex flex-wrap column-gap-4 row-gap-2">
                                     <button t-foreach="numbers" t-as="number" t-key="number.bucket"
                                             type="button"
-                                            class="btn btn-link o_team_card_link d-flex align-items-center gap-2 text-reset text-decoration-none text-start"
+                                            class="btn btn-link o_team_card_link o_area_overview_number d-flex align-items-center gap-2 text-reset text-decoration-none text-start"
                                             t-on-click="() => this.openNumber('maintenance.team', district.team_id, number.method, number.bucket)">
                                         <span class="fw-bold fs-4" t-esc="number.count"/>
                                         <span t-att-class="labelClasses[number.bucket]" t-esc="labels[number.bucket]"/>
@@ -57,7 +57,7 @@
                                         <div t-if="numbers.length" class="d-flex flex-column align-items-start gap-1 mt-2">
                                             <button t-foreach="numbers" t-as="number" t-key="number.bucket"
                                                     type="button"
-                                                    class="btn btn-link o_team_card_link d-flex align-items-center gap-2 text-reset text-decoration-none text-start"
+                                                    class="btn btn-link o_team_card_link o_area_overview_number d-flex align-items-center gap-2 text-reset text-decoration-none text-start"
                                                     t-on-click="() => this.openNumber('maintenance.kvv.area', area.id, number.method, number.bucket)">
                                                 <span class="o_area_overview_count fw-bold text-end" t-esc="number.count"/>
                                                 <span t-att-class="labelClasses[number.bucket]" t-esc="labels[number.bucket]"/>

@@ -25,6 +25,13 @@
     min-width: 3ch;
 }
 
+// Tall enough to hit with a finger on a phone.
+.o_area_overview_number {
+    @media (max-width: 767.98px) {
+        min-height: 2.5rem;
+    }
+}
+
 .o_area_overview_placeholder {
     height: 6rem;
     background: $o-gray-200;
