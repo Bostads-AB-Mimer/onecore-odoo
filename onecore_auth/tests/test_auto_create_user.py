@@ -147,8 +147,9 @@ class TestAutoCreateUser(TransactionCase):
         on each other, so their load order is undefined. Both contributions
         have to arrive whichever class ends up first in the MRO: this module's
         defaults (standard access, tz, lang) *and*
-        onecore_maintenance_extension's (Admin Ärendehantering, notifications
-        "In Odoo" — the unread filter and indicators only work for those)."""
+        onecore_maintenance_extension's (Admin Ärendehantering). Notifications
+        "In Odoo" come from onecore_base_extension, which gives them to every
+        internal user it creates."""
         self._signin("sub-hooks", "hooks@mimer.nu")
 
         user = self._by_login("hooks@mimer.nu")

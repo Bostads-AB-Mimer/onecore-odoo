@@ -18,13 +18,6 @@ class TestAutoCreateHooks(TransactionCase):
 
         self.assertIn(self.env.ref("maintenance.group_equipment_manager").id, group_ids)
 
-    def test_values_hook_sets_inbox_notifications(self):
-        """Odoo's default is "By e-mail"; the "Olästa meddelanden" filter and
-        the unread indicators only work for "In Odoo"."""
-        values = self.env["res.users"]._auto_create_user_values({})
-
-        self.assertEqual(values["notification_type"], "inbox")
-
     def test_relink_hook_adds_request_admin_for_an_employee_only(self):
         """Every mimer.nu account needs Admin Ärendehantering; the external
         contractors are the one group that works without it."""
@@ -56,7 +49,6 @@ class TestAutoCreateHooks(TransactionCase):
         for group in Users._default_groups():
             self.assertIn(group.id, group_ids)
         self.assertIn(self.env.ref("maintenance.group_equipment_manager").id, group_ids)
-        self.assertEqual(values["notification_type"], "inbox")
         self.assertEqual(values["tz"], "Europe/Stockholm")
 
     # ------------------------------------------------------------------

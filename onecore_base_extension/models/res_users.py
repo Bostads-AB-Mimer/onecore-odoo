@@ -1,4 +1,4 @@
-from odoo import api, models
+from odoo import Command, api, models
 
 
 class ResUsers(models.Model):
@@ -21,7 +21,18 @@ class ResUsers(models.Model):
         for vals in vals_list:
             if vals.get("login"):
                 vals["login"] = vals["login"].strip().lower()
-        return super().create(vals_list)
+        users = super().create(vals_list)
+        users._link_inbox_notifications()
+        return users
+
+    def _link_inbox_notifications(self):
+        """Put internal users in the inbox group, so their notifications
+        arrive "In Odoo". notification_type is computed from that group, so
+        the value then holds through later group changes."""
+        inbox_group = self.env.ref("mail.group_mail_notification_type_inbox")
+        users = self.filtered(lambda u: not u.share and inbox_group not in u.group_ids)
+        if users:
+            users.write({"group_ids": [Command.link(inbox_group.id)]})
 
     def write(self, vals):
         if vals.get("login"):

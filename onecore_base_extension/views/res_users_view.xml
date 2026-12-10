@@ -14,6 +14,20 @@
 
     </record>
 
+    <!-- Hide the notification choice in user preferences from non-admin users.
+         The field is wrapped in a <t groups>: res.users drops the groups of
+         self-readable fields on this view, so groups on the field itself is ignored. -->
+    <record id="view_users_form_simple_modif_notification_type" model="ir.ui.view">
+        <field name="name">res.users.form.simple.modif.notification.type</field>
+        <field name="model">res.users</field>
+        <field name="inherit_id" ref="mail.view_users_form_simple_modif_mail" />
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='notification_type']" position="replace">
+                <t groups="base.group_system">$0</t>
+            </xpath>
+        </field>
+    </record>
+
     <!-- Restore the Odoo 17 "Menyanpassning > Åtgärd" (Home Action) dropdown on the admin user form -->
     <record id="view_users_form_action_id" model="ir.ui.view">
         <field name="name">res.users.form.action.id</field>
