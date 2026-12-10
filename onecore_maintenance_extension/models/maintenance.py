@@ -1362,7 +1362,8 @@ class OneCoreMaintenanceRequest(
 
     def _send_creation_sms(self):
         """Send SMS notification when maintenance request is created."""
-        if not self.phone_number or self.hidden_from_my_pages:
+        # phone_number can hold what the form sent even when no tenant was saved.
+        if not self.tenant_id or not self.phone_number or self.hidden_from_my_pages:
             return
 
         mail_message = self.env["mail.message"]

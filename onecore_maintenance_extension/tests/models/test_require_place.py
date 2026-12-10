@@ -15,12 +15,15 @@ from ..utils.test_utils import (
     create_building_option,
     create_facility,
     create_internal_user,
+    create_lease_option,
     create_maintenance_request,
     create_legacy_request_without_place,
     create_maintenance_unit,
     create_parking_space,
     create_property_option,
     create_rental_property,
+    create_rental_property_option,
+    create_tenant_option,
 )
 
 ONCHANGE_LOGGER = "odoo.tests.form.onchange"
@@ -576,6 +579,131 @@ class TestOptionBelongsToTheCreatingUser(TransactionCase):
                 )
 
         self.assertEqual(str(caught.exception), place_required_message("Fastighet"))
+
+    def _count(self, model):
+        return self.env[model].sudo().search_count([])
+
+    def _assert_ignored(self, logs, model, option_id, request):
+        self.assertEqual(
+            [record.getMessage() for record in logs.records],
+            [
+                f"Option {model} {option_id} no longer exists; ignored for "
+                f"od-{request.id}"
+            ],
+        )
+
+    def test_another_users_lease_option_is_ignored(self):
+        option = create_lease_option(self.owner_env)
+        leases_before = self._count("maintenance.lease")
+
+        with self.assertLogs(SERVICE_LOGGER, "WARNING") as logs:
+            request = create_maintenance_request(
+                self.other_env, lease_option_id=option.id
+            )
+
+        self.assertTrue(request.exists())
+        self.assertFalse(request.lease_id)
+        self.assertEqual(self._count("maintenance.lease"), leases_before)
+        self._assert_ignored(logs, "maintenance.lease.option", option.id, request)
+
+    def test_another_users_tenant_option_is_ignored(self):
+        option = create_tenant_option(self.owner_env)
+        tenants_before = self._count("maintenance.tenant")
+
+        with self.assertLogs(SERVICE_LOGGER, "WARNING") as logs:
+            request = create_maintenance_request(
+                self.other_env,
+                tenant_option_id=option.id,
+                hidden_from_my_pages=True,
+            )
+
+        self.assertFalse(request.tenant_id)
+        self.assertEqual(self._count("maintenance.tenant"), tenants_before)
+        self._assert_ignored(logs, "maintenance.tenant.option", option.id, request)
+
+    def test_deleted_lease_option_is_ignored(self):
+        option = create_lease_option(self.owner_env)
+        option_id = option.id
+        option.unlink()
+        leases_before = self._count("maintenance.lease")
+
+        with self.assertLogs(SERVICE_LOGGER, "WARNING") as logs:
+            request = create_maintenance_request(
+                self.owner_env, lease_option_id=option_id
+            )
+
+        self.assertFalse(request.lease_id)
+        self.assertEqual(self._count("maintenance.lease"), leases_before)
+        self._assert_ignored(logs, "maintenance.lease.option", option_id, request)
+
+    def test_deleted_tenant_option_is_ignored(self):
+        option = create_tenant_option(self.owner_env)
+        option_id = option.id
+        option.unlink()
+        tenants_before = self._count("maintenance.tenant")
+
+        with self.assertLogs(SERVICE_LOGGER, "WARNING") as logs:
+            request = create_maintenance_request(
+                self.owner_env,
+                tenant_option_id=option_id,
+                hidden_from_my_pages=True,
+            )
+
+        self.assertFalse(request.tenant_id)
+        self.assertEqual(self._count("maintenance.tenant"), tenants_before)
+        self._assert_ignored(logs, "maintenance.tenant.option", option_id, request)
+
+    def test_no_creation_sms_when_the_tenant_option_is_ignored(self):
+        """The form sends the phone number along with the tenant option."""
+        option = create_tenant_option(self.owner_env)
+        option_id = option.id
+        option.unlink()
+
+        with patch.object(type(self.env["mail.message"]), "_send_sms") as send_sms:
+            with self.assertLogs(SERVICE_LOGGER, "WARNING"):
+                create_maintenance_request(
+                    self.owner_env,
+                    tenant_option_id=option_id,
+                    phone_number="0701234567",
+                )
+
+        send_sms.assert_not_called()
+
+    def test_the_owners_own_lease_and_tenant_options_are_used(self):
+        lease_option = create_lease_option(
+            self.owner_env, lease_id="705-023-04-0201/01"
+        )
+        tenant_option = create_tenant_option(
+            self.owner_env, lease_option_id=lease_option.id
+        )
+
+        request = create_maintenance_request(
+            self.owner_env,
+            lease_option_id=lease_option.id,
+            tenant_option_id=tenant_option.id,
+            hidden_from_my_pages=True,
+        )
+
+        self.assertEqual(request.lease_id.lease_id, "705-023-04-0201/01")
+        self.assertEqual(request.tenant_id.contact_code, tenant_option.contact_code)
+
+    def test_another_users_rental_property_option_is_refused_on_lagenhet(self):
+        option = create_rental_property_option(self.owner_env)
+        rentals_before = self._count("maintenance.rental.property")
+        requests_before = self._count("maintenance.request")
+
+        with self.assertLogs(SERVICE_LOGGER, "WARNING"):
+            with self.assertRaises(UserError) as caught:
+                create_maintenance_request(
+                    self.other_env,
+                    space_caption="Lägenhet",
+                    rental_property_option_id=option.id,
+                )
+
+        self.assertEqual(str(caught.exception), place_required_message("Lägenhet"))
+        self.assertEqual(self._count("maintenance.rental.property"), rentals_before)
+        self.assertEqual(self._count("maintenance.request"), requests_before)
+        self.assertTrue(option.exists())
 
 
 @tagged("onecore")
