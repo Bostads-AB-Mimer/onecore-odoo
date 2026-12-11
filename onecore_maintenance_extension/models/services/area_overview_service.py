@@ -256,7 +256,6 @@ class AreaOverviewService:
                 {
                     "id": area.id,
                     "code": area.code,
-                    "name": area.name,
                     "responsible_name": area.responsible_name,
                     "is_mine": area.id in my_area_ids,
                     "counts": steward_counts[area.id],
