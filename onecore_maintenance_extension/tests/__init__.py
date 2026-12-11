@@ -15,6 +15,8 @@ from .models import test_maintenance_staircase
 from .models.handlers import test_base_handler
 from .models.handlers import test_handler_factory
 from .models.handlers import test_rental_property_handler
+from .models.handlers import test_object_follows_active_lease
+from .models.handlers import test_wrong_space_search
 from .models.services import test_maintenance_workflow_service
 from .models.services import test_maintenance_return_stage
 from .models.services import test_record_management_service
@@ -57,4 +59,5 @@ from .models import test_my_filters
 from .models import test_status_filters
 from .models import test_create_location_links
 from .models import test_pass_on_orderer
+from .models import test_object_number
 from .migrations import test_migration_19_0_1_0_14
