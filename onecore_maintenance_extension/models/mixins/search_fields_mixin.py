@@ -122,6 +122,13 @@ class SearchFieldsMixin(models.AbstractModel):
         search="_search_steward_ordered_area_id",
         help="Ärenden som kvartersvärdsområdets kvartersvärd har beställt.",
     )
+    steward_ordered_elsewhere_area_id = fields.Integer(
+        "Kvartersvärdens beställning hos någon annan",
+        store=False,
+        search="_search_steward_ordered_elsewhere_area_id",
+        help="Ärenden som kvartersvärdsområdets kvartersvärd har beställt, som "
+        "inte är återsända och där någon annan eller ingen är resurs.",
+    )
     # The stage condition behind one number on the resource group card, e.g.
     # "queue:active" or "ordered:new_info" (maintenance.team._card_bucket_domain).
     # Lets the card's drilldown actions, which are XML records, filter on the
@@ -362,6 +369,9 @@ class SearchFieldsMixin(models.AbstractModel):
 
     def _search_steward_ordered_area_id(self, operator, value):
         return self._search_steward_area("ordered", operator, value)
+
+    def _search_steward_ordered_elsewhere_area_id(self, operator, value):
+        return self._search_steward_area("ordered_elsewhere", operator, value)
 
     # Search inputs
     search_value = fields.Char("Search", store=True)

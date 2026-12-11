@@ -34,11 +34,13 @@ ORDERED_BUCKETS = {
     "new_info": None,
 }
 # A kvartersvärd as a person (the area boxes of the overview,
-# AreaOverviewService). "assigned" is what they are Resurs on in any active
-# stage (is_active_status, Väntar på handläggning and Återsänd included),
-# "returned" and "performed" what they ordered that came back or was done. The
-# area's Aktiva number is assigned on their Resurs side plus returned on their
-# orderer side, each request counted once.
+# AreaOverviewService). The box has two parts. Att göra: "assigned" is what
+# they are Resurs on in any active stage (is_active_status, Väntar på
+# handläggning and Återsänd included), "returned" what they ordered that came
+# back; its Aktiva number is assigned on their Resurs side plus returned on
+# their orderer side, each request counted once. Beställningar: what they
+# ordered that sits with someone else, in the stages of ORDERED_BUCKETS;
+# "performed" is its Utförda, everything they ordered that is Utförd.
 STEWARD_BUCKETS = {
     "assigned": (
         "maintenance.stage_0",
@@ -79,8 +81,19 @@ CONDITION_BUCKETS = {
 # filter; Ny kundinfo is QUEUE_BUCKETS "new_info", Förfallna is_overdue.
 DISTRICT_LIST_BUCKETS = ("active", "new_info", OVERDUE_BUCKET)
 DISTRICT_ACTIVE = Domain("is_active_status", "=", True)
-# The numbers of a kvv-area box on the overview, each with its list.
-STEWARD_LIST_BUCKETS = ("active", "performed", "new_info", OVERDUE_BUCKET)
+# The numbers of a kvv-area box on the overview, each with its list and the
+# list's label.
+STEWARD_LIST_LABELS = {
+    "active": "Aktiva",
+    "new_info": "Ny kundinfo",
+    "overdue": "Förfallna",
+    "ordered_active": "Beställda, aktiva",
+    "performed": "Beställda, utförda",
+    "ordered_new_info": "Beställda, ny kundinfo",
+    "ordered_supplier_message": "Beställda, meddelande från leverantör",
+    "ordered_overdue": "Beställda, förfallna",
+}
+STEWARD_LIST_BUCKETS = tuple(STEWARD_LIST_LABELS)
 CARD_BLOCKS = {
     "queue": QUEUE_BUCKETS,
     "ordered": ORDERED_BUCKETS,
