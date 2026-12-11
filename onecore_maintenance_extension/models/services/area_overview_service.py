@@ -9,18 +9,27 @@ is_overdue).
 The user's districts are SearchFieldsMixin._my_district_codes, the same as
 "I mitt distrikt"; one box per code.
 
-An area box counts the area's kvartersvärd as a person (STEWARD_BUCKETS):
-Aktiva is what they are Resurs on in any active stage (is_active_status,
-Väntar på handläggning and Återsänd included), plus what they ordered that is
-Återsänd, each request counted once. Utförda is what they ordered that is Utförd. Ny kundinfo is any
-open request they are Resurs on or ordered with something new from the
-customer. Förfallna is Aktiva that is is_overdue.
+An area box counts the area's kvartersvärd as a person, in two parts.
+
+Att göra (STEWARD_BUCKETS): Aktiva is what they are Resurs on in any active
+stage (is_active_status, Väntar på handläggning and Återsänd included), plus
+what they ordered that is Återsänd, each request counted once. Ny kundinfo is
+any open request they are Resurs on, or ordered and got back (Återsänd), with
+something new from the customer. Förfallna is Aktiva that is is_overdue.
+
+Beställningar is what they ordered that sits with someone else: the Resurs is
+empty or not one of the steward's users, and the stage is not Återsänd. Aktiva
+is ORDERED_BUCKETS "active" (not Utförd or Avslutad), Ny kundinfo any open one
+with something new from the customer, Meddelande från leverantör and Förfallna
+the CONDITION_BUCKETS of the same names. Utförda is wider: everything they
+ordered that is Utförd, also when they are the Resurs.
 
 A steward with several areas is split on kvv_area_code: a request goes to the
 area whose code it carries, and to the steward's first area by code when it
 carries none of theirs. The counts here and the search-only fields
-steward_assigned_area_id / steward_ordered_area_id behind the lists share
-that split (_area_for_code).
+steward_assigned_area_id / steward_ordered_area_id /
+steward_ordered_elsewhere_area_id behind the lists share that split
+(_area_for_code).
 
 Counts run in the caller's env, so they only count what the user may read;
 sudo is used for users, the kvv-area master and team membership.
@@ -34,15 +43,21 @@ from ..request_buckets import (
     DISTRICT_ACTIVE,
     DISTRICT_LIST_BUCKETS,
     NEW_INFO_FLAGS,
+    ORDERED_BUCKETS,
     OVERDUE_BUCKET,
     QUEUE_BUCKETS,
     STEWARD_BUCKETS,
     STEWARD_LIST_BUCKETS,
+    SUPPLIER_MESSAGE_BUCKET,
 )
 from .management_area_service import ManagementAreaService
 
 DISTRICT_COUNT_KEYS = ("waiting", *DISTRICT_LIST_BUCKETS)
-STEWARD_ROLE_FIELDS = {"assigned": "user_id", "ordered": "owner_user_id"}
+STEWARD_ROLE_FIELDS = {
+    "assigned": "user_id",
+    "ordered": "owner_user_id",
+    "ordered_elsewhere": "owner_user_id",
+}
 
 
 def _area_for_code(steward_areas, code):
@@ -79,8 +94,10 @@ class AreaOverviewService:
 
     def steward_domain(self, area, role):
         """Requests of ``area``'s steward in ``role`` ("assigned" = Resurs,
-        "ordered" = Beställare), split between the steward's areas on
-        kvv_area_code. No steward, or no active Odoo user, matches nothing."""
+        "ordered" = Beställare, "ordered_elsewhere" = Beställare of a request
+        that is not Återsänd and whose Resurs is empty or someone else), split
+        between the steward's areas on kvv_area_code. No steward, or no active
+        Odoo user, matches nothing."""
         field = STEWARD_ROLE_FIELDS[role]
         area = area.sudo()
         keycloak_id = area.responsible_keycloak_id
@@ -92,6 +109,13 @@ class AreaOverviewService:
         if not users:
             return Domain(False)
         domain = Domain(field, "in", users.ids)
+        if role == "ordered_elsewhere":
+            returned = self.env["maintenance.team"]._bucket_domain(
+                STEWARD_BUCKETS, "returned"
+            )
+            domain &= (
+                Domain("user_id", "=", False) | Domain("user_id", "not in", users.ids)
+            ) & ~returned
         steward_areas = self._areas_of_stewards([keycloak_id])[keycloak_id]
         if len(steward_areas) <= 1:
             return domain
@@ -166,7 +190,7 @@ class AreaOverviewService:
         return result
 
     def steward_counts(self, areas):
-        """{area id: {"active", "performed", "new_info", "overdue": int}}."""
+        """{area id: {each of STEWARD_LIST_BUCKETS: int}}."""
         result = {area.id: dict.fromkeys(STEWARD_LIST_BUCKETS, 0) for area in areas}
         keycloak_ids = {area.sudo().responsible_keycloak_id for area in areas}
         users_by_steward = ManagementAreaService(self.env).steward_users(keycloak_ids)
@@ -182,12 +206,18 @@ class AreaOverviewService:
         domain = (
             Domain("user_id", "in", user_ids) | Domain("owner_user_id", "in", user_ids)
         ) & Domain("archive", "=", False)
-        stage_ids = self.env["maintenance.team"]._bucket_stage_ids(STEWARD_BUCKETS)
+        # "performed" and "new_info" are the same stages in both dicts.
+        stage_ids = self.env["maintenance.team"]._bucket_stage_ids(
+            {**STEWARD_BUCKETS, **ORDERED_BUCKETS}
+        )
         Request = self.env["maintenance.request"]
         groupby = ["user_id", "owner_user_id", "kvv_area_code", "stage_id"]
         rows = Request._read_group(domain, [*groupby, *NEW_INFO_FLAGS], ["__count"])
         overdue_rows = Request._read_group(
             domain & CONDITION_BUCKETS[OVERDUE_BUCKET], groupby, ["__count"]
+        )
+        supplier_message_rows = Request._read_group(
+            domain & CONDITION_BUCKETS[SUPPLIER_MESSAGE_BUCKET], groupby, ["__count"]
         )
 
         def roles(user, owner, code):
@@ -210,25 +240,47 @@ class AreaOverviewService:
                 hit.add(found["ordered"])
             return hit
 
+        def elsewhere_area(found, user, owner, stage_id):
+            """The area whose Beställningar holds the request, or None."""
+            if "ordered" not in found or stage_id in stage_ids["returned"]:
+                return None
+            if steward_of_user.get(user.id) == steward_of_user[owner.id]:
+                return None
+            return found["ordered"]
+
+        def add(area_id, bucket, count):
+            if area_id in result:
+                result[area_id][bucket] += count
+
         size = len(groupby)
         for row in rows:
             user, owner, code, stage = row[:size]
             flags, count = row[size:-1], row[-1]
             found = roles(user, owner, code)
+            ordered_area_id = elsewhere_area(found, user, owner, stage.id)
             for area_id in active_areas(found, stage.id):
-                if area_id in result:
-                    result[area_id]["active"] += count
-            if "ordered" in found and stage.id in stage_ids["performed"]:
-                if found["ordered"] in result:
-                    result[found["ordered"]]["performed"] += count
+                add(area_id, "active", count)
+            if stage.id in stage_ids["active"]:
+                add(ordered_area_id, "ordered_active", count)
+            if stage.id in stage_ids["performed"]:
+                add(found.get("ordered"), "performed", count)
             if any(flags) and stage.id in stage_ids["new_info"]:
-                for area_id in set(found.values()):
-                    if area_id in result:
-                        result[area_id]["new_info"] += count
+                new_info_areas = {found.get("assigned")}
+                if stage.id in stage_ids["returned"]:
+                    new_info_areas.add(found.get("ordered"))
+                for area_id in new_info_areas:
+                    add(area_id, "new_info", count)
+                add(ordered_area_id, "ordered_new_info", count)
         for user, owner, code, stage, count in overdue_rows:
-            for area_id in active_areas(roles(user, owner, code), stage.id):
-                if area_id in result:
-                    result[area_id]["overdue"] += count
+            found = roles(user, owner, code)
+            for area_id in active_areas(found, stage.id):
+                add(area_id, "overdue", count)
+            ordered_area_id = elsewhere_area(found, user, owner, stage.id)
+            add(ordered_area_id, "ordered_overdue", count)
+        for user, owner, code, stage, count in supplier_message_rows:
+            found = roles(user, owner, code)
+            ordered_area_id = elsewhere_area(found, user, owner, stage.id)
+            add(ordered_area_id, "ordered_supplier_message", count)
         return result
 
     # ------------------------------------------------------------------

@@ -13,11 +13,18 @@ const LABELS = {
     performed: "Utförda",
     new_info: "Ny kundinfo",
     overdue: "Förfallna",
+    ordered_active: "Aktiva",
+    ordered_new_info: "Ny kundinfo",
+    ordered_supplier_message: "Meddelande från leverantör",
+    ordered_overdue: "Förfallna",
 };
 
 const LABEL_CLASSES = {
     new_info: "mimer-badge mimer-badge-green mb-0 py-0",
     overdue: "text-danger",
+    ordered_new_info: "mimer-badge mimer-badge-green mb-0 py-0",
+    ordered_supplier_message: "mimer-badge mimer-badge-orange mb-0 py-0 text-wrap text-start",
+    ordered_overdue: "text-danger",
 };
 
 // The numbers of each kind of box, in display order, with the method that
@@ -28,11 +35,20 @@ const DISTRICT_NUMBERS = [
     { bucket: "new_info", method: "action_open_district_requests" },
     { bucket: "overdue", method: "action_open_district_requests" },
 ];
-const AREA_NUMBERS = [
-    { bucket: "active", method: "action_open_steward_requests" },
-    { bucket: "performed", method: "action_open_steward_requests" },
-    { bucket: "new_info", method: "action_open_steward_requests" },
-    { bucket: "overdue", method: "action_open_steward_requests" },
+const stewardNumbers = (...buckets) =>
+    buckets.map((bucket) => ({ bucket, method: "action_open_steward_requests" }));
+const AREA_BLOCKS = [
+    { title: "Att göra", numbers: stewardNumbers("active", "new_info", "overdue") },
+    {
+        title: "Beställningar",
+        numbers: stewardNumbers(
+            "ordered_active",
+            "performed",
+            "ordered_new_info",
+            "ordered_supplier_message",
+            "ordered_overdue"
+        ),
+    },
 ];
 
 /**
@@ -79,11 +95,13 @@ export class AreaOverview extends Component {
         })).filter((number) => number.count);
     }
 
-    areaNumbers(area) {
-        return AREA_NUMBERS.map((number) => ({
-            ...number,
-            count: area.counts[number.bucket],
-        })).filter((number) => number.count);
+    areaBlocks(area) {
+        return AREA_BLOCKS.map((block) => ({
+            ...block,
+            numbers: block.numbers
+                .map((number) => ({ ...number, count: area.counts[number.bucket] }))
+                .filter((number) => number.count),
+        })).filter((block) => block.numbers.length);
     }
 
     areaHeading(area) {

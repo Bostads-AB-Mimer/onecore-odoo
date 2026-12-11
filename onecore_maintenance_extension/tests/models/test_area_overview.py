@@ -3,9 +3,10 @@
 The district box counts what is in the district (Väntar på handläggning at the
 district's own team, Aktiva, Ny kundinfo and Förfallna on cost_center_code at
 any team). An area box counts the area's kvartersvärd as a person: what they
-are Resurs on, and what they ordered that is returned or performed. Covered
-here: the search-only fields behind both, the numbers maintenance.kvv.area's
-get_overview serves, and the list behind every number.
+are Resurs on and the orders returned to them, and apart from that what they
+ordered that sits with someone else. Covered here: the search-only fields
+behind both boxes, the numbers maintenance.kvv.area's get_overview serves, and
+the list behind every number.
 """
 from datetime import timedelta
 
@@ -31,10 +32,20 @@ STEWARD_SUB = "keycloak-sub-steward"
 STEWARD_NAME = "Kim Testsson"
 
 DISTRICT_BUCKETS = ("active", "new_info", "overdue")
-STEWARD_BUCKETS = ("active", "performed", "new_info", "overdue")
+STEWARD_BUCKETS = (
+    "active",
+    "new_info",
+    "overdue",
+    "ordered_active",
+    "performed",
+    "ordered_new_info",
+    "ordered_supplier_message",
+    "ordered_overdue",
+)
 ID_SEARCH_FIELDS = (
     "steward_assigned_area_id",
     "steward_ordered_area_id",
+    "steward_ordered_elsewhere_area_id",
     "in_district_of_team_id",
     "ordered_by_team_id",
 )
@@ -119,6 +130,7 @@ class AreaOverviewFixture:
         kvv_area_code=None,
         due=None,
         new_info=False,
+        supplier_message=False,
     ):
         """A request ordered (created) by ``orderer``, with ``resource`` as
         Resurs, in the given stage. Due in a month unless ``due`` is given."""
@@ -146,6 +158,8 @@ class AreaOverviewFixture:
         request.due_date = self.today + timedelta(days=30) if due is None else due
         if new_info:
             request.recently_added_tenant = True
+        if supplier_message:
+            request.sudo().write({"last_supplier_message_at": "2026-10-01 08:00:00"})
         self.requests |= request
         return request
 
@@ -193,6 +207,10 @@ class AreaOverviewFixture:
             "counts"
         ]
 
+    def _expected(self, **numbers):
+        """An area box's counts: ``numbers``, and 0 for every other one."""
+        return {**dict.fromkeys(STEWARD_BUCKETS, 0), **numbers}
+
     def _mixed_requests(self):
         """District and steward requests across stages, flags and teams."""
         S, X = self.steward, self.other
@@ -220,10 +238,12 @@ class AreaOverviewFixture:
         )
         self._request(S, "stage_3", resource=S, kvv_area_code="69142")
         self._request(X, "stage_3", resource=self.district_user, kvv_area_code="69141")
-        # S's roles: ordered, overdue and not Återsänd is not S's Förfallna;
-        # Resurs on an Utförd request is not S's Utförda.
+        # S's roles: ordered, overdue and with someone else is Förfallna under
+        # Beställningar, not under Att göra; Resurs on an Utförd request is not
+        # S's Utförda.
         self._request(S, "stage_3", resource=X, due=y)
         self._request(X, "stage_5", resource=S)
+        self._request(S, "stage_3", resource=X, supplier_message=True)
         # Makulerade: overdue, flagged and Utförd, so every number would see
         # them without the archive filter.
         archived = self._request(
@@ -335,6 +355,77 @@ class TestAreaOverviewSearch(AreaOverviewFixture, TransactionCase):
             self._search([("steward_assigned_area_id", "=", self.area.id)]),
             first | second,
         )
+
+    # ------------------------------------------------------------------
+    # steward_ordered_elsewhere_area_id
+    # ------------------------------------------------------------------
+    def _ordered_elsewhere(self, area=None, operator="="):
+        return self._search(
+            [("steward_ordered_elsewhere_area_id", operator, (area or self.area).id)]
+        )
+
+    def test_order_with_someone_else_as_resource_is_elsewhere(self):
+        ordered = self._request(self.steward, "stage_3", resource=self.other)
+
+        self.assertEqual(self._ordered_elsewhere(), ordered)
+
+    def test_order_with_the_steward_as_resource_is_not_elsewhere(self):
+        self._request(self.steward, "stage_3", resource=self.steward)
+
+        self.assertFalse(self._ordered_elsewhere())
+
+    def test_order_without_resource_is_elsewhere(self):
+        ordered = self._request(self.steward, "stage_0", team=self.contractor_team)
+        self.assertFalse(ordered.user_id)
+
+        self.assertEqual(self._ordered_elsewhere(), ordered)
+
+    def test_returned_order_is_not_elsewhere(self):
+        returned = self._request(
+            self.steward, "onecore_maintenance_extension.stage_atersand"
+        )
+        self.assertFalse(returned.user_id)
+        self._returned_with_resource(self.steward, self.other)
+
+        self.assertFalse(self._ordered_elsewhere())
+
+    def test_performed_order_is_elsewhere(self):
+        ordered = self._request(self.steward, "stage_5", resource=self.other)
+
+        self.assertEqual(self._ordered_elsewhere(), ordered)
+
+    def test_resource_on_someone_elses_order_is_not_elsewhere(self):
+        self._request(self.other, "stage_3", resource=self.steward)
+
+        self.assertFalse(self._ordered_elsewhere())
+
+    def test_order_with_the_stewards_other_user_is_not_elsewhere(self):
+        second_login = create_internal_user(self.env, oauth_uid=STEWARD_SUB)
+        self._request(self.steward, "stage_3", resource=second_login)
+
+        self.assertFalse(self._ordered_elsewhere())
+
+    def test_orders_elsewhere_of_several_areas_split_on_code(self):
+        self.area_first.responsible_keycloak_id = STEWARD_SUB
+        in_second, in_first, no_code, unknown_code = [
+            self._request(
+                self.steward, "stage_3", resource=self.other, kvv_area_code=code
+            )
+            for code in ("69142", "69141", None, "69199")
+        ]
+
+        self.assertEqual(self._ordered_elsewhere(), in_second)
+        self.assertEqual(
+            self._ordered_elsewhere(self.area_first),
+            in_first | no_code | unknown_code,
+        )
+
+    def test_not_ordered_elsewhere_is_the_complement(self):
+        self._request(self.steward, "stage_3", resource=self.other)
+        own = self._request(self.steward, "stage_3", resource=self.steward)
+        not_ordered = self._request(self.other, "stage_3", resource=self.other)
+
+        self.assertEqual(self._ordered_elsewhere(operator="!="), own | not_ordered)
 
     # ------------------------------------------------------------------
     # in_district_of_team_id
@@ -576,7 +667,7 @@ class TestAreaOverviewCounts(AreaOverviewFixture, TransactionCase):
 
         self.assertEqual(
             self._steward_counts(self.area),
-            {"active": 3, "performed": 0, "new_info": 0, "overdue": 0},
+            self._expected(active=3, ordered_active=1),
         )
 
     def test_steward_performed_is_what_they_ordered(self):
@@ -586,7 +677,7 @@ class TestAreaOverviewCounts(AreaOverviewFixture, TransactionCase):
 
         self.assertEqual(
             self._steward_counts(self.area),
-            {"active": 0, "performed": 1, "new_info": 0, "overdue": 0},
+            self._expected(performed=1),
         )
 
     def test_steward_new_info_counts_each_request_once(self):
@@ -599,7 +690,9 @@ class TestAreaOverviewCounts(AreaOverviewFixture, TransactionCase):
 
         self.assertEqual(
             self._steward_counts(self.area),
-            {"active": 3, "performed": 0, "new_info": 3, "overdue": 0},
+            self._expected(
+                active=3, new_info=2, ordered_active=1, ordered_new_info=1
+            ),
         )
 
     def test_steward_overdue_is_overdue_aktiva(self):
@@ -611,7 +704,13 @@ class TestAreaOverviewCounts(AreaOverviewFixture, TransactionCase):
 
         self.assertEqual(
             self._steward_counts(self.area),
-            {"active": 2, "performed": 1, "new_info": 0, "overdue": 2},
+            self._expected(
+                active=2,
+                overdue=2,
+                performed=1,
+                ordered_active=1,
+                ordered_overdue=1,
+            ),
         )
 
     def test_returned_with_the_steward_as_resource_is_active_and_overdue(self):
@@ -619,7 +718,7 @@ class TestAreaOverviewCounts(AreaOverviewFixture, TransactionCase):
 
         self.assertEqual(
             self._steward_counts(self.area),
-            {"active": 1, "performed": 0, "new_info": 0, "overdue": 1},
+            self._expected(active=1, overdue=1),
         )
 
     def test_returned_as_resource_and_orderer_counts_once(self):
@@ -634,7 +733,102 @@ class TestAreaOverviewCounts(AreaOverviewFixture, TransactionCase):
 
         self.assertEqual(
             self._steward_counts(self.area),
-            {"active": 0, "performed": 0, "new_info": 0, "overdue": 0},
+            self._expected(),
+        )
+
+    # ------------------------------------------------------------------
+    # Area box: Beställningar
+    # ------------------------------------------------------------------
+    def test_order_with_the_steward_as_resource_counts_once(self):
+        self._request(self.steward, "stage_3", resource=self.steward)
+
+        self.assertEqual(self._steward_counts(self.area), self._expected(active=1))
+
+    def test_unassigned_order_at_kundcenter_is_an_active_order(self):
+        kundcenter = self.env.ref("onecore_maintenance_extension.7")
+        ordered = self._request(self.steward, "stage_0", team=kundcenter)
+        self.assertFalse(ordered.user_id)
+
+        self.assertEqual(
+            self._steward_counts(self.area), self._expected(ordered_active=1)
+        )
+
+    def test_order_with_a_contractor_is_an_active_order(self):
+        contractor = create_external_contractor_user(self.env)
+        self.contractor_team.member_ids = [(4, contractor.id)]
+        self._request(self.steward, "stage_3", resource=contractor)
+
+        self.assertEqual(
+            self._steward_counts(self.area), self._expected(ordered_active=1)
+        )
+
+    def test_returned_order_with_another_resource_stays_in_active(self):
+        self._returned_with_resource(self.steward, self.other)
+
+        self.assertEqual(self._steward_counts(self.area), self._expected(active=1))
+
+    def test_overdue_order_counts_as_overdue_order_only(self):
+        self._request(self.steward, "stage_4", resource=self.other, due=self.yesterday)
+
+        self.assertEqual(
+            self._steward_counts(self.area),
+            self._expected(ordered_active=1, ordered_overdue=1),
+        )
+
+    def test_performed_order_past_due_is_not_an_overdue_order(self):
+        self._request(self.steward, "stage_5", resource=self.other, due=self.yesterday)
+
+        self.assertEqual(self._steward_counts(self.area), self._expected(performed=1))
+
+    def test_active_order_with_a_supplier_message(self):
+        self._request(
+            self.steward, "stage_3", resource=self.other, supplier_message=True
+        )
+
+        self.assertEqual(
+            self._steward_counts(self.area),
+            self._expected(ordered_active=1, ordered_supplier_message=1),
+        )
+
+    def test_performed_order_with_a_supplier_message(self):
+        self._request(
+            self.steward, "stage_5", resource=self.other, supplier_message=True
+        )
+
+        self.assertEqual(
+            self._steward_counts(self.area),
+            self._expected(performed=1, ordered_supplier_message=1),
+        )
+
+    def test_closed_order_with_a_supplier_message_is_not_counted(self):
+        self._request(
+            self.steward, "stage_6", resource=self.other, supplier_message=True
+        )
+
+        self.assertEqual(self._steward_counts(self.area), self._expected())
+
+    def test_supplier_message_on_own_resource_is_not_an_order_number(self):
+        self._request(
+            self.steward, "stage_3", resource=self.steward, supplier_message=True
+        )
+
+        self.assertEqual(self._steward_counts(self.area), self._expected(active=1))
+
+    def test_order_with_another_steward_counts_in_both_boxes(self):
+        colleague = create_internal_user(
+            self.env, oauth_uid="keycloak-sub-someone-else"
+        )
+        self._request(self.steward, "stage_3", resource=colleague)
+
+        overview = self._overview(self.district_user)
+
+        self.assertEqual(
+            self._area_entry(overview, self.area)["counts"],
+            self._expected(ordered_active=1),
+        )
+        self.assertEqual(
+            self._area_entry(overview, self.area_first)["counts"],
+            self._expected(active=1),
         )
 
     # ------------------------------------------------------------------
@@ -890,7 +1084,16 @@ class TestAreaOverviewLists(AreaOverviewFixture, TransactionCase):
         )
         self.assertEqual(
             self._area_entry(overview, self.area)["counts"],
-            {"active": 4, "performed": 1, "new_info": 2, "overdue": 2},
+            self._expected(
+                active=4,
+                new_info=1,
+                overdue=2,
+                ordered_active=3,
+                performed=1,
+                ordered_new_info=1,
+                ordered_supplier_message=1,
+                ordered_overdue=1,
+            ),
         )
         self.assertGreater(total, 0)
 
@@ -959,17 +1162,26 @@ class TestAreaOverviewLists(AreaOverviewFixture, TransactionCase):
         self._request(S, returned, resource=X, kvv_area_code="69142", due=self.yesterday)
         self._request(S, returned, resource=X)
         self._request(S, "stage_5", resource=X, kvv_area_code="69141", new_info=True)
+        self._request(S, "stage_3", resource=X, kvv_area_code="69142")
+        self._request(S, "stage_3", resource=X, due=self.yesterday)
         self.env.invalidate_all()
 
         overview = self._overview(self.district_user)
 
         self.assertEqual(
             self._area_entry(overview, self.area_first)["counts"],
-            {"active": 4, "performed": 1, "new_info": 1, "overdue": 1},
+            self._expected(
+                active=4,
+                overdue=1,
+                ordered_active=1,
+                performed=1,
+                ordered_new_info=1,
+                ordered_overdue=1,
+            ),
         )
         self.assertEqual(
             self._area_entry(overview, self.area)["counts"],
-            {"active": 2, "performed": 0, "new_info": 0, "overdue": 1},
+            self._expected(active=2, overdue=1, ordered_active=1),
         )
         self._assert_every_number_matches_its_list(overview)
 
@@ -1001,11 +1213,24 @@ class TestAreaOverviewLists(AreaOverviewFixture, TransactionCase):
 
         self.assertEqual(
             self._area_entry(overview, self.area)["counts"],
-            {"active": 1, "performed": 0, "new_info": 0, "overdue": 0},
+            self._expected(active=1),
         )
         self.assertEqual(
             self._area_entry(overview, self.area_first)["counts"],
-            {"active": 0, "performed": 0, "new_info": 0, "overdue": 0},
+            self._expected(),
+        )
+        self._assert_every_number_matches_its_list(overview)
+
+    def test_returned_order_with_new_info_is_listed_under_att_gora(self):
+        returned = self._returned_with_resource(self.steward, self.other)
+        returned.recently_added_tenant = True
+        self.env.invalidate_all()
+
+        overview = self._overview(self.district_user)
+
+        self.assertEqual(
+            self._area_entry(overview, self.area)["counts"],
+            self._expected(active=1, new_info=1),
         )
         self._assert_every_number_matches_its_list(overview)
 
@@ -1052,9 +1277,9 @@ class TestAreaOverviewLists(AreaOverviewFixture, TransactionCase):
             self.env.ref(f"onecore_maintenance_extension.{xml_id}").path
             for xml_id in NEW_ACTIONS
         ]
-        self.assertEqual(len(paths), 7)
+        self.assertEqual(len(paths), 11)
         self.assertTrue(all(paths), paths)
-        self.assertEqual(len(set(paths)), 7)
+        self.assertEqual(len(set(paths)), 11)
         card_paths = {
             self.env.ref(
                 f"onecore_maintenance_extension.action_team_{block}_{bucket}{suffix}"
@@ -1081,6 +1306,26 @@ class TestAreaOverviewLists(AreaOverviewFixture, TransactionCase):
                         request_bucket=bucket
                     ).action_open_steward_requests()
 
+    def test_supplier_message_list_opens_only_as_an_order_number(self):
+        area = self.area.with_user(self.district_user)
+        action = area.with_context(
+            request_bucket="ordered_supplier_message"
+        ).action_open_steward_requests()
+        self.assertEqual(
+            action["id"],
+            self.env.ref(
+                "onecore_maintenance_extension.action_steward_ordered_supplier_message"
+            ).id,
+        )
+        for bucket in ("supplier_message", "ordered_waiting"):
+            with self.subTest(bucket=bucket):
+                with self.assertRaisesRegex(
+                    UserError, "^Okänd siffra i kvartersvärdsområdet"
+                ):
+                    area.with_context(
+                        request_bucket=bucket
+                    ).action_open_steward_requests()
+
     def test_district_list_title_and_grouping(self):
         action = self.vast.with_user(self.district_user).with_context(
             request_bucket="active"
@@ -1096,7 +1341,18 @@ class TestAreaOverviewLists(AreaOverviewFixture, TransactionCase):
         action = self.area.with_user(self.district_user).with_context(
             request_bucket="performed"
         ).action_open_steward_requests()
-        self.assertEqual(action["display_name"], f"69142 {STEWARD_NAME}: Utförda")
+        self.assertEqual(action["display_name"], f"69142 {STEWARD_NAME}: Beställda, utförda")
+        self.assertEqual(action["name"], action["display_name"])
+        context = safe_eval(action["context"], {"active_id": self.area.id})
+        self.assertEqual(context["group_by"], ["stage_id"])
+
+    def test_steward_order_list_title_and_grouping(self):
+        action = self.area.with_user(self.district_user).with_context(
+            request_bucket="ordered_active"
+        ).action_open_steward_requests()
+        self.assertEqual(
+            action["display_name"], f"69142 {STEWARD_NAME}: Beställda, aktiva"
+        )
         self.assertEqual(action["name"], action["display_name"])
         context = safe_eval(action["context"], {"active_id": self.area.id})
         self.assertEqual(context["group_by"], ["stage_id"])
@@ -1114,9 +1370,17 @@ class TestAreaOverviewLists(AreaOverviewFixture, TransactionCase):
                 "action_district_new_info": "Hela distriktet: Ny kundinfo",
                 "action_district_overdue": "Hela distriktet: Förfallna",
                 "action_steward_active": "Kvartersvärd: Aktiva",
-                "action_steward_performed": "Kvartersvärd: Utförda",
+                "action_steward_performed": "Kvartersvärd: Beställda, utförda",
                 "action_steward_new_info": "Kvartersvärd: Ny kundinfo",
                 "action_steward_overdue": "Kvartersvärd: Förfallna",
+                "action_steward_ordered_active": "Kvartersvärd: Beställda, aktiva",
+                "action_steward_ordered_new_info": (
+                    "Kvartersvärd: Beställda, ny kundinfo"
+                ),
+                "action_steward_ordered_overdue": "Kvartersvärd: Beställda, förfallna",
+                "action_steward_ordered_supplier_message": (
+                    "Kvartersvärd: Beställda, meddelande från leverantör"
+                ),
             },
         )
         card_names = {
