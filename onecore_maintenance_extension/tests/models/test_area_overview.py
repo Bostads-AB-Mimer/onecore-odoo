@@ -653,14 +653,26 @@ class TestAreaOverviewCounts(AreaOverviewFixture, TransactionCase):
         )
         self.assertEqual(
             [
-                (a["id"], a["code"], a["name"], a["responsible_name"], a["is_mine"])
+                (a["id"], a["code"], a["responsible_name"], a["is_mine"])
                 for a in district["areas"]
             ],
             [
-                (self.area.id, "69142", "Väst 2", STEWARD_NAME, True),
-                (self.area_first.id, "69141", "Väst 1", "Annan Kvartersvärd", False),
-                (self.area_vacant.id, "69143", "Väst 3", False, False),
+                (self.area.id, "69142", STEWARD_NAME, True),
+                (self.area_first.id, "69141", "Annan Kvartersvärd", False),
+                (self.area_vacant.id, "69143", False, False),
             ],
+        )
+
+    def test_area_payload_has_no_area_name(self):
+        self.assertEqual(self.area.name, "Väst 2")
+
+        overview = self._overview(self.steward)
+
+        areas = [a for district in overview for a in district["areas"]]
+        self.assertEqual([a["code"] for a in areas if "name" in a], [])
+        entry = self._area_entry(overview, self.area)
+        self.assertEqual(
+            (entry["code"], entry["responsible_name"]), ("69142", STEWARD_NAME)
         )
 
     def test_steward_in_no_district_team_sees_their_areas_district(self):

@@ -86,10 +86,6 @@ export class AreaOverview extends Component {
         })).filter((number) => number.count);
     }
 
-    areaHeading(area) {
-        return [area.code, area.name].filter(Boolean).join(" ");
-    }
-
     openNumber(resModel, resId, method, bucket) {
         return this.action.doActionButton({
             type: "object",
