@@ -226,7 +226,20 @@
                         </div>
                         <dl class="mt-3 mb-0 mimer-mark-done-replacement-stored">
                             <dt>Ny modell</dt>
-                            <dd t-esc="component.replacement_model_name" />
+                            <dd>
+                                <t t-esc="component.replacement_model_name" />
+                                <t t-if="storedNewModel(component)"> (ny)</t>
+                            </dd>
+                            <t t-if="storedNewModel(component)">
+                                <dt>Tillverkare</dt>
+                                <dd t-esc="component.replacement_manufacturer" />
+                                <dt>Pris</dt>
+                                <dd><t t-esc="kronor(component.replacement_price)" /> kr</dd>
+                                <dt>Installationspris</dt>
+                                <dd><t t-esc="kronor(component.replacement_install_price)" /> kr</dd>
+                                <dt>Garantitid</dt>
+                                <dd><t t-esc="component.replacement_warranty_months" /> mån</dd>
+                            </t>
                             <t t-if="component.replacement_serial_number">
                                 <dt>Serienummer</dt>
                                 <dd t-esc="component.replacement_serial_number" />
@@ -255,9 +268,9 @@
                         </t>
                         <t t-elif="options.status === 'error'">
                             <div class="alert alert-warning mb-2" role="alert">
-                                Modeller kan inte hämtas från OneCore just nu. Försök igen, eller
-                                fortsätt utan modell – bytet skickas då inte till OneCore förrän
-                                modellen är angiven.
+                                Modeller kan inte hämtas från OneCore just nu. Försök igen, skriv
+                                en ny modell, eller fortsätt utan modell – bytet skickas då inte
+                                till OneCore förrän modellen är angiven.
                             </div>
                             <button type="button" class="btn btn-outline-secondary mb-2"
                                 t-on-click="() => this.retryReplacementOptions(component)">
@@ -290,15 +303,80 @@
                                 </t>
                             </div>
                         </t>
-                        <div t-if="options.status === 'error' or answer.withoutModel or (options.status === 'ready' and options.searchedOnce)"
-                            class="d-grid mt-2">
-                            <button type="button" class="btn btn-lg mimer-mark-done-outcome"
+                        <t t-set="offersWithoutModel"
+                            t-value="options.status === 'error' or answer.withoutModel or (options.status === 'ready' and options.searchedOnce)" />
+                        <t t-set="offersNewModel"
+                            t-value="options.status === 'ready' or options.status === 'error' or answer.newModel" />
+                        <div t-if="offersWithoutModel or offersNewModel"
+                            class="d-grid gap-2 mt-2">
+                            <button t-if="offersNewModel" type="button"
+                                class="btn btn-lg mimer-mark-done-outcome"
+                                t-att-class="answer.newModel ? 'btn-primary' : 'btn-outline-primary'"
+                                t-att-aria-pressed="answer.newModel ? 'true' : 'false'"
+                                t-att-aria-expanded="answer.newModel ? 'true' : 'false'"
+                                t-att-aria-controls="'mimer_mark_done_new_model_' + component.id"
+                                t-on-click="() => this.writeNewModel(component)">
+                                <i t-if="answer.newModel" class="fa fa-check me-2" />
+                                Skriv ny
+                            </button>
+                            <button t-if="offersWithoutModel" type="button"
+                                class="btn btn-lg mimer-mark-done-outcome"
                                 t-att-class="answer.withoutModel ? 'btn-primary' : 'btn-outline-primary'"
                                 t-att-aria-pressed="answer.withoutModel ? 'true' : 'false'"
                                 t-on-click="() => this.continueWithoutModel(component)">
                                 <i t-if="answer.withoutModel" class="fa fa-check me-2" />
                                 Fortsätt utan modell
                             </button>
+                        </div>
+
+                        <!-- "Skriv ny": OneCore creates the model under the old component's subtype -->
+                        <div t-if="answer.newModel" class="mimer-mark-done-new-model mt-3"
+                            t-att-id="'mimer_mark_done_new_model_' + component.id">
+                            <label class="form-label" t-att-for="'mimer_mark_done_new_name_' + component.id">
+                                Modellnamn
+                            </label>
+                            <input type="text" class="form-control" autocomplete="off"
+                                maxlength="255"
+                                t-att-id="'mimer_mark_done_new_name_' + component.id"
+                                t-att-value="answer.newName or ''"
+                                t-on-input="(ev) => this.setNewModelField(component, 'newName', ev.target.value)" />
+
+                            <label class="form-label mt-3" t-att-for="'mimer_mark_done_new_manufacturer_' + component.id">
+                                Tillverkare
+                            </label>
+                            <input type="text" class="form-control" autocomplete="off"
+                                maxlength="255"
+                                t-att-id="'mimer_mark_done_new_manufacturer_' + component.id"
+                                t-att-value="answer.manufacturer or ''"
+                                t-on-input="(ev) => this.setNewModelField(component, 'manufacturer', ev.target.value)" />
+
+                            <label class="form-label mt-3" t-att-for="'mimer_mark_done_new_price_' + component.id">
+                                Pris (kr)
+                            </label>
+                            <input type="text" class="form-control" inputmode="decimal" autocomplete="off"
+                                t-att-id="'mimer_mark_done_new_price_' + component.id"
+                                t-att-value="answer.price or ''"
+                                t-on-input="(ev) => this.setNewModelField(component, 'price', ev.target.value)" />
+
+                            <label class="form-label mt-3" t-att-for="'mimer_mark_done_new_install_price_' + component.id">
+                                Installationspris (kr)
+                            </label>
+                            <input type="text" class="form-control" inputmode="decimal" autocomplete="off"
+                                t-att-id="'mimer_mark_done_new_install_price_' + component.id"
+                                t-att-value="answer.installPrice or ''"
+                                t-on-input="(ev) => this.setNewModelField(component, 'installPrice', ev.target.value)" />
+
+                            <label class="form-label mt-3" t-att-for="'mimer_mark_done_new_warranty_' + component.id">
+                                Garantitid (månader)
+                            </label>
+                            <input type="text" class="form-control" inputmode="numeric" autocomplete="off"
+                                t-att-id="'mimer_mark_done_new_warranty_' + component.id"
+                                t-att-value="answer.warrantyMonths or ''"
+                                t-on-input="(ev) => this.setNewModelField(component, 'warrantyMonths', ev.target.value)" />
+                            <div t-if="!validNewModel(answer)" class="form-text text-danger">
+                                Fyll i alla fält. Priser anges i kronor och garantitid i hela
+                                månader, 0 eller mer, högst 2 147 483 647.
+                            </div>
                         </div>
 
                         <label class="form-label mt-3" t-att-for="'mimer_mark_done_serial_' + component.id">

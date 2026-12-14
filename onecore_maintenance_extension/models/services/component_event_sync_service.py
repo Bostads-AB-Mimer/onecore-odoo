@@ -3,7 +3,9 @@
 A saved outcome only marks the row pending and triggers the sync cron, so no
 HTTP call runs in the user's transaction. The cron sends each row with one
 call, the event POST (the renewal POST for Förnyad, the replace process for
-Utbytt), and commits after each row. Core is idempotent on (sourceType,
+Utbytt), and commits after each row. A written model that core answers it
+already replaced takes a second call, a read of that component, to check the
+model's name. Core is idempotent on (sourceType,
 sourceId, componentId, eventType), so sending a row again is safe.
 """
 
@@ -24,7 +26,9 @@ _logger = logging.getLogger(__name__)
 
 # The component event each outcome is sent as, keyed by the Odoo outcome.
 # RENEWED goes to core's renewal route, which records it as REPLACED. REPLACED
-# goes to core's replace process, and only once the new model is known.
+# goes to core's replace process once the new model is known: picked by id,
+# or written by name, which core creates (or reuses when the subtype already
+# has a model of that name).
 OUTCOME_EVENT_TYPES = {
     "REPAIRED": "REPAIRED",
     "REPLACED": "REPLACED",
@@ -37,15 +41,18 @@ REPLACED = "REPLACED"
 SOURCE_TYPE = "WORK_ORDER"
 OCCURRED_AT_TZ = pytz.timezone("Europe/Stockholm")
 
-# (connect, read) seconds for the event POST, the one call per row. A row is
-# started only while the run has ROW_BUDGET left, as ir.cron._commit_progress
-# reports it: what remains of the MIN_TIME_PER_JOB (10 s) window from the
-# start of the run. With 5 s, rows start during the first half of every run.
-# The short read timeout is safe because core is idempotent: an event it
-# saved after Odoo gave up comes back as the same event on the retry. A token
-# fetch (on a 401, or when none is stored) runs on CoreApi's own, longer
-# timeout, which the budget doesn't cover; it can make one run end later, but
-# still well within limit_time_real_cron.
+# (connect, read) seconds for each call made for a row: the POST, and the rare
+# read that checks an already replaced written model. ROW_BUDGET counts only
+# the POST: the read can make one run end later, well within
+# limit_time_real_cron. A row is started only while the run has ROW_BUDGET
+# left, as ir.cron._commit_progress reports it: what remains of the
+# MIN_TIME_PER_JOB (10 s) window from the start of the run. With 5 s, rows
+# start during the first half of every run. The short read timeout is safe
+# because core is idempotent: an event it saved after Odoo gave up comes back
+# as the same event on the retry. A token fetch (on a 401, or when none is
+# stored) runs on CoreApi's own, longer timeout, which the budget doesn't
+# cover; it can make one run end later, but still well within
+# limit_time_real_cron.
 SEND_TIMEOUT = (2, 3)
 ROW_BUDGET = sum(SEND_TIMEOUT)
 # A failed row is sent again once this long has passed since its last try, so
@@ -76,7 +83,7 @@ class ComponentEventSyncService:
     def event_type(component):
         """The event type the component's outcome is sent as, or None. An
         Utbytt without the new model has nothing to send yet."""
-        if component.outcome == REPLACED and not component.replacement_model_id:
+        if component.outcome == REPLACED and not component._has_replacement_model():
             return None
         return OUTCOME_EVENT_TYPES.get(component.outcome)
 
@@ -88,7 +95,7 @@ class ComponentEventSyncService:
         a row still waiting to be sent."""
         work_order = ComponentEventSyncService._work_order(component)
         name = component._summary_name()
-        if component.outcome == REPLACED and not component.replacement_model_id:
+        if component.outcome == REPLACED and not component._has_replacement_model():
             return (
                 f"{work_order}: Ny komponent saknas för {name}. Bytet skickas till "
                 "OneCore när den nya komponentens modell är angiven."
@@ -181,7 +188,9 @@ class ComponentEventSyncService:
                 self._replacement_payload(component, payload),
                 work_order,
                 self._core_replace,
-                lambda body: _replacement_result(body, component, work_order),
+                lambda body: _replacement_result(
+                    body, component, work_order, self._component_model_name
+                ),
             )
         else:
             values, status = self._send(component, payload, work_order)
@@ -201,6 +210,13 @@ class ComponentEventSyncService:
         if self._api is None:
             self._api = core_api.CoreApi(self.env)
         return self._api
+
+    def _component_model_name(self, component_id):
+        """The model name of a component in OneCore, "" when it has none."""
+        component = self._core().fetch_component(component_id, timeout=SEND_TIMEOUT)
+        model = component.get("model") if isinstance(component, dict) else None
+        name = model.get("modelName") if isinstance(model, dict) else None
+        return name.strip() if isinstance(name, str) else ""
 
     @staticmethod
     def _payload(component, event_type, work_order):
@@ -235,20 +251,31 @@ class ComponentEventSyncService:
     def _replacement_payload(component, payload):
         """The replace process's payload from the event payload: the old
         component, the new one's model and serial number, and its
-        installation date. Core takes no note."""
+        installation date. A written model is sent by name with its
+        manufacturer, prices and warranty, and without a modelId key. Core
+        takes no note."""
         payload = {
             key: value
             for key, value in payload.items()
             if key not in ("eventType", "occurredAt", "note")
         }
         installation_date = component.replacement_installation_date
-        return {
+        replacement = {
             "componentId": component.onecore_component_id,
             **payload,
             "installationDate": installation_date.isoformat() if installation_date else None,
             "serialNumber": (component.replacement_serial_number or "").strip() or None,
-            "modelId": component.replacement_model_id,
         }
+        if component._is_new_replacement_model():
+            return {
+                **replacement,
+                "modelName": component.replacement_model_name,
+                "manufacturer": component.replacement_manufacturer,
+                "currentPrice": float(component.replacement_price),
+                "currentInstallPrice": float(component.replacement_install_price),
+                "modelWarrantyMonths": int(component.replacement_warranty_months),
+            }
+        return {**replacement, "modelId": component.replacement_model_id}
 
     def _core_create_event(self, component_id, payload):
         return self._core().create_component_event(
@@ -381,11 +408,13 @@ def _renewal_result(body):
     return _event_result({"content": content.get("event")})
 
 
-def _replacement_result(body, row, work_order):
+def _replacement_result(body, row, work_order, model_name_of):
     """The values to store from a replacement answer: the REPLACED event's
     id and the new component's id, or None when either is missing. A new
     component of another model than the row asks for (a replacement core
-    made earlier for the same ärende) is not ours: rejected."""
+    made earlier for the same ärende) is not ours: rejected. A written model
+    has no id, so an earlier replacement is compared by model name, read with
+    model_name_of(component_id); failed, and retried, when it can't be."""
     content = body.get("content") if isinstance(body, dict) else None
     if not isinstance(content, dict):
         return None
@@ -398,7 +427,11 @@ def _replacement_result(body, row, work_order):
         return None
     model_id = component.get("modelId")
     wanted = row.replacement_model_id or ""
-    if isinstance(model_id, str) and model_id.casefold() != wanted.casefold():
+    if (
+        wanted
+        and isinstance(model_id, str)
+        and model_id.casefold() != wanted.casefold()
+    ):
         return {
             "sync_state": "rejected",
             "sync_error": (
@@ -407,6 +440,29 @@ def _replacement_result(body, row, work_order):
                 "är angiven i ärendet. Kontakta en administratör."
             ),
         }
+    if not row.replacement_model_id and content.get("alreadyApplied"):
+        try:
+            applied = model_name_of(component_id)
+        except requests.RequestException:
+            applied = ""
+        if not applied:
+            return {
+                "sync_state": "failed",
+                "sync_error": (
+                    f"{work_order}: {row._summary_name()} är redan utbytt i OneCore, "
+                    f"men den nya modellen kunde inte kontrolleras. {RETRY_LATER}"
+                ),
+            }
+        wanted = row.replacement_model_name
+        if applied.casefold() != wanted.casefold():
+            return {
+                "sync_state": "rejected",
+                "sync_error": (
+                    f"{work_order}: OneCore har redan bytt {row._summary_name()} mot "
+                    f"en komponent av modellen {applied}, inte modellen {wanted} som "
+                    "är angiven i ärendet. Kontakta en administratör."
+                ),
+            }
     return {"core_event_id": event_id, "replacement_component_id": component_id}
 
 
