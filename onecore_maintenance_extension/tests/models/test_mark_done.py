@@ -2144,6 +2144,15 @@ class TestRegisterNewModel(ComponentActionsCase):
                     message,
                 )
 
+    def test_numbers_too_large_to_store_are_refused(self):
+        for key, label in (("warranty_months", "Garantitiden"), ("price", "Priset")):
+            with self.subTest(key=key):
+                request = self._request(_kyl_vals())
+
+                message = self._assert_refused(request, _new_model(**{key: 10**400}))
+
+                self.assertIn(f"{label} för Kyl (Kök)", message)
+
     def test_a_price_that_is_not_finite_is_refused(self):
         for value in (float("inf"), float("nan")):
             with self.subTest(value=value):
