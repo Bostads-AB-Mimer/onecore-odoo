@@ -642,7 +642,13 @@ class CoreApi:
 
     def fetch_kvv_areas(self, **kwargs):
         """All kvv areas: ``[{"code", "name", "costCenter": {...},
-        "responsible": {firstName, lastName, email, ...} | None}]``."""
+        "responsible": {id, firstName, lastName, email, ...} | None,
+        "responsibleKeycloakUserId"?: str | None}]``.
+
+        ``responsible`` is None when core cannot name the user. Without the
+        ``responsibleKeycloakUserId`` key (older core) the sync keeps the
+        stored id; an explicit null clears it.
+        """
         return self._get_json("/kvv-areas", **kwargs)
 
     def fetch_cost_centers(self, **kwargs):
@@ -672,9 +678,14 @@ class CoreApi:
         )
 
     def fetch_cost_center_tree(self, cost_center_id, **kwargs):
-        """Cost center tree: ``{code, name, kvvAreas: [{code, name, properties: [{code, ...}]}]}``.
+        """Cost center tree: ``{code, name, lead, deputy, leadKeycloakUserId?,
+        deputyKeycloakUserId?, kvvAreas: [{code, name, properties: [{code, ...}]}]}``.
 
         Used by the cost-center master sync for lead/deputy (distriktschef).
+        ``lead`` / ``deputy`` are Keycloak user summaries ``{id, firstName,
+        lastName, email, ...}``, or None when core cannot name the user.
+        Without a ``*KeycloakUserId`` key (older core) the sync keeps the
+        stored id; an explicit null clears it.
         """
         return self._get_json(
             f"/cost-centers/{urllib.parse.quote(str(cost_center_id), safe='')}/tree",

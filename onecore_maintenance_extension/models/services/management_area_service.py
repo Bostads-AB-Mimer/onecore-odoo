@@ -468,7 +468,9 @@ class ManagementAreaService:
         """OneCore KeycloakUserSummary -> {prefix}_name/_email/_phone.
 
         Users OneCore cannot resolve (not in a group carrying the
-        property-manager role) arrive as None and become False.
+        property-manager role, or Keycloak unreachable) arrive as None and
+        become False here; _kept_user_vals() decides when the stored values
+        are kept instead.
         """
         summary = summary or {}
         name = " ".join(
@@ -481,6 +483,37 @@ class ManagementAreaService:
             f"{prefix}_email": summary.get("email") or False,
             f"{prefix}_phone": summary.get("mobilePhone") or False,
         }
+
+    @classmethod
+    def _kept_user_vals(cls, prefix, payload, summary_key, id_key, record):
+        """{prefix}_name/_email/_phone/_keycloak_id for one user on a OneCore
+        payload, compared with the stored ``record`` (None on create).
+
+        The Keycloak id comes from ``payload[id_key]`` when core sends that
+        key (an explicit null or empty string clears it), else from the
+        summary's ``id``. When core sends neither, the stored id is kept.
+        Name, email and phone are kept while the id is unchanged and core
+        sends no summary.
+        """
+        summary = payload.get(summary_key)
+        id_field = f"{prefix}_keycloak_id"
+        stored_id = record[id_field] if record else False
+        if id_key in payload:
+            keycloak_id = payload.get(id_key) or False
+        elif summary:
+            keycloak_id = summary.get("id") or False
+        else:
+            keycloak_id = stored_id
+        if not summary and keycloak_id and keycloak_id == stored_id:
+            vals = {
+                f"{prefix}_name": record[f"{prefix}_name"],
+                f"{prefix}_email": record[f"{prefix}_email"],
+                f"{prefix}_phone": record[f"{prefix}_phone"],
+            }
+        else:
+            vals = cls._user_summary_vals(prefix, summary)
+        vals[id_field] = keycloak_id
+        return vals
 
     def sync_kvv_areas(self, api=None):
         """Refresh the maintenance.kvv.area master from GET /kvv-areas.
@@ -508,16 +541,19 @@ class ManagementAreaService:
             if not code:
                 continue
             cost_center = area.get("costCenter") or {}
+            record = existing.get(code)
             vals = {
                 "name": area.get("name") or False,
                 "cost_center_code": cost_center.get("code") or False,
                 "cost_center_name": cost_center.get("name") or False,
-                **self._user_summary_vals("responsible", area.get("responsible")),
+                **self._kept_user_vals(
+                    "responsible",
+                    area,
+                    "responsible",
+                    "responsibleKeycloakUserId",
+                    record,
+                ),
             }
-            vals["responsible_keycloak_id"] = (area.get("responsible") or {}).get(
-                "id"
-            ) or False
-            record = existing.get(code)
             if record:
                 changed = {
                     field: value
@@ -564,14 +600,16 @@ class ManagementAreaService:
             code = tree.get("code")
             if not code:
                 continue
+            record = existing.get(code)
             vals = {
                 "name": tree.get("name") or False,
-                **self._user_summary_vals("lead", tree.get("lead")),
-                **self._user_summary_vals("deputy", tree.get("deputy")),
-                "lead_keycloak_id": (tree.get("lead") or {}).get("id") or False,
-                "deputy_keycloak_id": (tree.get("deputy") or {}).get("id") or False,
+                **self._kept_user_vals(
+                    "lead", tree, "lead", "leadKeycloakUserId", record
+                ),
+                **self._kept_user_vals(
+                    "deputy", tree, "deputy", "deputyKeycloakUserId", record
+                ),
             }
-            record = existing.get(code)
             if record:
                 changed = {
                     field: value
