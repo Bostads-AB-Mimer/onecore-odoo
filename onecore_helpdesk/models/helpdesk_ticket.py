@@ -26,6 +26,8 @@ class HelpdeskTicket(models.Model):
         string="P1-larm skickat", copy=False, readonly=True
     )
     closed_reply_sent_at = fields.Datetime(copy=False, readonly=True)
+    # The mail that opened the ticket was automated
+    opened_by_automated_mail = fields.Boolean(copy=False, readonly=True)
     form_id = fields.Many2one(
         comodel_name="helpdesk.ticket.form",
         string="Formulär",
@@ -386,6 +388,10 @@ class HelpdeskTicket(models.Model):
             if sender:
                 # the gateway posts the message from this same dict
                 msg["author_id"] = sender.id
+        custom_values = dict(
+            custom_values or {},
+            opened_by_automated_mail=self.env.context.get("automated_mail", False),
+        )
         return super(
             HelpdeskTicket, self.with_context(skip_ticket_form_rules=True)
         ).message_new(msg, custom_values=custom_values)
@@ -427,9 +433,10 @@ class HelpdeskTicket(models.Model):
 
     def _send_closed_reply(self, msg):
         """At most one reply per ticket in 24 hours, which also ends a loop with
-        another autoresponder. The team's own members get none."""
+        another autoresponder. An automated mail gets none, and neither do the
+        team's own members."""
         sender = email_normalize(msg.get("email_from"))
-        if not sender:
+        if not sender or self.env.context.get("automated_mail"):
             return
         now = fields.Datetime.now()
         for ticket in self:
@@ -439,7 +446,10 @@ class HelpdeskTicket(models.Model):
             sent_at = ticket.closed_reply_sent_at
             if sent_at and now - sent_at < timedelta(hours=24):
                 continue
-            values = {"email_to": sender}
+            values = {
+                "email_to": sender,
+                "headers": repr({"Auto-Submitted": "auto-replied"}),
+            }
             # Without these the reply is sent as whoever fetched the mail
             team_address = ticket._notify_get_reply_to().get(ticket.id)
             if team_address:
@@ -451,6 +461,32 @@ class HelpdeskTicket(models.Model):
             ticket._message_log(
                 body=f"Automatiskt svar skickat till {sender}: ärendet är stängt."
             )
+
+    def message_mail_with_source(self, source_ref, **kwargs):
+        """Odoo sends the Löst mail by itself: none goes to a system, and the
+        others say that they are automatic."""
+        solved = self.env.ref(
+            "onecore_helpdesk.mail_template_ticket_solved", raise_if_not_found=False
+        )
+        if source_ref != solved:
+            return super().message_mail_with_source(source_ref, **kwargs)
+        tickets = self.filtered(
+            lambda ticket: not ticket.opened_by_automated_mail
+            and not self._is_automated_mail(
+                ticket.partner_id.email or ticket.partner_email
+            )
+        )
+        if not tickets:
+            return self.env["mail.mail"].sudo()
+        return super(
+            HelpdeskTicket, tickets.with_context(auto_generated_mail=True)
+        ).message_mail_with_source(source_ref, **kwargs)
+
+    def _notify_by_email_get_headers(self, headers=None):
+        headers = super()._notify_by_email_get_headers(headers=headers)
+        if self.env.context.get("auto_generated_mail"):
+            headers["Auto-Submitted"] = "auto-generated"
+        return headers
 
     # Odoo recomputes a question block when its container changes and keeps
     # only the answers whose keys exist in the new definition (none, when the
