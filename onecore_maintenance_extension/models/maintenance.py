@@ -549,6 +549,7 @@ class OneCoreMaintenanceRequest(
         "component_ids.write_date",
         "component_ids.outcome",
         "component_ids.replacement_model_id",
+        "component_ids.replacement_model_name",
     )
     def _compute_component_sync_pending(self):
         lines = {}
@@ -586,9 +587,10 @@ class OneCoreMaintenanceRequest(
         )
 
     def _missing_replacement_rows(self):
-        """The Utbytt rows without the new component's model, as superuser:
-        they can't be sent to OneCore until the model is set, so they count
-        in the badge "Komponent ej synkad" from the start."""
+        """The Utbytt rows without the new component's model, picked or
+        written, as superuser: they can't be sent to OneCore until the model
+        is set, so they count in the badge "Komponent ej synkad" from the
+        start."""
         Component = self.env["maintenance.request.component"].sudo()
         request_ids = self._origin.ids
         if not request_ids:
@@ -598,6 +600,7 @@ class OneCoreMaintenanceRequest(
                 ("maintenance_request_id", "in", request_ids),
                 ("outcome", "=", "REPLACED"),
                 ("replacement_model_id", "=", False),
+                ("replacement_model_name", "=", False),
             ]
         )
 
@@ -1398,6 +1401,12 @@ class OneCoreMaintenanceRequest(
                     "renewal_subtype_name": component.renewal_subtype_name or "",
                     "replacement_model_id": component.replacement_model_id or "",
                     "replacement_model_name": component.replacement_model_name or "",
+                    "replacement_manufacturer": component.replacement_manufacturer or "",
+                    "replacement_price": float(component.replacement_price),
+                    "replacement_install_price": float(component.replacement_install_price),
+                    "replacement_warranty_months": int(
+                        component.replacement_warranty_months
+                    ),
                     "replacement_serial_number": (
                         component.replacement_serial_number or ""
                     ),
@@ -1458,9 +1467,12 @@ class OneCoreMaintenanceRequest(
         :param outcomes: [{"id": component id, "outcome": key, "note": text,
             "action": name, "renewal": {"ncs_code", "subtype_id",
             "subtype_name"}, "replacement": {"model_id", "model_name",
+            "manufacturer", "price", "install_price", "warranty_months",
             "serial_number", "installation_date"}}], one per component on the
             ärende; action, renewal and replacement are optional, renewal is
-            read only for RENEWED and replacement only for REPLACED. An
+            read only for RENEWED and replacement only for REPLACED. A
+            replacement gives a model_id, or a model_name without one for a
+            new model, which needs manufacturer, prices and warranty. An
             action OneCore offers sets the outcome; one it does not offer is
             dropped. When OneCore cannot be read, the action is kept as sent.
         """
@@ -1522,7 +1534,7 @@ class OneCoreMaintenanceRequest(
             replacement = (
                 self._replacement_values(component, answer.get("replacement"))
                 if outcome == "REPLACED"
-                else (False, False, False, False)
+                else (False,) * 8
             )
             key = (
                 outcome,
@@ -1545,6 +1557,10 @@ class OneCoreMaintenanceRequest(
                 subtype_name,
                 model_id,
                 model_name,
+                manufacturer,
+                price,
+                install_price,
+                warranty_months,
                 serial_number,
                 installation_date,
             ), group in groups.items():
@@ -1559,6 +1575,10 @@ class OneCoreMaintenanceRequest(
                         "renewal_subtype_name": subtype_name,
                         "replacement_model_id": model_id,
                         "replacement_model_name": model_name,
+                        "replacement_manufacturer": manufacturer,
+                        "replacement_price": price,
+                        "replacement_install_price": install_price,
+                        "replacement_warranty_months": warranty_months,
                         "replacement_serial_number": serial_number,
                         "replacement_installation_date": installation_date,
                     }
@@ -1594,26 +1614,57 @@ class OneCoreMaintenanceRequest(
 
     @staticmethod
     def _replacement_values(component, replacement):
-        """(model_id, model_name, serial_number, installation_date) from a
-        REPLACED answer's replacement, False where not given. A replacement
-        that isn't a dict counts as none. A row whose replacement OneCore
-        already made keeps it."""
+        """(model_id, model_name, manufacturer, price, install_price,
+        warranty_months, serial_number, installation_date) from a REPLACED
+        answer's replacement, False where not given. A model id picks an
+        existing model, whose manufacturer, prices and warranty are not
+        stored. A model name without an id is a new model, which needs all
+        four. A replacement that isn't a dict counts as none. A row whose
+        replacement OneCore already made keeps it."""
         if component.outcome == "REPLACED" and component.replacement_component_id:
             return (
                 component.replacement_model_id or False,
                 component.replacement_model_name or False,
+                component.replacement_manufacturer or False,
+                component.replacement_price,
+                component.replacement_install_price,
+                component.replacement_warranty_months,
                 component.replacement_serial_number or False,
                 component.replacement_installation_date or False,
             )
         if not isinstance(replacement, dict):
-            return False, False, False, False
+            return (False,) * 8
 
         def text(key):
             value = replacement.get(key)
             return (value.strip() if isinstance(value, str) else "") or False
 
+        def number(key):
+            value = replacement.get(key)
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                return None
+            return value
+
         model_id = text("model_id")
-        model_name = text("model_name") if model_id else False
+        model_name = text("model_name")
+        manufacturer = price = install_price = warranty_months = False
+        if not model_id and model_name:
+            manufacturer = text("manufacturer")
+            price = number("price")
+            install_price = number("install_price")
+            warranty_months = number("warranty_months")
+            missing = [
+                label
+                for label, value in (
+                    ("tillverkare", manufacturer or None),
+                    ("pris", price),
+                    ("installationspris", install_price),
+                    ("garantitid", warranty_months),
+                )
+                if value is None
+            ]
+            if missing:
+                raise UserError(component._missing_model_fields_error(missing))
         installation_date = text("installation_date")
         if installation_date:
             try:
@@ -1625,10 +1676,27 @@ class OneCoreMaintenanceRequest(
                     f"Installationsdatumet för {component._summary_name()} kunde inte "
                     "läsas. Ange det som ÅÅÅÅ-MM-DD."
                 ) from None
-        error = component._replacement_error(model_id, model_name, installation_date)
+        error = component._replacement_error(
+            model_id,
+            model_name,
+            installation_date,
+            manufacturer,
+            price or 0,
+            install_price or 0,
+            warranty_months or 0,
+        )
         if error:
             raise UserError(error)
-        return model_id, model_name, text("serial_number"), installation_date
+        return (
+            model_id,
+            model_name,
+            manufacturer,
+            price,
+            install_price,
+            int(warranty_months) if warranty_months is not False else False,
+            text("serial_number"),
+            installation_date,
+        )
 
     def get_replacement_options(self, component_row_id, search_text=""):
         """Run by the Ny komponent step: the models of the old component's

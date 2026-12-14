@@ -46,6 +46,12 @@
     overflow-wrap: anywhere;
 }
 
+// The fields "Skriv ny" opens under the model choices
+.mimer-mark-done-new-model {
+    border-left: 3px solid var(--bs-primary, #0d6efd);
+    padding-left: 0.75rem;
+}
+
 // A new component OneCore already made, shown read-only
 .mimer-mark-done-replacement-stored {
     dt {

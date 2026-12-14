@@ -33,9 +33,17 @@ RENEWAL_FIELDS = ("renewal_ncs_code", "renewal_subtype_id", "renewal_subtype_nam
 REPLACEMENT_FIELDS = (
     "replacement_model_id",
     "replacement_model_name",
+    "replacement_manufacturer",
+    "replacement_price",
+    "replacement_install_price",
+    "replacement_warranty_months",
     "replacement_serial_number",
     "replacement_installation_date",
 )
+# The longest model name and manufacturer OneCore takes
+MAX_MODEL_TEXT = 255
+# The largest price or warranty taken: what the warranty's integer column holds
+MAX_MODEL_NUMBER = 2**31 - 1
 # The day a new component's installation date can't be after
 REPLACEMENT_TZ = pytz.timezone("Europe/Stockholm")
 SYNC_CRON = "onecore_maintenance_extension.ir_cron_sync_component_events"
@@ -114,9 +122,17 @@ class MaintenanceRequestComponent(models.Model):
     renewal_subtype_id = fields.Char("Nytt material, id (OneCore)")
     renewal_subtype_name = fields.Char("Nytt material")
     # Only with Utbytt: the new component. Sent to OneCore once the model is
-    # known; the new component's id is OneCore's answer.
+    # known, picked (an id) or written (a name without an id, with its
+    # manufacturer, prices and warranty); the new component's id is
+    # OneCore's answer.
     replacement_model_id = fields.Char("Ny modell, id (OneCore)")
     replacement_model_name = fields.Char("Ny modell")
+    replacement_manufacturer = fields.Char("Tillverkare, ny modell")
+    replacement_price = fields.Float("Pris, ny modell", digits=(16, 2))
+    replacement_install_price = fields.Float(
+        "Installationspris, ny modell", digits=(16, 2)
+    )
+    replacement_warranty_months = fields.Integer("Garantitid (månader), ny modell")
     replacement_serial_number = fields.Char("Nytt serienummer")
     replacement_installation_date = fields.Date("Installationsdatum, ny komponent")
     replacement_component_id = fields.Char(
@@ -148,19 +164,37 @@ class MaintenanceRequestComponent(models.Model):
                 component.replacement_model_id,
                 component.replacement_model_name,
                 component.replacement_installation_date,
+                component.replacement_manufacturer,
+                component.replacement_price,
+                component.replacement_install_price,
+                component.replacement_warranty_months,
             )
             if error:
                 raise ValidationError(error)
 
-    def _replacement_error(self, model_id, model_name, installation_date):
+    def _replacement_error(
+        self,
+        model_id,
+        model_name,
+        installation_date,
+        manufacturer=False,
+        price=0,
+        install_price=0,
+        warranty_months=0,
+    ):
         """Why a new component with these details can't be stored, or None:
-        the model id must be a UUID, a model needs its name and installation
-        date, and the date can't be after today in Sweden.
+        the model id must be a UUID, a picked model needs its name, a written
+        model (a name without an id) its manufacturer, both at most
+        MAX_MODEL_TEXT characters, a model needs its installation date, and
+        the date can't be after today in Sweden. Prices are finite and 0 or
+        more, the warranty whole months, 0 or more.
 
         :param installation_date: a date or False
+        :param warranty_months: a number; a fraction is refused
         """
         self.ensure_one()
         name = self._summary_name()
+        work_order = ComponentEventSyncService._work_order(self)
         if model_id:
             try:
                 uuid.UUID(model_id)
@@ -173,12 +207,63 @@ class MaintenanceRequestComponent(models.Model):
                 f"Installationsdatumet för {name} kan inte vara senare än i dag. Ange "
                 "dagen den nya komponenten installerades."
             )
-        if model_id and not installation_date:
+        if not model_id and model_name:
+            if not manufacturer:
+                return self._missing_model_fields_error(["tillverkare"])
+            if len(model_name) > MAX_MODEL_TEXT:
+                return (
+                    f"{work_order}: Modellnamnet för {name} får vara högst "
+                    f"{MAX_MODEL_TEXT} tecken."
+                )
+            if len(manufacturer) > MAX_MODEL_TEXT:
+                return (
+                    f"{work_order}: Tillverkaren för {name} får vara högst "
+                    f"{MAX_MODEL_TEXT} tecken."
+                )
+        # Range checks also refuse NaN, infinity and ints too big for a float
+        if not 0 <= (price or 0) <= MAX_MODEL_NUMBER:
+            return f"{work_order}: Priset för {name} anges i kronor, 0 eller högre."
+        if not 0 <= (install_price or 0) <= MAX_MODEL_NUMBER:
+            return (
+                f"{work_order}: Installationspriset för {name} anges i kronor, 0 eller "
+                "högre."
+            )
+        warranty_months = warranty_months or 0
+        if not 0 <= warranty_months <= MAX_MODEL_NUMBER or warranty_months != int(
+            warranty_months
+        ):
+            return (
+                f"{work_order}: Garantitiden för {name} anges i hela månader, 0 eller "
+                "fler."
+            )
+        if (model_id or model_name) and not installation_date:
             return (
                 f"Installationsdatum saknas för {name}. Ange dagen den nya "
                 "komponenten installerades."
             )
         return None
+
+    def _missing_model_fields_error(self, labels):
+        """The error for a written model that lacks the values labels names,
+        e.g. ['tillverkare', 'pris']."""
+        self.ensure_one()
+        return (
+            f"{ComponentEventSyncService._work_order(self)}: Uppgifter saknas för den "
+            f"nya modellen till {self._summary_name()}: {', '.join(labels)}. Fyll i "
+            "dem under Skriv ny i steget Ny komponent."
+        )
+
+    def _has_replacement_model(self):
+        """Whether the new component's model is known: picked from OneCore
+        (an id) or written in the step (a name)."""
+        self.ensure_one()
+        return bool(self.replacement_model_id or self.replacement_model_name)
+
+    def _is_new_replacement_model(self):
+        """Whether the new component's model is written in the step: a name
+        without an id, which OneCore creates."""
+        self.ensure_one()
+        return bool(not self.replacement_model_id and self.replacement_model_name)
 
     def _check_replacement_kept(self, vals):
         """Refuse vals that would take Utbytt or the new component's details
@@ -260,12 +345,22 @@ class MaintenanceRequestComponent(models.Model):
 
     def _replacement_text(self):
         """', ny modell X, serienummer Y, installerad Z, ny komponent W' with
-        the parts that are set, or ', ny komponent saknas' without a model."""
+        the parts that are set, or ', ny komponent saknas' without a model. A
+        written model shows as ', ny modell X (ny)' with its manufacturer,
+        prices and warranty."""
         self.ensure_one()
-        if not self.replacement_model_id:
+        if not self._has_replacement_model():
             return ", ny komponent saknas"
         text = ""
-        if self.replacement_model_name:
+        if self._is_new_replacement_model():
+            text = (
+                f", ny modell {self.replacement_model_name} (ny), tillverkare "
+                f"{self.replacement_manufacturer}, pris "
+                f"{self._kronor(self.replacement_price)} kr, installationspris "
+                f"{self._kronor(self.replacement_install_price)} kr, garanti "
+                f"{self.replacement_warranty_months} mån"
+            )
+        elif self.replacement_model_name:
             text = f"{text}, ny modell {self.replacement_model_name}"
         if self.replacement_serial_number:
             text = f"{text}, serienummer {self.replacement_serial_number}"
@@ -274,6 +369,15 @@ class MaintenanceRequestComponent(models.Model):
         if self.replacement_component_id:
             text = f"{text}, ny komponent {self.replacement_component_id}"
         return text
+
+    @staticmethod
+    def _kronor(value):
+        """An amount in kronor with a space between thousands and öre only
+        when there are any, e.g. '8 990' or '8 990,50'."""
+        cents = round((value or 0) * 100)
+        whole, ore = divmod(cents, 100)
+        text = f"{whole:,}".replace(",", " ")
+        return f"{text},{ore:02d}" if ore else text
 
     def _summary_name(self):
         """Name, subtype and space, e.g. 'Spis – Elspis (Kök)'."""
@@ -433,7 +537,9 @@ class MaintenanceRequestComponent(models.Model):
             changed = self.filtered(lambda c: c._outcome_changes(vals))
         old_event_types = (
             {c.id: ComponentEventSyncService.event_type(c) for c in self}
-            if "outcome" in vals or "replacement_model_id" in vals
+            if "outcome" in vals
+            or "replacement_model_id" in vals
+            or "replacement_model_name" in vals
             else None
         )
         result = super().write(vals)
@@ -445,7 +551,12 @@ class MaintenanceRequestComponent(models.Model):
     @staticmethod
     def _stripped_replacement(vals):
         """vals with the new component's texts stripped, False when blank."""
-        texts = ("replacement_model_id", "replacement_model_name", "replacement_serial_number")
+        texts = (
+            "replacement_model_id",
+            "replacement_model_name",
+            "replacement_manufacturer",
+            "replacement_serial_number",
+        )
         if not any(isinstance(vals.get(field), str) for field in texts):
             return vals
         return {

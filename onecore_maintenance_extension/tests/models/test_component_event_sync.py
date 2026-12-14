@@ -16,7 +16,7 @@ from lxml import etree
 from psycopg2.errors import SerializationFailure
 
 from odoo import Command, fields
-from odoo.exceptions import AccessError, UserError
+from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tests import tagged
 from odoo.tools import mute_logger
 
@@ -47,6 +47,17 @@ SERVICE_LOGGER = (
     "odoo.addons.onecore_maintenance_extension.models.services."
     "component_event_sync_service"
 )
+# Utbytt with a model written in the step instead of picked from OneCore
+NEW_MODEL_VALS = {
+    "outcome": "REPLACED",
+    "replacement_model_name": "Bosch SMS6",
+    "replacement_manufacturer": "Bosch",
+    "replacement_price": 8990,
+    "replacement_install_price": 1200,
+    "replacement_warranty_months": 24,
+    "replacement_serial_number": "ABC",
+    "replacement_installation_date": "2026-12-08",
+}
 # What a failed or long-pending row tells the user to do if the badge stays
 IF_IT_STAYS = "Kontakta en administratör om märket ligger kvar."
 
@@ -262,6 +273,15 @@ class ComponentEventCase(MarkDoneCase):
         )
         return self.env["maintenance.request"].browse(request.id)
 
+    def _new_model_replaced(self, **vals):
+        """An ärende whose Frys an internal user marked Utbytt with a
+        written new model (no model id), in one write."""
+        request = self._request(_link_vals())
+        request.component_ids.with_user(self.internal_user).write(
+            {**NEW_MODEL_VALS, **vals}
+        )
+        return self.env["maintenance.request"].browse(request.id)
+
     def _replace_calls(self):
         return [call for call in self.calls if call["url"] == REPLACE_URL]
 
@@ -332,21 +352,23 @@ class TestComponentEventQueue(ComponentEventCase):
         self.assertFalse(self._replace_calls())
 
     def test_replaced_without_a_model_is_not_queued(self):
-        # A model name, serial number and date are not enough: core needs
-        # the model's id
+        # A model name, serial number and date without the model's id is a
+        # new model, which needs its manufacturer: refused
         request = self._request(_link_vals())
         component = request.component_ids.with_user(self.internal_user)
         triggers_before = self._triggers()
 
-        component.write(
-            {
-                "outcome": "REPLACED",
-                "replacement_model_name": "Bosch SMS4",
-                "replacement_serial_number": "123",
-                "replacement_installation_date": "2026-12-08",
-            }
-        )
+        with self.assertRaises(ValidationError):
+            component.write(
+                {
+                    "outcome": "REPLACED",
+                    "replacement_model_name": "Bosch SMS4",
+                    "replacement_serial_number": "123",
+                    "replacement_installation_date": "2026-12-08",
+                }
+            )
 
+        self.env.invalidate_all()
         self.assertFalse(component.replacement_model_id)
         self.assertFalse(component.sync_state)
         self.assertEqual(self._triggers(), triggers_before)
@@ -1503,6 +1525,144 @@ class TestReplacementSync(ComponentEventCase):
                 self.assertIn(f"(HTTP {answer.status_code})", component.sync_error)
                 self.assertIn("skickas igen automatiskt", component.sync_error)
 
+    def test_sends_a_new_model_core_expects(self):
+        request = self._new_model_replaced()
+        component = request.component_ids
+        self.assertEqual(component.sync_state, "pending")
+
+        self._sync()
+
+        [call] = self.calls
+        self.assertEqual(call["method"], "POST")
+        self.assertEqual(call["url"], REPLACE_URL)
+        # No modelId key: core creates the model (or reuses one of that name)
+        self.assertEqual(
+            call["json"],
+            {
+                "componentId": "comp-frys",
+                "sourceType": "WORK_ORDER",
+                "sourceId": f"od-{request.id}",
+                "actor": self.internal_user.login,
+                "installationDate": "2026-12-08",
+                "serialNumber": "ABC",
+                "modelName": "Bosch SMS6",
+                "manufacturer": "Bosch",
+                "currentPrice": 8990.0,
+                "currentInstallPrice": 1200.0,
+                "modelWarrantyMonths": 24,
+            },
+        )
+        self.assertIs(type(call["json"]["currentPrice"]), float)
+        self.assertIs(type(call["json"]["currentInstallPrice"]), float)
+        self.assertIs(type(call["json"]["modelWarrantyMonths"]), int)
+        self.assertEqual(component.sync_state, "synced")
+        self.assertEqual(component.core_event_id, EVENT_ID)
+        self.assertEqual(component.replacement_component_id, NEW_COMPONENT_ID)
+        self.assertFalse(component.sync_error)
+        # Core's model id is not written back
+        self.assertFalse(component.replacement_model_id)
+
+    def test_a_new_model_already_applied_is_synced_whatever_its_model(self):
+        request = self._new_model_replaced()
+        component = request.component_ids
+        other_component = "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e"
+
+        self._sync(
+            _replacement(
+                200,
+                other_component,
+                EVENT_ID,
+                already_applied=True,
+                model_id="7d6c5b4a-3f2e-4d1c-9b0a-8f7e6d5c4b3a",
+            )
+        )
+
+        self.assertEqual(component.sync_state, "synced")
+        self.assertEqual(component.core_event_id, EVENT_ID)
+        self.assertEqual(component.replacement_component_id, other_component)
+        self.assertFalse(component.sync_error)
+
+    def test_a_new_model_core_finds_incomplete_is_rejected_and_not_resent(self):
+        request = self._new_model_replaced()
+        component = request.component_ids
+
+        self._sync(_response(400, {"error": "missing-model-fields"}))
+
+        self.assertEqual(component.sync_state, "rejected")
+        self.assertTrue(component.sync_error.startswith(f"od-{request.id}: "))
+        self.assertIn("missing-model-fields", component.sync_error)
+        self.assertFalse(component.replacement_component_id)
+
+        self._later(component)
+        self.calls.clear()
+        self._sync()
+
+        self.assertFalse(self._replace_calls())
+        self.assertEqual(component.sync_state, "rejected")
+
+    def test_a_new_model_core_failed_to_create_is_retried(self):
+        request = self._new_model_replaced()
+        component = request.component_ids
+
+        self._sync(_response(500, {"error": "model-creation-failed"}))
+
+        self.assertEqual(component.sync_state, "failed")
+        self.assertIn("(HTTP 500)", component.sync_error)
+
+        self._later(component)
+        self._sync()
+
+        self.assertEqual(len(self._replace_calls()), 2)
+        self.assertEqual(component.sync_state, "synced")
+        self.assertEqual(component.replacement_component_id, NEW_COMPONENT_ID)
+
+    def test_an_existing_model_ignores_the_new_model_keys(self):
+        request = self._request(_link_vals())
+        component = request.component_ids
+
+        self._register(
+            request,
+            [
+                {
+                    "id": component.id,
+                    "outcome": "REPLACED",
+                    "note": "",
+                    "replacement": {
+                        "model_id": MODEL_ID,
+                        "model_name": "Bosch SMS4",
+                        "manufacturer": "Bosch",
+                        "price": 8990,
+                        "install_price": 1200,
+                        "warranty_months": 24,
+                        "serial_number": "ABC",
+                        "installation_date": "2026-12-08",
+                    },
+                }
+            ],
+        )
+
+        self.assertEqual(component.replacement_model_id, MODEL_ID)
+        self.assertFalse(component.replacement_manufacturer)
+        self.assertEqual(component.replacement_price, 0)
+        self.assertEqual(component.replacement_install_price, 0)
+        self.assertEqual(component.replacement_warranty_months, 0)
+
+        self._sync()
+
+        [call] = self._replace_calls()
+        self.assertEqual(
+            call["json"],
+            {
+                "componentId": "comp-frys",
+                "sourceType": "WORK_ORDER",
+                "sourceId": f"od-{request.id}",
+                "actor": self.internal_user.login,
+                "installationDate": "2026-12-08",
+                "serialNumber": "ABC",
+                "modelId": MODEL_ID,
+            },
+        )
+
 
 @tagged("onecore")
 class TestReplacementGuard(ComponentEventCase):
@@ -1640,6 +1800,197 @@ class TestReplacementGuard(ComponentEventCase):
         self.env.invalidate_all()
         self.assertFalse(request.component_ids)
         self.assertEqual(self._triggers(), triggers_before)
+
+
+@tagged("onecore")
+class TestNewReplacementModel(ComponentEventCase):
+    """Utbytt with a model written in the step: no model id, a name, its
+    manufacturer, prices and warranty, checked however they are written."""
+
+    def _refused(self, vals):
+        """The ValidationError's message when an internal user writes vals
+        over a row marked Utbytt; the row keeps no new model and isn't
+        queued."""
+        request = self._request(_link_vals())
+        component = request.component_ids.with_user(self.internal_user)
+        component.write({"outcome": "REPLACED"})
+        triggers_before = self._triggers()
+
+        with self.assertRaises(ValidationError) as refused:
+            component.write({**NEW_MODEL_VALS, **vals})
+
+        self.env.invalidate_all()
+        self.assertFalse(component.replacement_model_name)
+        self.assertFalse(component.replacement_manufacturer)
+        self.assertFalse(component.sync_state)
+        self.assertEqual(self._triggers(), triggers_before)
+        return request, refused.exception.args[0]
+
+    def test_a_written_model_is_stored_and_shown_with_its_details(self):
+        request = self._new_model_replaced(replacement_serial_number=False)
+        component = request.component_ids
+
+        self.assertFalse(component.replacement_model_id)
+        self.assertEqual(component.replacement_manufacturer, "Bosch")
+        self.assertEqual(component.replacement_price, 8990.0)
+        self.assertEqual(component.replacement_install_price, 1200.0)
+        self.assertEqual(component.replacement_warranty_months, 24)
+        self.assertEqual(
+            component.outcome_line,
+            "Utbytt, ny modell Bosch SMS6 (ny), tillverkare Bosch, pris 8 990 kr, "
+            "installationspris 1 200 kr, garanti 24 mån, installerad 2026-12-08",
+        )
+
+    def test_prices_with_oren_and_zero_are_shown_in_kronor(self):
+        request = self._new_model_replaced(
+            replacement_serial_number=False,
+            replacement_price=8990.5,
+            replacement_install_price=0,
+            replacement_warranty_months=0,
+        )
+
+        self.assertEqual(
+            request.component_ids.outcome_line,
+            "Utbytt, ny modell Bosch SMS6 (ny), tillverkare Bosch, pris 8 990,50 kr, "
+            "installationspris 0 kr, garanti 0 mån, installerad 2026-12-08",
+        )
+        self.assertEqual(request.component_ids.sync_state, "pending")
+
+    def test_a_written_model_is_stripped(self):
+        request = self._new_model_replaced(
+            replacement_model_name=" Bosch SMS6 ", replacement_manufacturer=" Bosch "
+        )
+
+        self.assertEqual(request.component_ids.replacement_model_name, "Bosch SMS6")
+        self.assertEqual(request.component_ids.replacement_manufacturer, "Bosch")
+
+    def test_a_written_model_without_its_manufacturer_is_refused(self):
+        for manufacturer in (False, "   "):
+            with self.subTest(manufacturer=manufacturer):
+                request, message = self._refused(
+                    {"replacement_manufacturer": manufacturer}
+                )
+
+                self.assertIn(
+                    "Uppgifter saknas för den nya modellen till Frys (Kök): tillverkare.",
+                    message,
+                )
+                self.assertIn(f"od-{request.id}", message)
+
+    def test_a_written_model_without_an_installation_date_is_refused(self):
+        _request, message = self._refused({"replacement_installation_date": False})
+
+        self.assertIn(
+            "Installationsdatum saknas för Frys (Kök). Ange dagen den nya "
+            "komponenten installerades.",
+            message,
+        )
+
+    def test_a_negative_price_or_warranty_is_refused(self):
+        for field, label in (
+            ("replacement_price", "pris"),
+            ("replacement_install_price", "installationspris"),
+            ("replacement_warranty_months", "garanti"),
+        ):
+            with self.subTest(field=field):
+                _request, message = self._refused({field: -1})
+
+                self.assertIn("Frys (Kök)", message)
+                self.assertIn(label, message.lower())
+                if field == "replacement_price":
+                    self.assertNotIn("installationspris", message.lower())
+                if field == "replacement_warranty_months":
+                    self.assertIn("0 eller", message)
+                else:
+                    self.assertIn("0 eller högre", message)
+                self.assertNotIn("Uppgifter saknas", message)
+
+    def test_a_name_or_manufacturer_over_255_characters_is_refused(self):
+        for field in ("replacement_model_name", "replacement_manufacturer"):
+            with self.subTest(field=field):
+                _request, message = self._refused({field: "x" * 256})
+
+                self.assertIn("Frys (Kök)", message)
+                self.assertTrue(message.endswith("får vara högst 255 tecken."), message)
+
+    def test_255_characters_are_accepted(self):
+        request = self._new_model_replaced(
+            replacement_model_name="x" * 255, replacement_manufacturer="y" * 255
+        )
+
+        self.assertEqual(request.component_ids.replacement_manufacturer, "y" * 255)
+        self.assertEqual(request.component_ids.sync_state, "pending")
+
+    def test_a_written_model_added_to_a_replaced_row_queues_it(self):
+        request = self._request(_link_vals())
+        component = request.component_ids.with_user(self.internal_user)
+        component.write(
+            {"outcome": "REPLACED", "replacement_installation_date": "2026-12-08"}
+        )
+        self.assertFalse(component.sync_state)
+        triggers_before = self._triggers()
+
+        component.write(
+            {
+                "replacement_model_name": "Bosch SMS6",
+                "replacement_manufacturer": "Bosch",
+            }
+        )
+
+        self.assertEqual(component.sync_state, "pending")
+        self.assertEqual(self._triggers(), triggers_before + 1)
+
+    def _synced(self):
+        request = self._new_model_replaced()
+        component = request.component_ids
+        # As the sync cron stores core's answer
+        component.write(
+            {
+                "sync_state": "synced",
+                "core_event_id": EVENT_ID,
+                "replacement_component_id": NEW_COMPONENT_ID,
+            }
+        )
+        return request, component
+
+    def test_a_replaced_row_keeps_its_written_model(self):
+        for vals in (
+            {"replacement_manufacturer": "Siemens"},
+            {"replacement_price": 9990},
+            {"replacement_install_price": 1500},
+            {"replacement_warranty_months": 36},
+        ):
+            with self.subTest(vals=vals):
+                request, component = self._synced()
+
+                with self.assertRaises(UserError) as refused:
+                    component.with_user(self.internal_user).write(vals)
+
+                message = refused.exception.args[0]
+                self.assertIn(f"od-{request.id}", message)
+                self.assertIn("Frys (Kök) är redan utbytt i OneCore", message)
+                self.env.invalidate_all()
+                self.assertEqual(component.replacement_manufacturer, "Bosch")
+                self.assertEqual(component.replacement_price, 8990.0)
+                self.assertEqual(component.replacement_install_price, 1200.0)
+                self.assertEqual(component.replacement_warranty_months, 24)
+                self.assertEqual(component.sync_state, "synced")
+
+    def test_a_replaced_row_takes_its_written_model_unchanged(self):
+        _request, component = self._synced()
+
+        component.with_user(self.internal_user).write(
+            {
+                "replacement_model_name": "Bosch SMS6",
+                "replacement_manufacturer": "Bosch",
+                "replacement_price": 8990,
+                "replacement_install_price": 1200.0,
+                "replacement_warranty_months": 24,
+            }
+        )
+
+        self.assertEqual(component.replacement_component_id, NEW_COMPONENT_ID)
+        self.assertEqual(component.sync_state, "synced")
 
 
 @tagged("onecore")

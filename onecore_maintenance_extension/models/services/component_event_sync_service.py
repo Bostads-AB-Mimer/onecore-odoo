@@ -24,7 +24,9 @@ _logger = logging.getLogger(__name__)
 
 # The component event each outcome is sent as, keyed by the Odoo outcome.
 # RENEWED goes to core's renewal route, which records it as REPLACED. REPLACED
-# goes to core's replace process, and only once the new model is known.
+# goes to core's replace process once the new model is known: picked by id,
+# or written by name, which core creates (or reuses when the subtype already
+# has a model of that name).
 OUTCOME_EVENT_TYPES = {
     "REPAIRED": "REPAIRED",
     "REPLACED": "REPLACED",
@@ -76,7 +78,7 @@ class ComponentEventSyncService:
     def event_type(component):
         """The event type the component's outcome is sent as, or None. An
         Utbytt without the new model has nothing to send yet."""
-        if component.outcome == REPLACED and not component.replacement_model_id:
+        if component.outcome == REPLACED and not component._has_replacement_model():
             return None
         return OUTCOME_EVENT_TYPES.get(component.outcome)
 
@@ -88,7 +90,7 @@ class ComponentEventSyncService:
         a row still waiting to be sent."""
         work_order = ComponentEventSyncService._work_order(component)
         name = component._summary_name()
-        if component.outcome == REPLACED and not component.replacement_model_id:
+        if component.outcome == REPLACED and not component._has_replacement_model():
             return (
                 f"{work_order}: Ny komponent saknas för {name}. Bytet skickas till "
                 "OneCore när den nya komponentens modell är angiven."
@@ -235,20 +237,31 @@ class ComponentEventSyncService:
     def _replacement_payload(component, payload):
         """The replace process's payload from the event payload: the old
         component, the new one's model and serial number, and its
-        installation date. Core takes no note."""
+        installation date. A written model is sent by name with its
+        manufacturer, prices and warranty, and without a modelId key. Core
+        takes no note."""
         payload = {
             key: value
             for key, value in payload.items()
             if key not in ("eventType", "occurredAt", "note")
         }
         installation_date = component.replacement_installation_date
-        return {
+        replacement = {
             "componentId": component.onecore_component_id,
             **payload,
             "installationDate": installation_date.isoformat() if installation_date else None,
             "serialNumber": (component.replacement_serial_number or "").strip() or None,
-            "modelId": component.replacement_model_id,
         }
+        if component._is_new_replacement_model():
+            return {
+                **replacement,
+                "modelName": component.replacement_model_name,
+                "manufacturer": component.replacement_manufacturer,
+                "currentPrice": float(component.replacement_price),
+                "currentInstallPrice": float(component.replacement_install_price),
+                "modelWarrantyMonths": int(component.replacement_warranty_months),
+            }
+        return {**replacement, "modelId": component.replacement_model_id}
 
     def _core_create_event(self, component_id, payload):
         return self._core().create_component_event(
@@ -385,7 +398,8 @@ def _replacement_result(body, row, work_order):
     """The values to store from a replacement answer: the REPLACED event's
     id and the new component's id, or None when either is missing. A new
     component of another model than the row asks for (a replacement core
-    made earlier for the same ärende) is not ours: rejected."""
+    made earlier for the same ärende) is not ours: rejected. A written model
+    has no id to compare: core reuses a model of that name or creates one."""
     content = body.get("content") if isinstance(body, dict) else None
     if not isinstance(content, dict):
         return None
@@ -398,7 +412,11 @@ def _replacement_result(body, row, work_order):
         return None
     model_id = component.get("modelId")
     wanted = row.replacement_model_id or ""
-    if isinstance(model_id, str) and model_id.casefold() != wanted.casefold():
+    if (
+        wanted
+        and isinstance(model_id, str)
+        and model_id.casefold() != wanted.casefold()
+    ):
         return {
             "sync_state": "rejected",
             "sync_error": (

@@ -116,6 +116,34 @@ class TestComponentSyncPending(TransactionCase):
             "skickas till OneCore när den nya komponentens modell är angiven.",
         )
 
+    def test_an_unsent_replacement_with_a_written_model_shows_no_badge(self):
+        # Written in the step, no model id: sent to OneCore like a picked one
+        self._row(
+            "pending",
+            outcome="REPLACED",
+            replacement_model_name="Bosch SMS6",
+            replacement_manufacturer="Bosch",
+            replacement_price=8990,
+            replacement_install_price=1200,
+            replacement_warranty_months=24,
+            replacement_installation_date="2026-12-08",
+        )
+
+        self.assertFalse(self.request.component_sync_pending)
+        self.assertFalse(self.request.component_sync_message)
+
+    def test_writing_a_model_on_a_replacement_clears_the_badge(self):
+        row = self._row(
+            False, outcome="REPLACED", replacement_installation_date="2026-12-08"
+        )
+        self.assertTrue(self.request.component_sync_pending)
+
+        row.write(
+            {"replacement_model_name": "Bosch SMS6", "replacement_manufacturer": "Bosch"}
+        )
+
+        self.assertFalse(self.request.component_sync_pending)
+
     def test_a_synced_replacement_with_a_new_model_shows_no_badge(self):
         row = self._row(
             "synced",
