@@ -162,6 +162,11 @@ def _renewal(status=201, event_id=EVENT_ID):
     )
 
 
+def _component(model_name):
+    """Core's GET /components/{id}: the component with its model."""
+    return _response(200, {"content": {"model": {"modelName": model_name}}})
+
+
 class ComponentEventCase(MarkDoneCase):
     def setUp(self):
         super().setUp()
@@ -190,6 +195,8 @@ class ComponentEventCase(MarkDoneCase):
             return self._answer(self.answers, _renewal)
         if url.endswith("/processes/replace-component"):
             return self._answer(self.answers, _replacement)
+        if method == "GET" and "/components/" in url:
+            return self._answer(self.answers, lambda: _component("Bosch SMS6"))
         if not url.endswith("/events"):
             raise requests.ConnectionError(f"No fake OneCore route for {url}")
         return self._answer(self.answers, _event)
@@ -351,14 +358,14 @@ class TestComponentEventQueue(ComponentEventCase):
         self.assertEqual(self._triggers(), triggers_before + 2)
         self.assertFalse(self._replace_calls())
 
-    def test_replaced_without_a_model_is_not_queued(self):
+    def test_a_model_name_without_its_manufacturer_is_refused(self):
         # A model name, serial number and date without the model's id is a
         # new model, which needs its manufacturer: refused
         request = self._request(_link_vals())
         component = request.component_ids.with_user(self.internal_user)
         triggers_before = self._triggers()
 
-        with self.assertRaises(ValidationError):
+        with self.assertRaises(ValidationError) as error:
             component.write(
                 {
                     "outcome": "REPLACED",
@@ -367,6 +374,10 @@ class TestComponentEventQueue(ComponentEventCase):
                     "replacement_installation_date": "2026-12-08",
                 }
             )
+
+        message = str(error.exception)
+        self.assertIn("Uppgifter saknas för den nya modellen till Frys (Kök): tillverkare.", message)
+        self.assertIn(f"od-{request.id}", message)
 
         self.env.invalidate_all()
         self.assertFalse(component.replacement_model_id)
@@ -1562,25 +1573,43 @@ class TestReplacementSync(ComponentEventCase):
         # Core's model id is not written back
         self.assertFalse(component.replacement_model_id)
 
-    def test_a_new_model_already_applied_is_synced_whatever_its_model(self):
+    def _applied(self, component_answer):
+        """Send a written model that core answers it already replaced, then
+        answer the read of that component with component_answer."""
         request = self._new_model_replaced()
-        component = request.component_ids
-        other_component = "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e"
-
         self._sync(
-            _replacement(
-                200,
-                other_component,
-                EVENT_ID,
-                already_applied=True,
-                model_id="7d6c5b4a-3f2e-4d1c-9b0a-8f7e6d5c4b3a",
-            )
+            _replacement(200, self.OTHER_COMPONENT, EVENT_ID, already_applied=True),
+            component_answer,
         )
+        return request.component_ids
+
+    OTHER_COMPONENT = "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e"
+
+    def test_a_new_model_already_applied_is_synced_when_the_component_has_it(self):
+        component = self._applied(_component("BOSCH SMS6 "))
 
         self.assertEqual(component.sync_state, "synced")
         self.assertEqual(component.core_event_id, EVENT_ID)
-        self.assertEqual(component.replacement_component_id, other_component)
+        self.assertEqual(component.replacement_component_id, self.OTHER_COMPONENT)
         self.assertFalse(component.sync_error)
+        [read] = [call for call in self.calls if call["method"] == "GET"]
+        self.assertTrue(read["url"].endswith(f"/components/{self.OTHER_COMPONENT}"))
+
+    def test_a_new_model_already_applied_with_another_model_is_rejected(self):
+        component = self._applied(_component("Bosch SMS4"))
+
+        self.assertEqual(component.sync_state, "rejected")
+        self.assertIn("av modellen Bosch SMS4, inte modellen Bosch SMS6", component.sync_error)
+        self.assertFalse(component.replacement_component_id)
+
+    def test_a_new_model_already_applied_is_retried_when_it_cannot_be_checked(self):
+        for answer in (requests.ConnectionError("down"), _response(200, {"content": {}})):
+            with self.subTest(answer=answer):
+                component = self._applied(answer)
+
+                self.assertEqual(component.sync_state, "failed")
+                self.assertIn("kunde inte kontrolleras", component.sync_error)
+                self.assertFalse(component.replacement_component_id)
 
     def test_a_new_model_core_finds_incomplete_is_rejected_and_not_resent(self):
         request = self._new_model_replaced()

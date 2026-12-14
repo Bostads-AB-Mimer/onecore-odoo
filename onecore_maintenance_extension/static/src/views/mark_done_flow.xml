@@ -268,9 +268,9 @@
                         </t>
                         <t t-elif="options.status === 'error'">
                             <div class="alert alert-warning mb-2" role="alert">
-                                Modeller kan inte hämtas från OneCore just nu. Försök igen, eller
-                                fortsätt utan modell – bytet skickas då inte till OneCore förrän
-                                modellen är angiven.
+                                Modeller kan inte hämtas från OneCore just nu. Försök igen, skriv
+                                en ny modell, eller fortsätt utan modell – bytet skickas då inte
+                                till OneCore förrän modellen är angiven.
                             </div>
                             <button type="button" class="btn btn-outline-secondary mb-2"
                                 t-on-click="() => this.retryReplacementOptions(component)">
@@ -375,7 +375,7 @@
                                 t-on-input="(ev) => this.setNewModelField(component, 'warrantyMonths', ev.target.value)" />
                             <div t-if="!validNewModel(answer)" class="form-text text-danger">
                                 Fyll i alla fält. Priser anges i kronor och garantitid i hela
-                                månader, 0 eller mer.
+                                månader, 0 eller mer, högst 2 147 483 647.
                             </div>
                         </div>
 

@@ -183,7 +183,9 @@ class ComponentEventSyncService:
                 self._replacement_payload(component, payload),
                 work_order,
                 self._core_replace,
-                lambda body: _replacement_result(body, component, work_order),
+                lambda body: _replacement_result(
+                    body, component, work_order, self._component_model_name
+                ),
             )
         else:
             values, status = self._send(component, payload, work_order)
@@ -203,6 +205,13 @@ class ComponentEventSyncService:
         if self._api is None:
             self._api = core_api.CoreApi(self.env)
         return self._api
+
+    def _component_model_name(self, component_id):
+        """The model name of a component in OneCore, "" when it has none."""
+        component = self._core().fetch_component(component_id, timeout=SEND_TIMEOUT)
+        model = component.get("model") if isinstance(component, dict) else None
+        name = model.get("modelName") if isinstance(model, dict) else None
+        return name.strip() if isinstance(name, str) else ""
 
     @staticmethod
     def _payload(component, event_type, work_order):
@@ -394,12 +403,13 @@ def _renewal_result(body):
     return _event_result({"content": content.get("event")})
 
 
-def _replacement_result(body, row, work_order):
+def _replacement_result(body, row, work_order, model_name_of):
     """The values to store from a replacement answer: the REPLACED event's
     id and the new component's id, or None when either is missing. A new
     component of another model than the row asks for (a replacement core
     made earlier for the same ärende) is not ours: rejected. A written model
-    has no id to compare: core reuses a model of that name or creates one."""
+    has no id, so an earlier replacement is compared by model name, read with
+    model_name_of(component_id); failed, and retried, when it can't be."""
     content = body.get("content") if isinstance(body, dict) else None
     if not isinstance(content, dict):
         return None
@@ -425,6 +435,29 @@ def _replacement_result(body, row, work_order):
                 "är angiven i ärendet. Kontakta en administratör."
             ),
         }
+    if not row.replacement_model_id and content.get("alreadyApplied"):
+        try:
+            applied = model_name_of(component_id)
+        except requests.RequestException:
+            applied = ""
+        if not applied:
+            return {
+                "sync_state": "failed",
+                "sync_error": (
+                    f"{work_order}: {row._summary_name()} är redan utbytt i OneCore, "
+                    f"men den nya modellen kunde inte kontrolleras. {RETRY_LATER}"
+                ),
+            }
+        wanted = row.replacement_model_name
+        if applied.casefold() != wanted.casefold():
+            return {
+                "sync_state": "rejected",
+                "sync_error": (
+                    f"{work_order}: OneCore har redan bytt {row._summary_name()} mot "
+                    f"en komponent av modellen {applied}, inte modellen {wanted} som "
+                    "är angiven i ärendet. Kontakta en administratör."
+                ),
+            }
     return {"core_event_id": event_id, "replacement_component_id": component_id}
 
 

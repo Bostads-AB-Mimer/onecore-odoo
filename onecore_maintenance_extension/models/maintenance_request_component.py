@@ -220,18 +220,27 @@ class MaintenanceRequestComponent(models.Model):
                     f"{work_order}: Tillverkaren för {name} får vara högst "
                     f"{MAX_MODEL_TEXT} tecken."
                 )
-        # Range checks also refuse NaN, infinity and ints too big for a float
-        if not 0 <= (price or 0) <= MAX_MODEL_NUMBER:
+        # Comparing, not converting, also handles ints too big for a float
+        for label, value, unit in (
+            ("Priset", price, "kr"),
+            ("Installationspriset", install_price, "kr"),
+            ("Garantitiden", warranty_months, "månader"),
+        ):
+            if (value or 0) > MAX_MODEL_NUMBER:
+                return (
+                    f"{work_order}: {label} för {name} får vara högst "
+                    f"{MAX_MODEL_NUMBER} {unit}."
+                )
+        # "not >= 0" also refuses NaN
+        if not (price or 0) >= 0:
             return f"{work_order}: Priset för {name} anges i kronor, 0 eller högre."
-        if not 0 <= (install_price or 0) <= MAX_MODEL_NUMBER:
+        if not (install_price or 0) >= 0:
             return (
                 f"{work_order}: Installationspriset för {name} anges i kronor, 0 eller "
                 "högre."
             )
         warranty_months = warranty_months or 0
-        if not 0 <= warranty_months <= MAX_MODEL_NUMBER or warranty_months != int(
-            warranty_months
-        ):
+        if not warranty_months >= 0 or warranty_months != int(warranty_months):
             return (
                 f"{work_order}: Garantitiden för {name} anges i hela månader, 0 eller "
                 "fler."

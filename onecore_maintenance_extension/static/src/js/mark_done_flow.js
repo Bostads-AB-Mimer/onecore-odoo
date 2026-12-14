@@ -41,6 +41,8 @@ const NO_REPLACEMENT = {
 // The keys "Skriv ny" writes, as setNewModelField takes them
 const NEW_MODEL_KEYS = ["newName", "manufacturer", "price", "installPrice", "warrantyMonths"];
 const MODEL_TEXT_MAX = 255;
+// The largest price or warranty the server takes
+const MODEL_NUMBER_MAX = 2147483647;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const MODEL_SEARCH_MIN = 2;
 
@@ -341,7 +343,7 @@ export class MarkDoneDialog extends Component {
     /**
      * Whether "Skriv ny" has every value: a name and manufacturer of at most
      * MODEL_TEXT_MAX characters, prices of 0 kr or more and a warranty of 0 or
-     * more whole months.
+     * more whole months, none above MODEL_NUMBER_MAX.
      */
     validNewModel(answer) {
         const text = (value) =>
@@ -351,9 +353,9 @@ export class MarkDoneDialog extends Component {
         return (
             text(answer.newName) &&
             text(answer.manufacturer) &&
-            Number.isFinite(typedAmount(answer.price)) &&
-            Number.isFinite(typedAmount(answer.installPrice)) &&
-            Number.isFinite(typedMonths(answer.warrantyMonths))
+            typedAmount(answer.price) <= MODEL_NUMBER_MAX &&
+            typedAmount(answer.installPrice) <= MODEL_NUMBER_MAX &&
+            typedMonths(answer.warrantyMonths) <= MODEL_NUMBER_MAX
         );
     }
 
@@ -368,12 +370,14 @@ export class MarkDoneDialog extends Component {
 
     /** "Ny modell X (ny) · Tillverkare Y · Pris …" for a written model. */
     newModelParts(name, manufacturer, price, installPrice, warrantyMonths) {
+        // A summary can be reached before every value is filled in
+        const amount = (value) => (Number.isFinite(value) ? `${kronor(value)} kr` : "saknas");
         return [
-            `Ny modell ${name} (ny)`,
-            `Tillverkare ${manufacturer}`,
-            `Pris ${kronor(price)} kr`,
-            `Installationspris ${kronor(installPrice)} kr`,
-            `Garanti ${warrantyMonths} mån`,
+            `Ny modell ${name || "saknas"} (ny)`,
+            `Tillverkare ${manufacturer || "saknas"}`,
+            `Pris ${amount(price)}`,
+            `Installationspris ${amount(installPrice)}`,
+            Number.isFinite(warrantyMonths) ? `Garanti ${warrantyMonths} mån` : "Garanti saknas",
         ];
     }
 
@@ -415,7 +419,7 @@ export class MarkDoneDialog extends Component {
                 answer.manufacturer.trim(),
                 typedAmount(answer.price),
                 typedAmount(answer.installPrice),
-                answer.warrantyMonths.trim()
+                typedMonths(answer.warrantyMonths)
             );
         } else {
             return answer.withoutModel ? "Ny komponent saknas" : "Ny modell är inte vald";
@@ -829,11 +833,15 @@ export class MarkDoneDialog extends Component {
             component.renewal_ncs_code || "",
             component.renewal_subtype_id || "",
             component.replacement_model_id || "",
-            component.replacement_model_name || "",
-            component.replacement_manufacturer || "",
-            component.replacement_price || 0,
-            component.replacement_install_price || 0,
-            component.replacement_warranty_months || 0,
+            ...(this.storedNewModel(component)
+                ? [
+                      component.replacement_model_name,
+                      component.replacement_manufacturer || "",
+                      component.replacement_price || 0,
+                      component.replacement_install_price || 0,
+                      component.replacement_warranty_months || 0,
+                  ]
+                : []),
             component.replacement_serial_number || "",
             component.replacement_installation_date || "",
             component.replacement_component_id || "",
