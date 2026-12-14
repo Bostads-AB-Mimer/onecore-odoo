@@ -8,7 +8,7 @@ from odoo.tests import tagged
 from odoo.addons.mail.tests.common import MailCase
 
 from .test_access import EMPLOYEE, TEAM_HANDLER, create_ticket, create_user
-from .test_mail_gateway import process_mail, reply_headers, send_message_as
+from .test_mail_gateway import SENDER, process_mail, reply_headers, send_message_as
 
 
 @tagged("onecore", "post_install", "-at_install")
@@ -219,6 +219,44 @@ class TestItStatusFlow(MailCase):
 
         self.assertEqual(thread_id, ticket.id)
         self.assertEqual(ticket.stage_id, self.stage_user_replied)
+
+    def test_mail_from_a_requester_who_got_a_user_after_mailing_moves_to_user_replied(self):
+        """The first login gives the employee a new partner, so the ticket's
+        requester stays the contact their first mail created."""
+        stages = {
+            "awaiting user": self.stage_awaiting_user,
+            "solved": self.stage_solved,
+        }
+        tickets = {}
+        for key, stage in enumerate(stages):
+            ticket = self.env["helpdesk.ticket"].browse(
+                process_mail(
+                    self.env,
+                    self.team_address,
+                    "Skrivaren på plan 3",
+                    f"<before-login-{key}@test.mimer.nu>",
+                )
+            )
+            ticket.stage_id = stages[stage]
+            tickets[stage] = ticket
+        contact = tickets["solved"].partner_id
+        self.assertEqual(contact.email_normalized, "anna.andersson@mimer.nu")
+        self.assertFalse(contact.user_ids)
+        user = create_user(
+            self.env, "Anna Andersson", "anna.andersson@mimer.nu", EMPLOYEE
+        )
+        self.assertNotEqual(user.partner_id, contact)
+
+        for stage, ticket in tickets.items():
+            with self.subTest(stage=stage):
+                self.assertEqual(ticket.partner_id, contact)
+
+                thread_id = self._mail_from_requester(
+                    ticket, f"<reply-{ticket.id}@test.mimer.nu>", sender=SENDER
+                )
+
+                self.assertEqual(thread_id, ticket.id)
+                self.assertEqual(ticket.stage_id, self.stage_user_replied)
 
     def test_mail_from_someone_else_fetched_by_the_requester_keeps_the_stage(self):
         ticket = self._ticket(self.stage_awaiting_user)

@@ -298,6 +298,26 @@ class TestItMailRoundTrip(MailCase):
         self.assertEqual(notification.mapped("notification_type"), ["inbox"])
         self.assertFalse(self._mails_to(mails, "it.kollega@test.mimer.nu"))
 
+    def test_note_mention_stays_in_the_inbox_of_an_employee(self):
+        employee = self._inbox_user(
+            "Anställd B", "anstalld.b@test.mimer.nu", EMPLOYEE
+        )
+        ticket = self._ticket_from_mail(SENDER)
+
+        with self.mock_mail_gateway():
+            note = ticket.with_user(self.handler).message_post(
+                body="Kan du titta på den här?",
+                message_type="comment",
+                subtype_xmlid="mail.mt_note",
+                partner_ids=employee.partner_id.ids,
+            )
+
+        notification = note.notification_ids.filtered(
+            lambda n: n.res_partner_id == employee.partner_id
+        )
+        self.assertEqual(notification.mapped("notification_type"), ["inbox"])
+        self.assertFalse(self._mails_to(self._mails, "anstalld.b@test.mimer.nu"))
+
     # an unknown sender gets a contact
 
     def _contacts_with_email(self, address):
