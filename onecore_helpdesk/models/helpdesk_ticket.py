@@ -1,7 +1,10 @@
+from datetime import timedelta
+
 from markupsafe import Markup, escape
 
 from odoo import _, api, fields, models
 from odoo.exceptions import ValidationError
+from odoo.tools import email_normalize
 
 # The two question blocks on a ticket: (answers field, container field). The
 # form carries the questions of one errand type, the add-on form the
@@ -15,6 +18,7 @@ QUESTION_BLOCKS = (
 class HelpdeskTicket(models.Model):
     _inherit = "helpdesk.ticket"
 
+    closed_reply_sent_at = fields.Datetime(copy=False, readonly=True)
     form_id = fields.Many2one(
         comodel_name="helpdesk.ticket.form",
         string="Formulär",
@@ -325,6 +329,22 @@ class HelpdeskTicket(models.Model):
         )
         value[field_name] = ticket.web_read({field_name: {}})[0][field_name]
 
+    def _notify_get_reply_to_batch(self, defaults=None, author_ids=None):
+        """Give mass mails the team alias as Reply-To too. helpdesk_mgmt only
+        overrides ``_notify_get_reply_to``, which the composer does not call,
+        so a stage mail would be answered to the catchall."""
+        res = super()._notify_get_reply_to_batch(
+            defaults=defaults, author_ids=author_ids
+        )
+        for ticket in self.filtered("team_id"):
+            res.update(
+                ticket._notify_get_reply_to(
+                    default=(defaults or {}).get(ticket.id),
+                    author_id=(author_ids or {}).get(ticket.id),
+                )
+            )
+        return res
+
     @api.model
     def message_new(self, msg, custom_values=None):
         """Email tickets are free text: create gives them the team's default
@@ -369,6 +389,36 @@ class HelpdeskTicket(models.Model):
             else recipient
             for recipient in recipients
         ]
+
+    def message_update(self, msg, update_vals=None):
+        """A mail on a closed ticket is stored but not picked up, so the sender
+        gets an automatic reply."""
+        closed = self.filtered(lambda ticket: ticket.stage_id.closed)
+        res = super().message_update(msg, update_vals=update_vals)
+        closed._send_closed_reply(msg)
+        return res
+
+    def _send_closed_reply(self, msg):
+        """At most one reply per ticket in 24 hours, which also ends a loop with
+        another autoresponder. The team's own members get none."""
+        sender = email_normalize(msg.get("email_from"))
+        if not sender:
+            return
+        now = fields.Datetime.now()
+        for ticket in self:
+            members = ticket.sudo().team_id.user_ids
+            if sender in members.mapped("email_normalized"):
+                continue
+            sent_at = ticket.closed_reply_sent_at
+            if sent_at and now - sent_at < timedelta(hours=24):
+                continue
+            self.env.ref("onecore_helpdesk.mail_template_closed_reply").send_mail(
+                ticket.id, email_values={"email_to": sender}
+            )
+            ticket.sudo().closed_reply_sent_at = now
+            ticket._message_log(
+                body=f"Automatiskt svar skickat till {sender}: ärendet är stängt."
+            )
 
     # Odoo recomputes a question block when its container changes and keeps
     # only the answers whose keys exist in the new definition (none, when the

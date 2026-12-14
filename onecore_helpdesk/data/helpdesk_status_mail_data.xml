@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <data noupdate="1">
+        <!-- Mails the requester when the ticket becomes Löst. auto_delete is
+             off so the message is kept and an answer finds the ticket -->
+        <record id="mail_template_ticket_solved" model="mail.template">
+            <field name="name">IT-ärende: löst</field>
+            <field name="model_id" ref="helpdesk_mgmt.model_helpdesk_ticket"/>
+            <field name="subject">Ditt ärende {{ object.number }} är löst</field>
+            <field name="use_default_to" eval="False"/>
+            <field name="partner_to">{{ object.partner_id.id or '' }}</field>
+            <field name="email_to">{{ (not object.partner_id and object.partner_email) or '' }}</field>
+            <field name="auto_delete" eval="False"/>
+            <field name="body_html" type="html">
+<div>
+    <p>Ditt ärende <strong t-out="object.number or ''"/> är löst.</p>
+    <p><strong>Rubrik:</strong> <t t-out="object.name or ''"/></p>
+    <p><a t-attf-href="{{ object.get_base_url() }}{{ object.access_url }}">Visa ärendet</a></p>
+    <p>
+        Svara på det här mejlet om problemet finns kvar.
+        Annars stängs ärendet om <t t-out="object.team_id.inactive_tickets_day_limit_closing"/> dagar.
+    </p>
+</div>
+            </field>
+        </record>
+
+        <!-- Answers a mail on a closed ticket. The address is the sender of
+             that mail, set when it is sent -->
+        <record id="mail_template_closed_reply" model="mail.template">
+            <field name="name">IT-ärende: svar på mejl till stängt ärende</field>
+            <field name="model_id" ref="helpdesk_mgmt.model_helpdesk_ticket"/>
+            <field name="subject">Ärende {{ object.number }} är stängt</field>
+            <field name="use_default_to" eval="False"/>
+            <field name="auto_delete" eval="True"/>
+            <field name="body_html" type="html">
+<div>
+    <p>Ärende <strong t-out="object.number or ''"/> är stängt, så ditt svar kommer inte att behandlas.</p>
+    <p>
+        Behöver du mer hjälp?
+        <a t-attf-href="{{ object.get_base_url() }}/new/ticket">Skapa ett nytt ärende</a>.
+    </p>
+</div>
+            </field>
+        </record>
+    </data>
+</odoo>
