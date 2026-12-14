@@ -1,7 +1,10 @@
+from datetime import timedelta
+
 from markupsafe import Markup, escape
 
 from odoo import _, api, fields, models
 from odoo.exceptions import ValidationError
+from odoo.tools import email_normalize
 
 # The two question blocks on a ticket: (answers field, container field). The
 # form carries the questions of one errand type, the add-on form the
@@ -22,6 +25,7 @@ class HelpdeskTicket(models.Model):
     p1_alarm_sent = fields.Boolean(
         string="P1-larm skickat", copy=False, readonly=True
     )
+    closed_reply_sent_at = fields.Datetime(copy=False, readonly=True)
     form_id = fields.Many2one(
         comodel_name="helpdesk.ticket.form",
         string="Formulär",
@@ -351,14 +355,102 @@ class HelpdeskTicket(models.Model):
         )
         value[field_name] = ticket.web_read({field_name: {}})[0][field_name]
 
+    def _notify_get_reply_to_batch(self, defaults=None, author_ids=None):
+        """Give mass mails the team alias as Reply-To too. helpdesk_mgmt only
+        overrides ``_notify_get_reply_to``, which the composer does not call,
+        so a stage mail would be answered to the catchall."""
+        res = super()._notify_get_reply_to_batch(
+            defaults=defaults, author_ids=author_ids
+        )
+        for ticket in self.filtered("team_id"):
+            res.update(
+                ticket._notify_get_reply_to(
+                    default=(defaults or {}).get(ticket.id),
+                    author_id=(author_ids or {}).get(ticket.id),
+                )
+            )
+        return res
+
     @api.model
     def message_new(self, msg, custom_values=None):
         """Email tickets are free text: create gives them the team's default
         category, and an email can neither pick a form nor answer questions,
-        so the rules are skipped and an agent completes the ticket later."""
+        so the rules are skipped and an agent completes the ticket later.
+
+        An unknown sender gets a contact, the ticket's requester and the
+        message's author, so IT's answers have someone to go to."""
+        if not msg.get("author_id") and msg.get("email_from"):
+            sender = self._partner_find_from_emails_single(
+                [msg["email_from"]], no_create=False
+            )
+            if sender:
+                # the gateway posts the message from this same dict
+                msg["author_id"] = sender.id
         return super(
             HelpdeskTicket, self.with_context(skip_ticket_form_rules=True)
         ).message_new(msg, custom_values=custom_values)
+
+    def _notify_get_recipients(self, message, msg_vals=False, **kwargs):
+        """Everyone outside IT (no Helpdesk group) gets a ticket's messages by
+        email, also users notified in Odoo's inbox: they don't watch it.
+        Internal messages (notes, tracking) keep each user's setting."""
+        recipients = super()._notify_get_recipients(
+            message, msg_vals=msg_vals, **kwargs
+        )
+        subtype_id = (
+            msg_vals["subtype_id"]
+            if msg_vals and "subtype_id" in msg_vals
+            else message.sudo().subtype_id.id
+        )
+        if self.env["mail.message.subtype"].sudo().browse(subtype_id).internal:
+            return recipients
+        helpdesk_group_id = self.env["ir.model.data"]._xmlid_to_res_id(
+            "helpdesk_mgmt.group_helpdesk_user_own"
+        )
+        return [
+            dict(recipient, notif="email")
+            if recipient["notif"] == "inbox"
+            and recipient["email_normalized"]
+            and helpdesk_group_id not in recipient["groups"]
+            else recipient
+            for recipient in recipients
+        ]
+
+    @api.private
+    def message_update(self, msg, update_vals=None):
+        """A mail on a closed ticket is stored but not picked up, so the sender
+        gets an automatic reply."""
+        closed = self.filtered(lambda ticket: ticket.stage_id.closed)
+        res = super().message_update(msg, update_vals=update_vals)
+        closed._send_closed_reply(msg)
+        return res
+
+    def _send_closed_reply(self, msg):
+        """At most one reply per ticket in 24 hours, which also ends a loop with
+        another autoresponder. The team's own members get none."""
+        sender = email_normalize(msg.get("email_from"))
+        if not sender:
+            return
+        now = fields.Datetime.now()
+        for ticket in self:
+            members = ticket.sudo().team_id.user_ids
+            if sender in members.mapped("email_normalized"):
+                continue
+            sent_at = ticket.closed_reply_sent_at
+            if sent_at and now - sent_at < timedelta(hours=24):
+                continue
+            values = {"email_to": sender}
+            # Without these the reply is sent as whoever fetched the mail
+            team_address = ticket._notify_get_reply_to().get(ticket.id)
+            if team_address:
+                values.update(email_from=team_address, reply_to=team_address)
+            self.env.ref("onecore_helpdesk.mail_template_closed_reply").send_mail(
+                ticket.id, email_values=values
+            )
+            ticket.sudo().closed_reply_sent_at = now
+            ticket._message_log(
+                body=f"Automatiskt svar skickat till {sender}: ärendet är stängt."
+            )
 
     # Odoo recomputes a question block when its container changes and keeps
     # only the answers whose keys exist in the new definition (none, when the

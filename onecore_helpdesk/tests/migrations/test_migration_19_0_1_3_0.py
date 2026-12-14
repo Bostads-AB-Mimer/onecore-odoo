@@ -1,4 +1,4 @@
-"""Tests for migrations/19.0.1.2.0/post-migration.py.
+"""Tests for migrations/19.0.1.3.0/post-migration.py.
 
 The P1 alarm's template and rule are noupdate data, so an upgrade alone leaves
 a database that already has them on their first release.
@@ -20,12 +20,12 @@ RELEASED_PARTNER_TO = (
 
 
 def _load_migration():
-    """Load migrations/19.0.1.2.0/post-migration.py by file path: migration
+    """Load migrations/19.0.1.3.0/post-migration.py by file path: migration
     directories are not valid package names."""
     module_root = os.path.dirname(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     )
-    path = os.path.join(module_root, "migrations", "19.0.1.2.0", "post-migration.py")
+    path = os.path.join(module_root, "migrations", "19.0.1.3.0", "post-migration.py")
     spec = importlib.util.spec_from_file_location("p1_alarm", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

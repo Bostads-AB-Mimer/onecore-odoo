@@ -197,6 +197,13 @@ class TestItTeamConfig(TransactionCase):
         self.assertFalse(self.team.close_inactive_mail_template_id)
         self.assertEqual(self.team.closing_ticket_stage, self.stage_closed)
 
+    def test_only_solved_mails_the_requester(self):
+        template = self.env.ref("onecore_helpdesk.mail_template_ticket_solved")
+
+        self.assertEqual(self.stage_solved.mail_template_id, template)
+        other_stages = self.team._get_applicable_stages() - self.stage_solved
+        self.assertEqual(other_stages.filtered("mail_template_id").mapped("name"), [])
+
     def test_p1_mails_the_team_members_once(self):
         requester = self.env["res.partner"].create(
             {"name": "Anna Andersson", "email": "anna.andersson@mimer.nu"}

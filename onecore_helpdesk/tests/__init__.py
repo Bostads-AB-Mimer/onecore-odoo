@@ -6,4 +6,4 @@ from . import test_portal_forms
 from . import test_status_flow
 from . import test_ticket_forms
 from . import test_mail_extension_on_tickets
-from .migrations import test_migration_19_0_1_2_0
+from .migrations import test_migration_19_0_1_3_0
