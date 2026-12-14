@@ -229,7 +229,7 @@ class MaintenanceRequestComponent(models.Model):
             if (value or 0) > MAX_MODEL_NUMBER:
                 return (
                     f"{work_order}: {label} för {name} får vara högst "
-                    f"{MAX_MODEL_NUMBER} {unit}."
+                    f"{self._kronor(MAX_MODEL_NUMBER)} {unit}."
                 )
         # "not >= 0" also refuses NaN
         if not (price or 0) >= 0:

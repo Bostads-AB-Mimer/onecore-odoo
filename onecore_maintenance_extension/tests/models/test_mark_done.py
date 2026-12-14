@@ -2152,7 +2152,7 @@ class TestRegisterNewModel(ComponentActionsCase):
                 message = self._assert_refused(request, _new_model(**{key: 10**400}))
 
                 self.assertIn(f"{label} för Kyl (Kök)", message)
-                self.assertIn("får vara högst 2147483647", message)
+                self.assertIn("får vara högst 2 147 483 647", message)
 
     def test_a_price_that_is_not_finite_is_refused(self):
         for value in (float("inf"), float("nan")):

@@ -3,7 +3,9 @@
 A saved outcome only marks the row pending and triggers the sync cron, so no
 HTTP call runs in the user's transaction. The cron sends each row with one
 call, the event POST (the renewal POST for Förnyad, the replace process for
-Utbytt), and commits after each row. Core is idempotent on (sourceType,
+Utbytt), and commits after each row. A written model that core answers it
+already replaced takes a second call, a read of that component, to check the
+model's name. Core is idempotent on (sourceType,
 sourceId, componentId, eventType), so sending a row again is safe.
 """
 
@@ -39,15 +41,18 @@ REPLACED = "REPLACED"
 SOURCE_TYPE = "WORK_ORDER"
 OCCURRED_AT_TZ = pytz.timezone("Europe/Stockholm")
 
-# (connect, read) seconds for the event POST, the one call per row. A row is
-# started only while the run has ROW_BUDGET left, as ir.cron._commit_progress
-# reports it: what remains of the MIN_TIME_PER_JOB (10 s) window from the
-# start of the run. With 5 s, rows start during the first half of every run.
-# The short read timeout is safe because core is idempotent: an event it
-# saved after Odoo gave up comes back as the same event on the retry. A token
-# fetch (on a 401, or when none is stored) runs on CoreApi's own, longer
-# timeout, which the budget doesn't cover; it can make one run end later, but
-# still well within limit_time_real_cron.
+# (connect, read) seconds for each call made for a row: the POST, and the rare
+# read that checks an already replaced written model. ROW_BUDGET counts only
+# the POST: the read can make one run end later, well within
+# limit_time_real_cron. A row is started only while the run has ROW_BUDGET
+# left, as ir.cron._commit_progress reports it: what remains of the
+# MIN_TIME_PER_JOB (10 s) window from the start of the run. With 5 s, rows
+# start during the first half of every run. The short read timeout is safe
+# because core is idempotent: an event it saved after Odoo gave up comes back
+# as the same event on the retry. A token fetch (on a 401, or when none is
+# stored) runs on CoreApi's own, longer timeout, which the budget doesn't
+# cover; it can make one run end later, but still well within
+# limit_time_real_cron.
 SEND_TIMEOUT = (2, 3)
 ROW_BUDGET = sum(SEND_TIMEOUT)
 # A failed row is sent again once this long has passed since its last try, so

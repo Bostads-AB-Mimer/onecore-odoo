@@ -1572,6 +1572,8 @@ class TestReplacementSync(ComponentEventCase):
         self.assertFalse(component.sync_error)
         # Core's model id is not written back
         self.assertFalse(component.replacement_model_id)
+        # A new replacement is not read back
+        self.assertFalse([call for call in self.calls if call["method"] == "GET"])
 
     def _applied(self, component_answer):
         """Send a written model that core answers it already replaced, then
