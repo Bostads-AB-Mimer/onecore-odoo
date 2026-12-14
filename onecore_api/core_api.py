@@ -646,8 +646,9 @@ class CoreApi:
         "responsibleKeycloakUserId"?: str | None}]``.
 
         ``responsible`` is None when core cannot name the user. Without the
-        ``responsibleKeycloakUserId`` key (older core) the sync keeps the
-        stored id; an explicit null clears it. A core that sends the key
+        ``responsibleKeycloakUserId`` key (older core) the sync takes the id
+        from ``responsible``, and keeps the stored id when that is None too;
+        an explicit null clears it. A core that sends the key
         sends it in every response: the assigned id when Keycloak cannot be
         reached, and null only when nobody is assigned or Keycloak answered
         that the user lacks the role.
@@ -687,8 +688,9 @@ class CoreApi:
         Used by the cost-center master sync for lead/deputy (distriktschef).
         ``lead`` / ``deputy`` are Keycloak user summaries ``{id, firstName,
         lastName, email, ...}``, or None when core cannot name the user.
-        Without a ``*KeycloakUserId`` key (older core) the sync keeps the
-        stored id; an explicit null clears it. A core that sends the keys
+        Without a ``*KeycloakUserId`` key (older core) the sync takes the id
+        from the summary, and keeps the stored id when that is None too; an
+        explicit null clears it. A core that sends the keys
         sends them in every response: the assigned id when Keycloak cannot be
         reached, and null only when nobody is assigned or Keycloak answered
         that the user lacks the role.
