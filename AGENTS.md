@@ -12,7 +12,7 @@ Odoo 19 addons that Bostads AB Mimer uses for ärenden (maintenance requests). O
 | `onecore_web_extension` | Frontend patches and dialogs (form, kanban, statusbar). |
 | `onecore_ui` | The `mobile` view type used on phones. |
 | `onecore_auth` | Keycloak login: creates or re-links users at first login. Not `auto_install`. |
-| `onecore_helpdesk` | IT tickets (`helpdesk.ticket`), separate from ärenden: the IT team, stages, categories, ticket forms, the portal intake and the portal pages. Employees reach their tickets through the "Helpdesk" app (`/my/tickets`); handlers work in "Helpdesk admin". Not `auto_install`. |
+| `onecore_helpdesk` | IT tickets (`helpdesk.ticket`), separate from ärenden: the IT team, stages, categories, ticket forms, the portal intake and the portal pages. Employees reach their tickets through the "Helpdesk" app (`/my/tickets`); handlers work in "Helpdesk admin". OCA's priority keys 3–0 are shown as P1–P4 (3 = "P1 (akut)"). A P1 ticket mails the members of its team once per ticket, as soon as it has a team (`p1_alarm_sent`). Not `auto_install`. |
 | `helpdesk_mgmt`, `helpdesk_ticket_partner_response`, `helpdesk_ticket_close_inactive`, `helpdesk_type` | Vendored unchanged from OCA (commit in the README). Changes go in `onecore_helpdesk`, never in these folders. |
 | `onecore_api/` | Plain Python package with `CoreApi`, the HTTP client for core. Not an addon. |
 

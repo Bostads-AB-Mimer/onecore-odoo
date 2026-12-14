@@ -1,7 +1,7 @@
 {
     "author": "Bostads-AB-Mimer",
     "name": "ONECore Helpdesk",
-    "version": "19.0.1.2.0",
+    "version": "19.0.1.3.0",
     "sequence": 100,
     "category": "ONECore",
     "summary": "IT tickets on top of OCA helpdesk_mgmt",
@@ -24,6 +24,7 @@
         "views/portal_templates.xml",
         "views/portal_my_tickets_templates.xml",
         "views/helpdesk_menus.xml",
+        "data/helpdesk_priority_data.xml",
         "data/helpdesk_status_mail_data.xml",
         "data/helpdesk_it_team_data.xml",
         "data/helpdesk_it_form_data.xml",
