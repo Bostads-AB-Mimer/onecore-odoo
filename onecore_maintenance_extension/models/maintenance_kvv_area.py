@@ -1,7 +1,7 @@
 from odoo import api, fields, models
 from odoo.exceptions import UserError
 
-from .request_buckets import BUCKET_LABELS, STEWARD_LIST_BUCKETS
+from .request_buckets import STEWARD_LIST_BUCKETS, STEWARD_LIST_LABELS
 from .services.area_overview_service import AreaOverviewService
 
 
@@ -70,6 +70,6 @@ class OnecoreMaintenanceKvvArea(models.Model):
             f"onecore_maintenance_extension.action_steward_{bucket}"
         )
         heading = " ".join(part for part in (self.code, self.responsible_name) if part)
-        title = f"{heading}: {BUCKET_LABELS[bucket]}"
+        title = f"{heading}: {STEWARD_LIST_LABELS[bucket]}"
         action.update(name=title, display_name=title)
         return action
