@@ -481,6 +481,8 @@ class TestItStatusFlow(MailCase):
 
         self.assertEqual(self._addresses(replies), [REQUESTER_ADDRESS])
         self.assertFalse(replies.recipient_ids)
+        for address in (replies.email_from, replies.reply_to):
+            self.assertEqual(email_normalize(address), "it-status-test@test.mimer.nu")
         self.assertIn(f"{ticket.get_base_url()}/new/ticket", replies.body_html)
         self.assertEqual(self.env["helpdesk.ticket"].search_count([]), tickets_before)
         self.assertEqual(ticket.stage_id, self.stage_closed)

@@ -412,8 +412,13 @@ class HelpdeskTicket(models.Model):
             sent_at = ticket.closed_reply_sent_at
             if sent_at and now - sent_at < timedelta(hours=24):
                 continue
+            values = {"email_to": sender}
+            # Without these the reply is sent as whoever fetched the mail
+            team_address = ticket._notify_get_reply_to().get(ticket.id)
+            if team_address:
+                values.update(email_from=team_address, reply_to=team_address)
             self.env.ref("onecore_helpdesk.mail_template_closed_reply").send_mail(
-                ticket.id, email_values={"email_to": sender}
+                ticket.id, email_values=values
             )
             ticket.sudo().closed_reply_sent_at = now
             ticket._message_log(
