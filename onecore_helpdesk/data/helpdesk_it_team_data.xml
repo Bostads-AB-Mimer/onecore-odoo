@@ -75,10 +75,17 @@
             <field name="name">Beställning IT i fastigheter</field>
         </record>
 
+        <!-- Channels -->
+        <record id="channel_navet" model="helpdesk.ticket.channel">
+            <field name="name">Navet</field>
+            <field name="company_id" eval="False"/>
+        </record>
+
         <!-- Team: a reply on Väntar på användare or Löst moves the ticket to
              Återkopplad, and Löst closes silently after 2 inactive days -->
         <record id="team_it" model="helpdesk.ticket.team">
             <field name="name">IT</field>
+            <field name="alias_name">it-helpdesk</field>
             <field name="category_ids" eval="[(6, 0, [
                 ref('category_it_fault'),
                 ref('category_equipment_order'),

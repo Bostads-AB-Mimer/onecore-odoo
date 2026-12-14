@@ -27,6 +27,7 @@
         "data/helpdesk_priority_data.xml",
         "data/helpdesk_status_mail_data.xml",
         "data/helpdesk_it_team_data.xml",
+        "data/helpdesk_mail_alias_data.xml",
         "data/helpdesk_it_form_data.xml",
         "data/helpdesk_p1_alarm_data.xml",
     ],

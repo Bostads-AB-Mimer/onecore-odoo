@@ -1,4 +1,13 @@
+import re
+
 from odoo import api, models
+from odoo.tools import email_normalize
+
+# The part before the @ of an address that only a system sends from
+SYSTEM_SENDER = re.compile(
+    r"no[-_.]?reply|do[-_.]?not[-_.]?reply|^(mailer-daemon|postmaster)$"
+)
+AUTOMATED_PRECEDENCE = ("bulk", "junk", "list", "auto_reply")
 
 
 class MailThread(models.AbstractModel):
@@ -12,3 +21,42 @@ class MailThread(models.AbstractModel):
         not have the partner that is the ticket's requester."""
         routes = [(*route[:3], False, *route[4:]) for route in routes or []]
         return super().change_ticket_status_via_mail(routes, message_dict)
+
+    @api.model
+    def _is_automated_mail(self, address, message=None):
+        """Whether no person wrote a mail from ``address``, judged also on the
+        headers of the incoming ``message``. Odoo must not answer such a mail
+        by itself: the two could go on answering each other."""
+        local_part = (email_normalize(address) or "").partition("@")[0]
+        if SYSTEM_SENDER.search(local_part):
+            return True
+        if message is None:
+            return False
+        auto_submitted = str(message.get("Auto-Submitted") or "no")
+        precedence = str(message.get("Precedence") or "")
+        return (
+            auto_submitted.split(";")[0].strip().lower() != "no"
+            or precedence.strip().lower() in AUTOMATED_PRECEDENCE
+            or any(
+                message.get(header) is not None
+                for header in ("List-Id", "X-Autoreply", "X-Autorespond")
+            )
+        )
+
+    def _skip_ticket_stage_update_from_autoreply(self, message, message_dict, routes):
+        """An automated mail, such as an out-of-office reply to the Löst mail,
+        leaves the ticket's stage alone."""
+        return self.env.context.get(
+            "automated_mail"
+        ) or super()._skip_ticket_stage_update_from_autoreply(
+            message, message_dict, routes
+        )
+
+    @api.model
+    def _message_route_process(self, message, message_dict, routes):
+        """Tell the ticket whether the incoming mail is automated: only here are
+        its headers at hand."""
+        automated = self._is_automated_mail(message_dict.get("email_from"), message)
+        return super(
+            MailThread, self.with_context(automated_mail=automated)
+        )._message_route_process(message, message_dict, routes)

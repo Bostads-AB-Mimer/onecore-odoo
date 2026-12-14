@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Mail addresses of the IT team besides its own alias: each gives its
+         tickets a category or a channel of their own -->
+    <data noupdate="1">
+        <record id="mail_alias_property_it" model="mail.alias">
+            <field name="alias_name">fastighetsit-helpdesk</field>
+            <field name="alias_model_id" ref="helpdesk_mgmt.model_helpdesk_ticket"/>
+            <field name="alias_incoming_local" eval="True"/>
+            <field name="alias_defaults" eval="str({
+                'team_id': ref('team_it'),
+                'category_id': ref('category_property_it_order'),
+            })"/>
+        </record>
+        <record id="mail_alias_navet" model="mail.alias">
+            <field name="alias_name">navet.topdesk</field>
+            <field name="alias_model_id" ref="helpdesk_mgmt.model_helpdesk_ticket"/>
+            <field name="alias_incoming_local" eval="True"/>
+            <field name="alias_defaults" eval="str({
+                'team_id': ref('team_it'),
+                'channel_id': ref('channel_navet'),
+            })"/>
+        </record>
+    </data>
+</odoo>

@@ -1,3 +1,4 @@
+from ast import literal_eval
 from datetime import timedelta
 
 from odoo import fields
@@ -74,7 +75,7 @@ class TestItStatusFlow(MailCase):
         self.env["helpdesk.ticket.team"].close_team_inactive_tickets()
 
     def _mail_from_requester(
-        self, ticket, msg_id, gateway_env=None, sender=REQUESTER_SENDER
+        self, ticket, msg_id, gateway_env=None, sender=REQUESTER_SENDER, extra=""
     ):
         """A mail that answers the ticket's first message, by default from the
         requester, an employee with an Odoo user."""
@@ -86,7 +87,7 @@ class TestItStatusFlow(MailCase):
             msg_id,
             sender=sender,
             body="Den fungerar fortfarande inte.",
-            extra=reply_headers(first_message.message_id),
+            extra=reply_headers(first_message.message_id) + extra,
         )
 
     def _contact(self):
@@ -103,18 +104,159 @@ class TestItStatusFlow(MailCase):
             self.flush_tracking()
         return self._mails
 
-    def _mail_closed_ticket(self, ticket, msg_id, sender=REQUESTER_SENDER):
+    def _mail_closed_ticket(self, ticket, msg_id, sender=REQUESTER_SENDER, extra=""):
         """Mail the closed ticket and return the automatic replies it queued."""
         template = self.env.ref("onecore_helpdesk.mail_template_closed_reply")
         subject = template._render_field("subject", ticket.ids)[ticket.id]
         self.flush_tracking()
         with self.mock_mail_gateway():
-            self._mail_from_requester(ticket, msg_id, sender=sender)
+            self._mail_from_requester(ticket, msg_id, sender=sender, extra=extra)
             self.flush_tracking()
         return self._new_mails.filtered(lambda mail: mail.subject == subject)
 
     def _addresses(self, mails):
         return [email_normalize(mail.email_to) for mail in mails]
+
+    def _ticket_opened_by_mail(self, msg_id, sender=SENDER, extra=""):
+        ticket_id = process_mail(
+            self.env,
+            self.team_address,
+            "Larm: en client secret går ut",
+            msg_id,
+            sender=sender,
+            extra=extra,
+        )
+        return self.env["helpdesk.ticket"].browse(ticket_id)
+
+    def _headers(self, mail):
+        return literal_eval(mail.headers or "{}")
+
+    # Odoo's own mails never answer a system, which would answer back
+
+    def test_automated_mail_on_closed_is_stored_and_gets_no_reply(self):
+        cases = (
+            ("auto-submitted", REQUESTER_SENDER, "Auto-Submitted: auto-replied\n"),
+            ("bulk", REQUESTER_SENDER, "Precedence: bulk\n"),
+            ("junk", REQUESTER_SENDER, "Precedence: Junk\n"),
+            ("list", REQUESTER_SENDER, "Precedence: list\n"),
+            ("list-id", REQUESTER_SENDER, "List-Id: <drift.example.com>\n"),
+            ("precedence-auto-reply", REQUESTER_SENDER, "Precedence: auto_reply\n"),
+            ("x-autoreply", REQUESTER_SENDER, "X-Autoreply: yes\n"),
+            ("x-autorespond", REQUESTER_SENDER, "X-Autorespond: away\n"),
+            ("noreply", "noreply@example.com", ""),
+            ("no-reply", "Portal <portal-no-reply@example.com>", ""),
+            ("do-not-reply", "do_not_reply@example.com", ""),
+            ("postmaster", "postmaster@example.com", ""),
+        )
+        for name, sender, extra in cases:
+            with self.subTest(name):
+                ticket = self._ticket(self.stage_closed)
+                msg_id = f"<{name}@test.mimer.nu>"
+
+                replies = self._mail_closed_ticket(
+                    ticket, msg_id, sender=sender, extra=extra
+                )
+
+                self.assertFalse(replies)
+                self.assertIn(msg_id, ticket.message_ids.mapped("message_id"))
+                self.assertFalse(ticket.closed_reply_sent_at)
+
+    def test_mail_marked_as_written_by_a_person_on_closed_gets_a_reply(self):
+        ticket = self._ticket(self.stage_closed)
+
+        replies = self._mail_closed_ticket(
+            ticket, "<by-hand@test.mimer.nu>", extra="Auto-Submitted: no\n"
+        )
+
+        self.assertEqual(self._addresses(replies), [REQUESTER_ADDRESS])
+
+    def test_automated_answer_does_not_reopen_the_ticket(self):
+        # an employee's and an outside contact's mail reopen a ticket on
+        # different paths
+        requesters = (
+            ("employee", self.requester.partner_id, REQUESTER_SENDER),
+            ("contact", self._contact(), SENDER),
+        )
+        for name, partner, sender in requesters:
+            for stage in (self.stage_solved, self.stage_awaiting_user):
+                with self.subTest(requester=name, stage=stage.name):
+                    ticket = self._ticket(stage, days_in_stage=1, requester=partner)
+                    in_stage_since = ticket.last_stage_update
+                    msg_id = f"<away-{name}-{stage.id}@test.mimer.nu>"
+
+                    self._mail_from_requester(
+                        ticket,
+                        msg_id,
+                        sender=sender,
+                        extra="Auto-Submitted: auto-replied\n",
+                    )
+
+                    self.assertEqual(ticket.stage_id, stage)
+                    self.assertEqual(ticket.last_stage_update, in_stage_since)
+                    self.assertIn(msg_id, ticket.message_ids.mapped("message_id"))
+
+    def test_ticket_opened_by_a_system_gets_no_solved_mail(self):
+        cases = (
+            ("noreply-sender", "noreply@example.com", ""),
+            ("generated", SENDER, "Auto-Submitted: auto-generated\n"),
+        )
+        for name, sender, extra in cases:
+            with self.subTest(name):
+                ticket = self._ticket_opened_by_mail(
+                    f"<{name}@test.mimer.nu>", sender=sender, extra=extra
+                )
+                self.assertEqual(ticket.team_id, self.team)
+
+                mails = self._set_stage_and_collect_mails(ticket, self.stage_solved)
+
+                self.assertEqual(mails, [])
+                self.assertFalse(self._new_mails)
+
+    def test_solved_mail_skips_the_requesters_that_are_systems(self):
+        tickets = self._ticket(self.stage_in_progress)
+        for address in ("azure-noreply@example.com", "MAILER-DAEMON@example.com"):
+            system = self.env["res.partner"].create(
+                {"name": "System", "email": address}
+            )
+            tickets |= self._ticket(self.stage_in_progress, requester=system)
+
+        mails = self._set_stage_and_collect_mails(tickets, self.stage_solved)
+
+        self.assertEqual(
+            [email_normalize(address) for mail in mails for address in mail["email_to"]],
+            [REQUESTER_ADDRESS],
+        )
+
+    def test_automatic_mails_say_that_they_are_automatic(self):
+        ticket = self._ticket_opened_by_mail("<person@test.mimer.nu>")
+
+        self._set_stage_and_collect_mails(ticket, self.stage_solved)
+        self.assertEqual(
+            self._headers(self._new_mails).get("Auto-Submitted"), "auto-generated"
+        )
+        self.assertEqual(
+            self._mails[0]["headers"].get("Auto-Submitted"), "auto-generated"
+        )
+
+        self._set_stage_and_collect_mails(ticket, self.stage_closed)
+        replies = self._mail_closed_ticket(
+            ticket, "<after-close@test.mimer.nu>", sender=SENDER
+        )
+        self.assertEqual(
+            self._headers(replies).get("Auto-Submitted"), "auto-replied"
+        )
+
+    def test_handler_answer_to_a_system_is_sent_and_is_not_marked_automatic(self):
+        ticket = self._ticket_opened_by_mail(
+            "<system@test.mimer.nu>", sender="noreply@example.com"
+        )
+
+        with self.mock_mail_gateway():
+            send_message_as(self.handler, ticket, "Vi tittar på det.")
+
+        self.assertTrue(self._mails)
+        for mail in self._mails:
+            self.assertNotIn("Auto-Submitted", mail["headers"])
 
     # Löst mails the requester
 
