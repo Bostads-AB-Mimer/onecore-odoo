@@ -12,6 +12,9 @@ LEASE_STATUS_LABELS = {
     7: "Ej skickat",
 }
 
+# Models whose followers follow internal notes and activities by default.
+INTERNAL_SUBTYPE_DEFAULT_MODELS = ("maintenance.request",)
+
 # The Utrymme that holds each object kind (core_api.FORM_ITEM_OBJECT_KEYS).
 OBJECT_KIND_SPACE_CAPTIONS = {
     "residence": "Lägenhet",

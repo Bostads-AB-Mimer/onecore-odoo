@@ -1,4 +1,5 @@
 from odoo import fields
+from odoo.exceptions import UserError
 from odoo.tests import TransactionCase, tagged
 
 
@@ -8,18 +9,11 @@ class TestPinMessage(TransactionCase):
     def setUpClass(cls):
         super().setUpClass()
         cls.partner = cls.env["res.partner"].create({"name": "Pin Test Partner"})
-        cls.message = cls.env["mail.message"].create(
-            {
-                "model": "res.partner",
-                "res_id": cls.partner.id,
-                "body": "En notering",
-                "message_type": "comment",
-            }
-        )
         ext_group = cls.env.ref(
             "onecore_maintenance_extension.group_external_contractor"
         )
         internal_group = cls.env.ref("base.group_user")
+        manager_group = cls.env.ref("maintenance.group_equipment_manager")
         # A dedicated internal user is used (rather than the raw TransactionCase
         # env, which runs as base.user_root) because maintenance.xml explicitly
         # adds user_root to group_external_contractor, so the default test env
@@ -28,7 +22,7 @@ class TestPinMessage(TransactionCase):
             {
                 "name": "Intern Handläggare",
                 "login": "internal_pin_test",
-                "group_ids": [(6, 0, [internal_group.id])],
+                "group_ids": [(6, 0, [internal_group.id, manager_group.id])],
             }
         )
         cls.external_user = cls.env["res.users"].create(
@@ -38,6 +32,54 @@ class TestPinMessage(TransactionCase):
                 "group_ids": [(6, 0, [internal_group.id, ext_group.id])],
             }
         )
+        # The contractor reads an ärende through their resource group.
+        team = cls.env["maintenance.team"].create(
+            {
+                "name": "Städbolaget AB",
+                "member_ids": [(6, 0, [cls.external_user.id])],
+            }
+        )
+        request = cls.env["maintenance.request"].create(
+            {
+                "name": "Trasig kran",
+                "maintenance_request_category_id": cls.env.ref(
+                    "onecore_maintenance_extension.category_1"
+                ).id,
+                "space_caption": "Lägenhet",
+                "maintenance_team_id": team.id,
+            }
+        )
+        cls.message = cls.env["mail.message"].create(
+            {
+                "model": "maintenance.request",
+                "res_id": request.id,
+                "body": "En notering",
+                "message_type": "comment",
+            }
+        )
+
+    def _partner_message(self):
+        message = self.env["mail.message"].create(
+            {
+                "model": "res.partner",
+                "res_id": self.partner.id,
+                "body": "En notering",
+                "message_type": "comment",
+            }
+        )
+        return message.with_user(self.internal_user)
+
+    def test_cannot_pin_outside_a_maintenance_request(self):
+        self.assertFalse(self._partner_message().can_pin)
+
+    def test_toggle_pin_refused_outside_a_maintenance_request(self):
+        message = self._partner_message()
+
+        with self.assertRaises(UserError) as error:
+            message.action_toggle_pin()
+
+        self.assertEqual(str(error.exception), "Noteringar kan bara fästas i ärenden.")
+        self.assertIs(message.pinned_at, False)
 
     def test_toggle_pin_sets_and_clears(self):
         message = self.message.with_user(self.internal_user)

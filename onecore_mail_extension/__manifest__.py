@@ -3,15 +3,12 @@
 {
     "author": "Bostads-AB-Mimer",
     "name": "ONECore Mail Extension",
-    "version": "19.0.1.0.2",
+    "version": "19.0.1.0.3",
     "sequence": 100,
     "category": "Productivity/Discuss",
     "description": "Extends the mail module with ONECore features.",
     "depends": ["base", "mail"],
     "summary": "Extends the mail module with ONECore features.",
-    "data": [
-        "data/mail_subtypes.xml",
-    ],
     "assets": {
         "web._assets_primary_variables": [
             "mail/static/src/**/primary_variables.scss",

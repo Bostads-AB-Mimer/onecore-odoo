@@ -14,6 +14,7 @@ from . import maintenance_facility
 from . import maintenance_kvv_area
 from . import maintenance_cost_center
 from . import res_users
+from . import mail_message_subtype
 from . import maintenance_component_wizard
 from . import maintenance_component_line
 from . import backfill_wizard
