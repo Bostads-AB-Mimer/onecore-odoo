@@ -318,7 +318,11 @@ class TestAreaOverviewSearch(AreaOverviewFixture, TransactionCase):
     def test_area_without_steward_matches_nothing(self):
         self._request(self.other, "stage_3", resource=self.steward, kvv_area_code="69143")
         self._request(self.steward, "stage_3", resource=self.other, kvv_area_code="69143")
-        for field in ("steward_assigned_area_id", "steward_ordered_area_id"):
+        for field in (
+            "steward_assigned_area_id",
+            "steward_ordered_area_id",
+            "steward_ordered_elsewhere_area_id",
+        ):
             with self.subTest(field=field):
                 self.assertFalse(self._search([(field, "=", self.area_vacant.id)]))
 
@@ -342,7 +346,11 @@ class TestAreaOverviewSearch(AreaOverviewFixture, TransactionCase):
         gone.active = False
 
         for area in area_gone | area_unknown:
-            for field in ("steward_assigned_area_id", "steward_ordered_area_id"):
+            for field in (
+                "steward_assigned_area_id",
+                "steward_ordered_area_id",
+                "steward_ordered_elsewhere_area_id",
+            ):
                 with self.subTest(area=area.code, field=field):
                     self.assertFalse(self._search([(field, "=", area.id)]))
 
@@ -1182,6 +1190,57 @@ class TestAreaOverviewLists(AreaOverviewFixture, TransactionCase):
         self.assertEqual(
             self._area_entry(overview, self.area)["counts"],
             self._expected(active=2, overdue=1, ordered_active=1),
+        )
+        self._assert_every_number_matches_its_list(overview)
+
+    def test_archived_orders_stay_out_of_every_order_list(self):
+        S, X = self.steward, self.other
+        live = self._request(
+            S, "stage_3", resource=X, due=self.yesterday,
+            new_info=True, supplier_message=True,
+        )
+        archived = self._request(
+            S, "stage_3", resource=X, due=self.yesterday,
+            new_info=True, supplier_message=True,
+        )
+        archived.sudo().write({"archive": True})
+        self.env.invalidate_all()
+
+        for bucket in (
+            "ordered_active",
+            "ordered_new_info",
+            "ordered_overdue",
+            "ordered_supplier_message",
+        ):
+            with self.subTest(bucket=bucket):
+                action = self.env.ref(
+                    f"onecore_maintenance_extension.action_steward_{bucket}"
+                )
+                self.assertEqual(
+                    self._list(action.domain, self.area.id) & self.requests, live
+                )
+        overview = self._overview(self.district_user)
+        self.assertEqual(
+            self._area_entry(overview, self.area)["counts"],
+            self._expected(
+                ordered_active=1,
+                ordered_new_info=1,
+                ordered_overdue=1,
+                ordered_supplier_message=1,
+            ),
+        )
+        self._assert_every_number_matches_its_list(overview)
+
+    def test_order_with_the_stewards_second_login_is_active_not_ordered(self):
+        second_login = create_internal_user(self.env, oauth_uid=STEWARD_SUB)
+        self._request(self.steward, "stage_3", resource=second_login)
+        self.env.invalidate_all()
+
+        overview = self._overview(self.district_user)
+
+        self.assertEqual(
+            self._area_entry(overview, self.area)["counts"],
+            self._expected(active=1),
         )
         self._assert_every_number_matches_its_list(overview)
 
