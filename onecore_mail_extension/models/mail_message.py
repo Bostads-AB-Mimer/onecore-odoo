@@ -185,6 +185,12 @@ class OneCoreMailMessage(models.Model):
         # can_pin field and the action_toggle_pin guard route through here.
         return True
 
+    def _onecore_is_pinnable(self):
+        # Pins are a feature of ärenden only.
+        self.ensure_one()
+        return self.model == "maintenance.request"
+
+    @api.depends("model")
     @api.depends_context("uid")
     def _compute_can_pin(self):
         # depends_context("uid") keeps the cache keyed per user, so once
@@ -192,7 +198,7 @@ class OneCoreMailMessage(models.Model):
         # value being shared across users in the same transaction.
         can_pin = self._user_can_pin()
         for message in self:
-            message.can_pin = can_pin
+            message.can_pin = can_pin and message._onecore_is_pinnable()
 
     def _to_store_defaults(self, target):
         # Exposes is_dialog_unread_for_side (dialog highlight) plus the pin
@@ -229,6 +235,8 @@ class OneCoreMailMessage(models.Model):
         self.ensure_one()
         if not self._user_can_pin():
             raise AccessError(_("Du har inte behörighet att fästa noteringar."))
+        if not self._onecore_is_pinnable():
+            raise UserError(_("Noteringar kan bara fästas i ärenden."))
         if self.pinned_at:
             self.sudo().write({"pinned_at": False, "pinned_by_id": False})
         else:
@@ -500,8 +508,14 @@ class OneCoreMailMessage(models.Model):
                 )
 
             if message_type and message_type.startswith("tenant_"):
+                # There is only a tenant to reach through a readable ärende.
+                if not the_record:
+                    raise UserError(
+                        _("Meddelanden till hyresgäst kan bara skickas från ett ärende.")
+                    )
+
                 subject = f"Ang. serviceanmälan: {the_record.name}"
-                body = values["body"].replace("<br>", "\\n")
+                body = (values.get("body") or "").replace("<br>", "\\n")
 
                 team_name = (
                     the_record.maintenance_team_id.name

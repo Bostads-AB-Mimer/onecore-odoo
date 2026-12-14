@@ -29,7 +29,7 @@ patch(Chatter.prototype, {
 
   get pinnedMessages() {
     const thread = this.state.thread;
-    if (!thread?.allMessages) {
+    if (thread?.model !== "maintenance.request" || !thread.allMessages) {
       return [];
     }
     // Read allMessages (the full store-backed set), not the paginated
@@ -108,7 +108,13 @@ patch(Chatter.prototype, {
     // the chatter's 30-message pagination, so pinnedMessages (reading
     // allMessages) always renders the complete "Fästa" section on first paint.
     // Mirrors the current-thread guard in the base Chatter.load.
-    if (!thread?.id || !this.state.thread?.eq(thread)) {
+    // thread.model, not props: on a record switch load() runs before the props
+    // are replaced.
+    if (
+      thread?.model !== "maintenance.request" ||
+      !thread.id ||
+      !this.state.thread?.eq(thread)
+    ) {
       return;
     }
     const result = await rpc("/mail/thread/pinned_messages", {
