@@ -329,10 +329,46 @@ class HelpdeskTicket(models.Model):
     def message_new(self, msg, custom_values=None):
         """Email tickets are free text: create gives them the team's default
         category, and an email can neither pick a form nor answer questions,
-        so the rules are skipped and an agent completes the ticket later."""
+        so the rules are skipped and an agent completes the ticket later.
+
+        An unknown sender gets a contact, the ticket's requester and the
+        message's author, so IT's answers have someone to go to."""
+        if not msg.get("author_id") and msg.get("email_from"):
+            sender = self._partner_find_from_emails_single(
+                [msg["email_from"]], no_create=False
+            )
+            if sender:
+                # the gateway posts the message from this same dict
+                msg["author_id"] = sender.id
         return super(
             HelpdeskTicket, self.with_context(skip_ticket_form_rules=True)
         ).message_new(msg, custom_values=custom_values)
+
+    def _notify_get_recipients(self, message, msg_vals=False, **kwargs):
+        """Everyone outside IT (no Helpdesk group) gets a ticket's messages by
+        email, also users notified in Odoo's inbox: they don't watch it.
+        Internal messages (notes, tracking) keep each user's setting."""
+        recipients = super()._notify_get_recipients(
+            message, msg_vals=msg_vals, **kwargs
+        )
+        subtype_id = (
+            msg_vals["subtype_id"]
+            if msg_vals and "subtype_id" in msg_vals
+            else message.sudo().subtype_id.id
+        )
+        if self.env["mail.message.subtype"].sudo().browse(subtype_id).internal:
+            return recipients
+        helpdesk_group_id = self.env["ir.model.data"]._xmlid_to_res_id(
+            "helpdesk_mgmt.group_helpdesk_user_own"
+        )
+        return [
+            dict(recipient, notif="email")
+            if recipient["notif"] == "inbox"
+            and recipient["email_normalized"]
+            and helpdesk_group_id not in recipient["groups"]
+            else recipient
+            for recipient in recipients
+        ]
 
     # Odoo recomputes a question block when its container changes and keeps
     # only the answers whose keys exist in the new definition (none, when the

@@ -21,6 +21,8 @@ Content-Type: text/plain; charset=UTF-8
 """
 
 SENDER = "Anna Andersson <anna.andersson@mimer.nu>"
+SUPPLIER = "Leverantör AB <support@leverantor.example>"
+SUPPLIER_ADDRESS = "support@leverantor.example"
 HANDLER_PASSWORD = "it-handlaggare-test"
 
 
@@ -164,13 +166,14 @@ class TestItMailRoundTrip(MailCase):
         )
         cls.team.user_ids = [(4, cls.handler.id)]
 
-    def _ticket_from_mail(self, sender):
+    def _ticket_from_mail(self, sender, msg_id="<first@test.mimer.nu>", extra=""):
         ticket_id = process_mail(
             self.env,
             self.team_address,
             "Skrivaren på plan 3",
-            "<first@test.mimer.nu>",
+            msg_id,
             sender=sender,
+            extra=extra,
         )
         return self.Ticket.browse(ticket_id)
 
@@ -237,6 +240,109 @@ class TestItMailRoundTrip(MailCase):
         ticket = self._assert_round_trip("Anställd A <anstalld.a@test.mimer.nu>")
 
         self.assertEqual(ticket.partner_id, employee.partner_id)
+
+    # IT's answers reach everyone outside IT by email
+
+    def _inbox_user(self, name, login, group_xmlid):
+        """A user notified in Odoo's inbox, as SSO creates employees."""
+        user = create_user(self.env, name, login, group_xmlid)
+        user.notification_type = "inbox"
+        return user
+
+    def _mails_to(self, mails, address):
+        return [
+            mail
+            for mail in mails
+            if address in [email_normalize(to) for to in mail["email_to"]]
+        ]
+
+    def test_round_trip_with_an_employee_left_on_inbox_notification(self):
+        employee = self._inbox_user(
+            "Anställd A", "anstalld.a@test.mimer.nu", EMPLOYEE
+        )
+
+        ticket = self._assert_round_trip("Anställd A <anstalld.a@test.mimer.nu>")
+
+        self.assertEqual(ticket.partner_id, employee.partner_id)
+
+    def test_answer_reaches_an_inbox_employee_following_as_cc(self):
+        self.env["res.partner"].create(
+            {"name": "Anna Andersson", "email": "anna.andersson@mimer.nu"}
+        )
+        employee = self._inbox_user(
+            "Anställd B", "anstalld.b@test.mimer.nu", EMPLOYEE
+        )
+        ticket = self._ticket_from_mail(SENDER, extra="Cc: anstalld.b@test.mimer.nu\n")
+        self.assertIn(employee.partner_id, ticket.message_partner_ids)
+
+        _answer, mails = self._answer(ticket)
+
+        self.assertEqual(len(self._mails_to(mails, "anstalld.b@test.mimer.nu")), 1)
+
+    def test_answer_stays_in_the_inbox_of_a_following_handler(self):
+        self.env["res.partner"].create(
+            {"name": "Anna Andersson", "email": "anna.andersson@mimer.nu"}
+        )
+        colleague = self._inbox_user(
+            "IT-kollega", "it.kollega@test.mimer.nu", TEAM_HANDLER
+        )
+        self.team.user_ids = [(4, colleague.id)]
+        ticket = self._ticket_from_mail(SENDER)
+        ticket.message_subscribe(partner_ids=colleague.partner_id.ids)
+
+        answer, mails = self._answer(ticket)
+
+        notification = answer.notification_ids.filtered(
+            lambda n: n.res_partner_id == colleague.partner_id
+        )
+        self.assertEqual(notification.mapped("notification_type"), ["inbox"])
+        self.assertFalse(self._mails_to(mails, "it.kollega@test.mimer.nu"))
+
+    # an unknown sender gets a contact
+
+    def _contacts_with_email(self, address):
+        return self.env["res.partner"].search([("email_normalized", "=", address)])
+
+    def test_mail_from_an_unknown_sender_creates_their_contact(self):
+        self.assertFalse(self._contacts_with_email(SUPPLIER_ADDRESS))
+
+        ticket = self._ticket_from_mail(SUPPLIER)
+
+        contact = self._contacts_with_email(SUPPLIER_ADDRESS)
+        self.assertEqual(len(contact), 1)
+        self.assertEqual(ticket.partner_id, contact)
+        self.assertEqual(contact.name, "Leverantör AB")
+        self.assertEqual(contact.email, SUPPLIER_ADDRESS)
+        first_message = ticket.message_ids.filtered(
+            lambda m: m.message_id == "<first@test.mimer.nu>"
+        )
+        self.assertEqual(first_message.author_id, contact)
+
+    def test_round_trip_with_an_unknown_sender(self):
+        self.assertFalse(self.handler.has_group("base.group_partner_manager"))
+
+        self._assert_round_trip(SUPPLIER)
+
+    def test_second_mail_from_an_unknown_sender_reuses_the_contact(self):
+        first = self._ticket_from_mail(SUPPLIER)
+        second = self._ticket_from_mail(SUPPLIER, msg_id="<second@test.mimer.nu>")
+
+        self.assertNotEqual(second, first)
+        contact = self._contacts_with_email(SUPPLIER_ADDRESS)
+        self.assertEqual(len(contact), 1)
+        self.assertEqual(first.partner_id, contact)
+        self.assertEqual(second.partner_id, contact)
+
+    def test_mail_from_a_known_contact_creates_no_contact(self):
+        contact = self.env["res.partner"].create(
+            {"name": "Anna Andersson", "email": "anna.andersson@mimer.nu"}
+        )
+        partners_before = self.env["res.partner"].search_count([])
+
+        ticket = self._ticket_from_mail(SENDER)
+
+        self.assertEqual(ticket.partner_id, contact)
+        self.assertEqual(self.env["res.partner"].search_count([]), partners_before)
 
 
 @tagged("onecore", "post_install", "-at_install")
