@@ -39,8 +39,9 @@ ORDERED_BUCKETS = {
 # handläggning and Återsänd included), "returned" what they ordered that came
 # back; its Aktiva number is assigned on their Resurs side plus returned on
 # their orderer side, each request counted once. Beställningar: what they
-# ordered that sits with someone else, in the stages of ORDERED_BUCKETS;
-# "performed" is its Utförda, everything they ordered that is Utförd.
+# ordered that sits with someone else (empty Resurs or not theirs, and not
+# Återsänd), in the stages of ORDERED_BUCKETS; "performed" is its Utförda,
+# everything they ordered that is Utförd.
 STEWARD_BUCKETS = {
     "assigned": (
         "maintenance.stage_0",
