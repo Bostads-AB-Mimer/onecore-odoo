@@ -1,12 +1,14 @@
 from datetime import timedelta
 
 from odoo import fields
+from odoo.exceptions import AccessError
+from odoo.service.model import get_public_method
 from odoo.tests import tagged
 
 from odoo.addons.mail.tests.common import MailCase
 
 from .test_access import EMPLOYEE, TEAM_HANDLER, create_ticket, create_user
-from .test_mail_gateway import process_mail, reply_headers, send_message_as
+from .test_mail_gateway import SENDER, process_mail, reply_headers, send_message_as
 
 
 @tagged("onecore", "post_install", "-at_install")
@@ -61,16 +63,22 @@ class TestItStatusFlow(MailCase):
         """What the "Close Inactive Tickets" cron runs."""
         self.env["helpdesk.ticket.team"].close_team_inactive_tickets()
 
-    def _mail_from_requester(self, ticket, msg_id, gateway_env=None):
-        """A mail from the requester, an employee with an Odoo user, that
-        answers the ticket's first message."""
+    def _mail_from_requester(
+        self,
+        ticket,
+        msg_id,
+        gateway_env=None,
+        sender="Anställd A <anstalld.a@test.mimer.nu>",
+    ):
+        """A mail that answers the ticket's first message, by default from the
+        requester, an employee with an Odoo user."""
         first_message = ticket.message_ids.sorted("id")[:1]
         return process_mail(
             gateway_env or self.env,
             self.team_address,
             "Re: Skrivaren på plan 3",
             msg_id,
-            sender="Anställd A <anstalld.a@test.mimer.nu>",
+            sender=sender,
             body="Den fungerar fortfarande inte.",
             extra=reply_headers(first_message.message_id),
         )
@@ -108,6 +116,28 @@ class TestItStatusFlow(MailCase):
         )
         ticket = self._ticket(self.stage_solved, days_in_stage=3, requester=contact)
         ticket.message_subscribe(partner_ids=contact.ids)
+        self.flush_tracking()
+        messages_before = ticket.message_ids
+
+        with self.mock_mail_gateway():
+            self._run_auto_close()
+            self.flush_tracking()
+
+        self.assertEqual(ticket.stage_id, self.stage_closed)
+        closing_messages = ticket.message_ids - messages_before
+        self.assertTrue(closing_messages)
+        self.assertFalse(self._mails)
+        self.assertFalse(self._new_mails)
+        self.assertFalse(
+            self.env["mail.notification"].search(
+                [("mail_message_id", "in", closing_messages.ids)]
+            )
+        )
+
+    def test_auto_close_sends_a_following_inbox_employee_nothing(self):
+        self.requester.notification_type = "inbox"
+        ticket = self._ticket(self.stage_solved, days_in_stage=3)
+        ticket.message_subscribe(partner_ids=self.requester.partner_id.ids)
         self.flush_tracking()
         messages_before = ticket.message_ids
 
@@ -172,6 +202,80 @@ class TestItStatusFlow(MailCase):
 
                 self.assertEqual(thread_id, ticket.id)
                 self.assertEqual(ticket.stage_id, self.stage_user_replied)
+
+    def test_mail_from_a_contact_requester_moves_to_user_replied_on_fetch_now(self):
+        contact = self.env["res.partner"].create(
+            {"name": "Anna Andersson", "email": "anna.andersson@mimer.nu"}
+        )
+        self.assertFalse(contact.user_ids)
+        ticket = self._ticket(self.stage_awaiting_user, requester=contact)
+
+        thread_id = self._mail_from_requester(
+            ticket,
+            "<reply-contact@test.mimer.nu>",
+            self.env(user=self.env.ref("base.user_admin"), su=True),
+            sender="Anna Andersson <anna.andersson@mimer.nu>",
+        )
+
+        self.assertEqual(thread_id, ticket.id)
+        self.assertEqual(ticket.stage_id, self.stage_user_replied)
+
+    def test_mail_from_a_requester_who_got_a_user_after_mailing_moves_to_user_replied(self):
+        """The first login gives the employee a new partner, so the ticket's
+        requester stays the contact their first mail created."""
+        stages = {
+            "awaiting user": self.stage_awaiting_user,
+            "solved": self.stage_solved,
+        }
+        tickets = {}
+        for key, stage in enumerate(stages):
+            ticket = self.env["helpdesk.ticket"].browse(
+                process_mail(
+                    self.env,
+                    self.team_address,
+                    "Skrivaren på plan 3",
+                    f"<before-login-{key}@test.mimer.nu>",
+                )
+            )
+            ticket.stage_id = stages[stage]
+            tickets[stage] = ticket
+        contact = tickets["solved"].partner_id
+        self.assertEqual(contact.email_normalized, "anna.andersson@mimer.nu")
+        self.assertFalse(contact.user_ids)
+        user = create_user(
+            self.env, "Anna Andersson", "anna.andersson@mimer.nu", EMPLOYEE
+        )
+        self.assertNotEqual(user.partner_id, contact)
+
+        for stage, ticket in tickets.items():
+            with self.subTest(stage=stage):
+                self.assertEqual(ticket.partner_id, contact)
+
+                thread_id = self._mail_from_requester(
+                    ticket, f"<reply-{ticket.id}@test.mimer.nu>", sender=SENDER
+                )
+
+                self.assertEqual(thread_id, ticket.id)
+                self.assertEqual(ticket.stage_id, self.stage_user_replied)
+
+    def test_mail_from_someone_else_fetched_by_the_requester_keeps_the_stage(self):
+        ticket = self._ticket(self.stage_awaiting_user)
+
+        thread_id = self._mail_from_requester(
+            ticket,
+            "<reply-other@test.mimer.nu>",
+            self.env(user=self.requester, su=True),
+            sender="Leverantör AB <support@leverantor.example>",
+        )
+
+        self.assertEqual(thread_id, ticket.id)
+        self.assertEqual(ticket.stage_id, self.stage_awaiting_user)
+
+    def test_stage_change_via_mail_cannot_be_called_over_rpc(self):
+        with self.assertRaisesRegex(AccessError, "change_ticket_status_via_mail"):
+            get_public_method(
+                self.env["helpdesk.ticket"], "change_ticket_status_via_mail"
+            )
 
     def test_post_by_someone_else_keeps_the_stage(self):
         ticket = self._ticket(self.stage_awaiting_user)
