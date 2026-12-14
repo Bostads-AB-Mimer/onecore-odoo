@@ -338,8 +338,8 @@
                             <input type="text" class="form-control" autocomplete="off"
                                 maxlength="255"
                                 t-att-id="'mimer_mark_done_new_name_' + component.id"
-                                t-att-value="answer.modelName or ''"
-                                t-on-input="(ev) => this.setNewModelField(component, 'modelName', ev.target.value)" />
+                                t-att-value="answer.newName or ''"
+                                t-on-input="(ev) => this.setNewModelField(component, 'newName', ev.target.value)" />
 
                             <label class="form-label mt-3" t-att-for="'mimer_mark_done_new_manufacturer_' + component.id">
                                 Tillverkare
@@ -353,8 +353,7 @@
                             <label class="form-label mt-3" t-att-for="'mimer_mark_done_new_price_' + component.id">
                                 Pris (kr)
                             </label>
-                            <input type="number" class="form-control" inputmode="decimal"
-                                min="0" step="0.01"
+                            <input type="text" class="form-control" inputmode="decimal" autocomplete="off"
                                 t-att-id="'mimer_mark_done_new_price_' + component.id"
                                 t-att-value="answer.price or ''"
                                 t-on-input="(ev) => this.setNewModelField(component, 'price', ev.target.value)" />
@@ -362,8 +361,7 @@
                             <label class="form-label mt-3" t-att-for="'mimer_mark_done_new_install_price_' + component.id">
                                 Installationspris (kr)
                             </label>
-                            <input type="number" class="form-control" inputmode="decimal"
-                                min="0" step="0.01"
+                            <input type="text" class="form-control" inputmode="decimal" autocomplete="off"
                                 t-att-id="'mimer_mark_done_new_install_price_' + component.id"
                                 t-att-value="answer.installPrice or ''"
                                 t-on-input="(ev) => this.setNewModelField(component, 'installPrice', ev.target.value)" />
@@ -371,8 +369,7 @@
                             <label class="form-label mt-3" t-att-for="'mimer_mark_done_new_warranty_' + component.id">
                                 Garantitid (månader)
                             </label>
-                            <input type="number" class="form-control" inputmode="numeric"
-                                min="0" step="1"
+                            <input type="text" class="form-control" inputmode="numeric" autocomplete="off"
                                 t-att-id="'mimer_mark_done_new_warranty_' + component.id"
                                 t-att-value="answer.warrantyMonths or ''"
                                 t-on-input="(ev) => this.setNewModelField(component, 'warrantyMonths', ev.target.value)" />

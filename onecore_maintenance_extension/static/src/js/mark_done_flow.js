@@ -29,23 +29,31 @@ const NO_REPLACEMENT = {
     installationDate: "",
     // "Fortsätt utan modell": Utbytt saved without the new model
     withoutModel: false,
-    // "Skriv ny": a model OneCore creates, named by modelName, with these
-    // values as typed
+    // "Skriv ny": a model OneCore creates, with this name and these values as
+    // typed. They are kept while another choice is picked.
     newModel: false,
+    newName: "",
     manufacturer: "",
     price: "",
     installPrice: "",
     warrantyMonths: "",
 };
 // The keys "Skriv ny" writes, as setNewModelField takes them
-const NEW_MODEL_KEYS = ["modelName", "manufacturer", "price", "installPrice", "warrantyMonths"];
+const NEW_MODEL_KEYS = ["newName", "manufacturer", "price", "installPrice", "warrantyMonths"];
 const MODEL_TEXT_MAX = 255;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const MODEL_SEARCH_MIN = 2;
 
-/** A typed amount as a number, or NaN when blank or not a number. */
-function typedNumber(value) {
-    return typeof value === "string" && value.trim() ? Number(value) : NaN;
+/** Typed kronor as a number, with a comma or point before the öre, else NaN. */
+function typedAmount(value) {
+    const text = typeof value === "string" ? value.replace(/\s/g, "") : "";
+    return /^\d+([.,]\d{1,2})?$/.test(text) ? Number(text.replace(",", ".")) : NaN;
+}
+
+/** Typed whole months as a number, else NaN. */
+function typedMonths(value) {
+    const text = typeof value === "string" ? value.trim() : "";
+    return /^\d+$/.test(text) ? Number(text) : NaN;
 }
 
 /** "8 990" or "8 990,50": kronor, with öre only when there are any. */
@@ -340,18 +348,12 @@ export class MarkDoneDialog extends Component {
             typeof value === "string" &&
             Boolean(value.trim()) &&
             value.trim().length <= MODEL_TEXT_MAX;
-        const amount = (value) => {
-            const number = typedNumber(value);
-            return Number.isFinite(number) && number >= 0;
-        };
-        const months = typedNumber(answer.warrantyMonths);
         return (
-            text(answer.modelName) &&
+            text(answer.newName) &&
             text(answer.manufacturer) &&
-            amount(answer.price) &&
-            amount(answer.installPrice) &&
-            Number.isInteger(months) &&
-            months >= 0
+            Number.isFinite(typedAmount(answer.price)) &&
+            Number.isFinite(typedAmount(answer.installPrice)) &&
+            Number.isFinite(typedMonths(answer.warrantyMonths))
         );
     }
 
@@ -409,10 +411,10 @@ export class MarkDoneDialog extends Component {
             parts = [`Ny modell ${answer.modelName}`];
         } else if (answer.newModel) {
             parts = this.newModelParts(
-                answer.modelName.trim(),
+                answer.newName.trim(),
                 answer.manufacturer.trim(),
-                answer.price,
-                answer.installPrice,
+                typedAmount(answer.price),
+                typedAmount(answer.installPrice),
                 answer.warrantyMonths.trim()
             );
         } else {
@@ -677,11 +679,9 @@ export class MarkDoneDialog extends Component {
 
     /** "Skriv ny": opens the fields for a new model, keeping what was typed. */
     writeNewModel(component) {
-        const answer = this.answerFor(component);
         this.state.answers[component.id] = {
-            ...answer,
-            // A picked model's label is not a typed name
-            modelName: answer.newModel ? answer.modelName : "",
+            ...this.answerFor(component),
+            modelName: "",
             modelId: false,
             withoutModel: false,
             newModel: true,
@@ -762,11 +762,11 @@ export class MarkDoneDialog extends Component {
                 };
                 if (!answer.modelId && answer.newModel) {
                     Object.assign(outcome.replacement, {
-                        model_name: answer.modelName.trim(),
+                        model_name: answer.newName.trim(),
                         manufacturer: answer.manufacturer.trim(),
-                        price: Number(answer.price),
-                        install_price: Number(answer.installPrice),
-                        warranty_months: parseInt(answer.warrantyMonths, 10),
+                        price: typedAmount(answer.price),
+                        install_price: typedAmount(answer.installPrice),
+                        warranty_months: typedMonths(answer.warrantyMonths),
                     });
                 }
             }
@@ -868,22 +868,22 @@ export class MarkDoneDialog extends Component {
         const text = (value) => (typeof value === "string" ? value : "");
         const modelId = typeof saved.modelId === "string" && saved.modelId ? saved.modelId : false;
         const newModel = !modelId && saved.newModel === true;
-        const typed = (value) => (newModel ? text(value) : "");
         const replacement =
             outcome === REPLACED
                 ? {
                       modelId,
-                      modelName: modelId || newModel ? text(saved.modelName) : "",
+                      modelName: modelId ? text(saved.modelName) : "",
                       serialNumber: text(saved.serialNumber),
                       installationDate: DATE_PATTERN.test(text(saved.installationDate))
                           ? saved.installationDate
                           : this.today,
                       withoutModel: !modelId && !newModel && saved.withoutModel === true,
                       newModel,
-                      manufacturer: typed(saved.manufacturer),
-                      price: typed(saved.price),
-                      installPrice: typed(saved.installPrice),
-                      warrantyMonths: typed(saved.warrantyMonths),
+                      newName: text(saved.newName),
+                      manufacturer: text(saved.manufacturer),
+                      price: text(saved.price),
+                      installPrice: text(saved.installPrice),
+                      warrantyMonths: text(saved.warrantyMonths),
                   }
                 : this.noReplacement;
         return {
@@ -913,6 +913,7 @@ export class MarkDoneDialog extends Component {
                     subtypeName: component.renewal_subtype_name,
                     modelId: component.replacement_model_id || false,
                     modelName: component.replacement_model_name,
+                    newName: newModel ? component.replacement_model_name : "",
                     serialNumber: component.replacement_serial_number,
                     installationDate: component.replacement_installation_date,
                     newModel,
