@@ -91,6 +91,12 @@
                     domain="[]"
                     context="{'group_by': 'form_id'}"
                 />
+                <filter
+                    string="Kanal"
+                    name="group_channel"
+                    domain="[]"
+                    context="{'group_by': 'channel_id'}"
+                />
             </filter>
         </field>
     </record>
@@ -102,6 +108,7 @@
         <field name="arch" type="xml">
             <field name="category_id" position="after">
                 <field name="form_id" optional="hide"/>
+                <field name="channel_id" optional="show"/>
             </field>
         </field>
     </record>

@@ -36,6 +36,7 @@
         <record id="stage_solved" model="helpdesk.ticket.stage">
             <field name="sequence">6</field>
             <field name="name">Löst</field>
+            <field name="mail_template_id" ref="mail_template_ticket_solved"/>
             <field name="closed" eval="False"/>
             <field name="company_id" eval="False"/>
         </record>

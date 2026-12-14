@@ -99,12 +99,13 @@ class TestItMailAddresses(MailCase):
             name="Erik Eriksson",
             email="erik.eriksson@mimer.nu",
         )
+        # an unknown sender gets a contact of their own, without a user
         senders = (
-            (SENDER, self.env["res.partner"]),
-            (employee.email_formatted, employee.partner_id),
+            (SENDER, self.env["res.users"]),
+            (employee.email_formatted, employee),
         )
         addresses = (TEAM_ADDRESS, PROPERTY_IT_ADDRESS, NAVET_ADDRESS)
-        for sender_number, (sender, partner) in enumerate(senders):
+        for sender_number, (sender, user) in enumerate(senders):
             for number, address in enumerate(addresses):
                 with self.subTest(sender=sender, address=address):
                     tickets_before = self.Ticket.search_count([])
@@ -119,7 +120,10 @@ class TestItMailAddresses(MailCase):
                     self.assertEqual(
                         self.Ticket.search_count([]), tickets_before + 1
                     )
-                    self.assertEqual(ticket.partner_id, partner)
+                    self.assertEqual(
+                        ticket.partner_id.email_normalized, email_normalize(sender)
+                    )
+                    self.assertEqual(ticket.partner_id.user_ids, user)
                     # mails that left Odoo, and mails queued to leave later
                     recipients = [
                         email

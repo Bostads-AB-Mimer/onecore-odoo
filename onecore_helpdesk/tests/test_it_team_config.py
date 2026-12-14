@@ -1,3 +1,5 @@
+from ast import literal_eval
+
 from odoo.tests import TransactionCase, tagged
 from odoo.tools import convert_file
 
@@ -13,6 +15,8 @@ OCA_STAGE_XMLIDS = [
     "helpdesk_mgmt.helpdesk_ticket_stage_cancelled",
     "helpdesk_mgmt.helpdesk_ticket_stage_rejected",
 ]
+
+PRIORITY_LABELS = [("0", "P4"), ("1", "P3"), ("2", "P2"), ("3", "P1 (akut)")]
 
 
 @tagged("onecore", "post_install", "-at_install")
@@ -75,6 +79,36 @@ class TestItTeamConfig(TransactionCase):
                 ("res_id", "=", ticket.id),
                 ("subject", "=like", "P1:%"),
             ]
+        )
+
+    def _ticket(self, **values):
+        return self.env["helpdesk.ticket"].create(
+            {
+                "name": "Servern svarar inte",
+                "description": "Ingen kommer åt filservern.",
+                "team_id": self.team.id,
+                **values,
+            }
+        )
+
+    def _priority_labels(self, lang):
+        Ticket = self.env["helpdesk.ticket"].with_context(lang=lang)
+        return Ticket.fields_get(["priority"])["priority"]["selection"]
+
+    def _it_member(self, login, email):
+        return self.env["res.users"].create(
+            {
+                "name": login,
+                "login": login,
+                "email": email,
+                "group_ids": [
+                    (
+                        6,
+                        0,
+                        [self.env.ref("helpdesk_mgmt.group_helpdesk_user_team").id],
+                    )
+                ],
+            }
         )
 
     def _load_team_data(self, mode):
@@ -163,6 +197,13 @@ class TestItTeamConfig(TransactionCase):
         self.assertFalse(self.team.close_inactive_mail_template_id)
         self.assertEqual(self.team.closing_ticket_stage, self.stage_closed)
 
+    def test_only_solved_mails_the_requester(self):
+        template = self.env.ref("onecore_helpdesk.mail_template_ticket_solved")
+
+        self.assertEqual(self.stage_solved.mail_template_id, template)
+        other_stages = self.team._get_applicable_stages() - self.stage_solved
+        self.assertEqual(other_stages.filtered("mail_template_id").mapped("name"), [])
+
     def test_p1_mails_the_team_members_once(self):
         requester = self.env["res.partner"].create(
             {"name": "Anna Andersson", "email": "anna.andersson@mimer.nu"}
@@ -189,6 +230,11 @@ class TestItTeamConfig(TransactionCase):
 
         self.assertEqual(len(self._p1_mails(ticket)), 1)
 
+        ticket.priority = "2"
+        ticket.priority = "3"
+
+        self.assertEqual(len(self._p1_mails(ticket)), 1)
+
     def test_ticket_created_as_p1_mails_the_team(self):
         ticket = self.env["helpdesk.ticket"].create(
             {
@@ -200,3 +246,129 @@ class TestItTeamConfig(TransactionCase):
         )
 
         self.assertEqual(len(self._p1_mails(ticket)), 1)
+
+    def test_priorities_are_p1_to_p4_in_english(self):
+        self.assertEqual(self._priority_labels("en_US"), PRIORITY_LABELS)
+
+    def test_priorities_are_p1_to_p4_in_swedish(self):
+        self.env["res.lang"]._activate_lang("sv_SE")
+        # helpdesk_mgmt's Swedish label, as its translation file loads it
+        very_high = self.env.ref("helpdesk_mgmt.selection__helpdesk_ticket__priority__3")
+        very_high.update_field_translations("name", {"sv_SE": "Mycket hög"})
+        self.env.registry.clear_cache("stable")
+        self.assertEqual(dict(self._priority_labels("sv_SE"))["3"], "Mycket hög")
+
+        self.env["helpdesk.ticket"]._set_priority_labels_in_all_languages()
+
+        self.assertEqual(self._priority_labels("sv_SE"), PRIORITY_LABELS)
+
+    def test_new_ticket_without_priority_is_p3(self):
+        ticket = self._ticket()
+
+        self.assertEqual(ticket.priority, "1")
+        self.assertEqual(dict(self._priority_labels("en_US"))[ticket.priority], "P3")
+
+    def test_p1_mail_names_the_requester_and_links_the_ticket(self):
+        requester = self.env["res.partner"].create(
+            {"name": "Anna Andersson", "email": "anna.andersson@mimer.nu"}
+        )
+        ticket = self._ticket(partner_id=requester.id)
+        self.assertFalse(ticket.partner_name)
+
+        ticket.priority = "3"
+
+        body = self._p1_mails(ticket).body_html
+        self.assertIn("Anna Andersson", body)
+        self.assertIn("Servern svarar inte", body)
+        self.assertIn(
+            f'/mail/view?model=helpdesk.ticket&amp;res_id={ticket.id}"', body
+        )
+
+    def test_p1_without_a_team_mails_once_the_team_is_set(self):
+        ticket = self._ticket(
+            team_id=False,
+            category_id=self.env.ref("onecore_helpdesk.category_it_other").id,
+            priority="3",
+        )
+        self.assertFalse(ticket.team_id)
+        self.assertFalse(self._p1_mails(ticket))
+
+        ticket.team_id = self.team
+
+        mails = self._p1_mails(ticket)
+        self.assertEqual(len(mails), 1)
+        self.assertEqual(mails.recipient_ids, self.handler.partner_id)
+
+    def test_alarmed_ticket_moved_to_another_team_is_not_alarmed_again(self):
+        other_member = self._it_member("drift@test.mimer.nu", "drift@test.mimer.nu")
+        other_team = self.env["helpdesk.ticket.team"].create(
+            {"name": "Drift", "user_ids": [(6, 0, other_member.ids)]}
+        )
+        ticket = self._ticket(priority="3")
+        self.assertEqual(len(self._p1_mails(ticket)), 1)
+
+        ticket.team_id = other_team
+
+        self.assertEqual(len(self._p1_mails(ticket)), 1)
+
+        ticket.priority = "2"
+        ticket.priority = "3"
+
+        self.assertEqual(len(self._p1_mails(ticket)), 1)
+
+    def test_p1_mail_leaves_out_members_without_an_email(self):
+        without_email = self._it_member("utan.epost", False)
+        self.team.user_ids = [(4, without_email.id)]
+        self.assertFalse(without_email.partner_id.email)
+
+        ticket = self._ticket(priority="3")
+
+        self.assertEqual(
+            self._p1_mails(ticket).recipient_ids, self.handler.partner_id
+        )
+
+    def test_tickets_set_to_p1_together_are_each_alarmed_once(self):
+        first = self._ticket()
+        second = self._ticket(name="Nätverket är nere")
+        tickets = first + second
+
+        tickets.write({"priority": "3"})
+
+        self.assertEqual(len(self._p1_mails(first)), 1)
+        self.assertEqual(len(self._p1_mails(second)), 1)
+
+        tickets.write({"priority": "2"})
+        tickets.write({"priority": "3"})
+
+        self.assertEqual(len(self._p1_mails(first)), 1)
+        self.assertEqual(len(self._p1_mails(second)), 1)
+
+    def test_later_writes_do_not_alarm(self):
+        alarmed = self._ticket(priority="3")
+        not_p1 = self._ticket(name="Ny skärm")
+
+        alarmed.description = "Fortfarande nere."
+        not_p1.write({"description": "Den gamla flimrar.", "priority": "2"})
+
+        self.assertEqual(len(self._p1_mails(alarmed)), 1)
+        self.assertFalse(self._p1_mails(not_p1))
+        self.assertTrue(alarmed.p1_alarm_sent)
+        self.assertFalse(not_p1.p1_alarm_sent)
+
+    def test_p1_alarm_rule_watches_priority_and_team(self):
+        rule = self.env.ref("onecore_helpdesk.automation_p1_alarm")
+
+        self.assertEqual(rule.trigger, "on_create_or_write")
+        self.assertEqual(
+            [tuple(leaf) for leaf in literal_eval(rule.filter_domain or "[]")],
+            [
+                ("priority", "=", "3"),
+                ("team_id", "!=", False),
+                ("p1_alarm_sent", "=", False),
+            ],
+        )
+        self.assertEqual(
+            rule.trigger_field_ids,
+            self.env.ref("helpdesk_mgmt.field_helpdesk_ticket__priority")
+            + self.env.ref("helpdesk_mgmt.field_helpdesk_ticket__team_id"),
+        )
