@@ -390,6 +390,7 @@ class HelpdeskTicket(models.Model):
             for recipient in recipients
         ]
 
+    @api.private
     def message_update(self, msg, update_vals=None):
         """A mail on a closed ticket is stored but not picked up, so the sender
         gets an automatic reply."""

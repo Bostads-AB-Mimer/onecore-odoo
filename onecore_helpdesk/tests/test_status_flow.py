@@ -420,6 +420,10 @@ class TestItStatusFlow(MailCase):
         self.assertEqual(thread_id, ticket.id)
         self.assertEqual(ticket.stage_id, self.stage_awaiting_user)
 
+    def test_the_automatic_reply_cannot_be_triggered_over_rpc(self):
+        with self.assertRaises(AccessError):
+            get_public_method(self.env["helpdesk.ticket"], "message_update")
+
     def test_stage_change_via_mail_cannot_be_called_over_rpc(self):
         with self.assertRaisesRegex(AccessError, "change_ticket_status_via_mail"):
             get_public_method(
