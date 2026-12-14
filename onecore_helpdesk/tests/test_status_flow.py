@@ -4,11 +4,21 @@ from odoo import fields
 from odoo.exceptions import AccessError
 from odoo.service.model import get_public_method
 from odoo.tests import tagged
+from odoo.tools import email_normalize, html2plaintext
 
 from odoo.addons.mail.tests.common import MailCase
 
 from .test_access import EMPLOYEE, TEAM_HANDLER, create_ticket, create_user
 from .test_mail_gateway import SENDER, process_mail, reply_headers, send_message_as
+
+REQUESTER_SENDER = "Anställd A <anstalld.a@test.mimer.nu>"
+REQUESTER_ADDRESS = "anstalld.a@test.mimer.nu"
+
+
+def recipients(mail):
+    """The addresses one outgoing mail goes to, Cc included."""
+    addresses = mail["email_to"] + list(mail.get("email_cc") or [])
+    return [email_normalize(address) for address in addresses]
 
 
 @tagged("onecore", "post_install", "-at_install")
@@ -64,11 +74,7 @@ class TestItStatusFlow(MailCase):
         self.env["helpdesk.ticket.team"].close_team_inactive_tickets()
 
     def _mail_from_requester(
-        self,
-        ticket,
-        msg_id,
-        gateway_env=None,
-        sender="Anställd A <anstalld.a@test.mimer.nu>",
+        self, ticket, msg_id, gateway_env=None, sender=REQUESTER_SENDER
     ):
         """A mail that answers the ticket's first message, by default from the
         requester, an employee with an Odoo user."""
@@ -82,6 +88,149 @@ class TestItStatusFlow(MailCase):
             body="Den fungerar fortfarande inte.",
             extra=reply_headers(first_message.message_id),
         )
+
+    def _contact(self):
+        """A requester without an Odoo user, the sender of ``SENDER``."""
+        return self.env["res.partner"].create(
+            {"name": "Anna Andersson", "email": "anna.andersson@mimer.nu"}
+        )
+
+    def _set_stage_and_collect_mails(self, tickets, stage):
+        """Move the tickets in one write and return the mails that left Odoo."""
+        self.flush_tracking()
+        with self.mock_mail_gateway():
+            tickets.write({"stage_id": stage.id})
+            self.flush_tracking()
+        return self._mails
+
+    def _mail_closed_ticket(self, ticket, msg_id, sender=REQUESTER_SENDER):
+        """Mail the closed ticket and return the automatic replies it queued."""
+        template = self.env.ref("onecore_helpdesk.mail_template_closed_reply")
+        subject = template._render_field("subject", ticket.ids)[ticket.id]
+        self.flush_tracking()
+        with self.mock_mail_gateway():
+            self._mail_from_requester(ticket, msg_id, sender=sender)
+            self.flush_tracking()
+        return self._new_mails.filtered(lambda mail: mail.subject == subject)
+
+    def _addresses(self, mails):
+        return [email_normalize(mail.email_to) for mail in mails]
+
+    # Löst mails the requester
+
+    def test_solved_mails_the_requester_a_mail_that_can_be_answered(self):
+        self.requester.notification_type = "inbox"
+        self.team.inactive_tickets_day_limit_closing = 5
+        ticket = self._ticket(self.stage_in_progress)
+
+        mails = self._set_stage_and_collect_mails(ticket, self.stage_solved)
+
+        self.assertEqual([recipients(mail) for mail in mails], [[REQUESTER_ADDRESS]])
+        mail = mails[0]
+        self.assertEqual(mail["subject"], f"Ditt ärende {ticket.number} är löst")
+        self.assertEqual(email_normalize(mail["reply_to"]), self.team_address)
+        self.assertIn(mail["message_id"], ticket.message_ids.mapped("message_id"))
+        text = " ".join(html2plaintext(mail["body"]).split())
+        self.assertIn("Skrivaren på plan 3", text)
+        self.assertIn(
+            "Svara på det här mejlet om problemet finns kvar. "
+            "Annars stängs ärendet om 5 dagar.",
+            text,
+        )
+        self.assertIn(
+            f'href="{ticket.get_base_url()}/my/ticket/{ticket.id}"', mail["body"]
+        )
+
+    def test_solved_mails_the_requester_and_not_a_following_colleague(self):
+        ticket = self._ticket(self.stage_in_progress, requester=self._contact())
+        self.colleague.notification_type = "email"
+        ticket.message_subscribe(partner_ids=self.colleague.partner_id.ids)
+
+        mails = self._set_stage_and_collect_mails(ticket, self.stage_solved)
+
+        self.assertEqual(
+            [recipients(mail) for mail in mails], [["anna.andersson@mimer.nu"]]
+        )
+        self.assertEqual(
+            mails[0]["subject"], f"Ditt ärende {ticket.number} är löst"
+        )
+
+    def test_solved_mails_the_email_of_a_requester_without_a_contact(self):
+        ticket = self.env["helpdesk.ticket"].create(
+            {
+                "name": "Skrivaren på plan 3",
+                "description": "Beskrivning",
+                "partner_email": "utan.kontakt@example.com",
+                "team_id": self.team.id,
+                "stage_id": self.stage_in_progress.id,
+            }
+        )
+        self.assertFalse(ticket.partner_id)
+
+        mails = self._set_stage_and_collect_mails(ticket, self.stage_solved)
+
+        self.assertEqual(
+            [recipients(mail) for mail in mails], [["utan.kontakt@example.com"]]
+        )
+        self.assertEqual(
+            mails[0]["subject"], f"Ditt ärende {ticket.number} är löst"
+        )
+
+    def test_two_tickets_solved_together_mail_their_own_requesters(self):
+        first = self._ticket(self.stage_in_progress)
+        second = self._ticket(
+            self.stage_in_progress, requester=self.colleague.partner_id
+        )
+
+        mails = self._set_stage_and_collect_mails(first | second, self.stage_solved)
+
+        self.assertEqual(
+            sorted((mail["subject"], recipients(mail)) for mail in mails),
+            sorted(
+                [
+                    (f"Ditt ärende {first.number} är löst", [REQUESTER_ADDRESS]),
+                    (
+                        f"Ditt ärende {second.number} är löst",
+                        ["anstalld.b@test.mimer.nu"],
+                    ),
+                ]
+            ),
+        )
+
+    def test_answer_to_the_solved_mail_reopens_the_same_ticket(self):
+        ticket = self._ticket(self.stage_in_progress)
+        mails = self._set_stage_and_collect_mails(ticket, self.stage_solved)
+        self.assertEqual(len(mails), 1)
+        tickets_before = self.env["helpdesk.ticket"].search_count([])
+
+        thread_id = process_mail(
+            self.env,
+            self.team_address,
+            "Re: Skrivaren på plan 3",
+            "<reply-to-solved@test.mimer.nu>",
+            sender=REQUESTER_SENDER,
+            body="Den fungerar fortfarande inte.",
+            extra=reply_headers(mails[0]["message_id"]),
+        )
+
+        self.assertEqual(thread_id, ticket.id)
+        self.assertEqual(self.env["helpdesk.ticket"].search_count([]), tickets_before)
+        self.assertEqual(ticket.stage_id, self.stage_user_replied)
+
+    def test_waiting_and_in_progress_mail_nothing(self):
+        moves = [
+            (self.stage_in_progress, self.stage_awaiting_user),
+            (self.stage_awaiting_user, self.stage_in_progress),
+        ]
+        for source, target in moves:
+            with self.subTest(target=target.name):
+                ticket = self._ticket(source)
+
+                mails = self._set_stage_and_collect_mails(ticket, target)
+
+                self.assertEqual(ticket.stage_id, target)
+                self.assertFalse(mails)
+                self.assertFalse(self._new_mails)
 
     # Löst -> Stängt
 
@@ -271,6 +420,10 @@ class TestItStatusFlow(MailCase):
         self.assertEqual(thread_id, ticket.id)
         self.assertEqual(ticket.stage_id, self.stage_awaiting_user)
 
+    def test_the_automatic_reply_cannot_be_triggered_over_rpc(self):
+        with self.assertRaises(AccessError):
+            get_public_method(self.env["helpdesk.ticket"], "message_update")
+
     def test_stage_change_via_mail_cannot_be_called_over_rpc(self):
         with self.assertRaisesRegex(AccessError, "change_ticket_status_via_mail"):
             get_public_method(
@@ -321,3 +474,118 @@ class TestItStatusFlow(MailCase):
         self.assertEqual(len(reply), 1)
         self.assertEqual(reply.author_id, self.requester.partner_id)
         self.assertIn("Den fungerar fortfarande inte.", reply.body)
+
+    # a mail on Stängt gets an automatic reply
+
+    def test_requester_mail_on_closed_gets_one_automatic_reply_and_a_log_note(self):
+        ticket = self._ticket(self.stage_closed)
+        tickets_before = self.env["helpdesk.ticket"].search_count([])
+
+        replies = self._mail_closed_ticket(ticket, "<auto-reply@test.mimer.nu>")
+
+        self.assertEqual(self._addresses(replies), [REQUESTER_ADDRESS])
+        self.assertFalse(replies.recipient_ids)
+        for address in (replies.email_from, replies.reply_to):
+            self.assertEqual(email_normalize(address), "it-status-test@test.mimer.nu")
+        self.assertIn(f"{ticket.get_base_url()}/new/ticket", replies.body_html)
+        self.assertEqual(self.env["helpdesk.ticket"].search_count([]), tickets_before)
+        self.assertEqual(ticket.stage_id, self.stage_closed)
+        self.assertIn(
+            "<auto-reply@test.mimer.nu>", ticket.message_ids.mapped("message_id")
+        )
+        notes = ticket.message_ids.filtered(
+            lambda message: "Automatiskt svar" in (message.body or "")
+        )
+        self.assertEqual(
+            [html2plaintext(note.body).strip() for note in notes],
+            [
+                f"Automatiskt svar skickat till {REQUESTER_ADDRESS}: "
+                "ärendet är stängt."
+            ],
+        )
+        self.assertEqual(notes.subtype_id, self.env.ref("mail.mt_note"))
+
+    def test_mail_on_closed_from_an_unknown_sender_gets_an_automatic_reply(self):
+        ticket = self._ticket(self.stage_closed)
+
+        replies = self._mail_closed_ticket(
+            ticket,
+            "<unknown-sender@test.mimer.nu>",
+            sender="Okänd Avsändare <okand@example.com>",
+        )
+
+        self.assertEqual(self._addresses(replies), ["okand@example.com"])
+
+    def test_closed_ticket_replies_automatically_once_a_day(self):
+        ticket = self._ticket(self.stage_closed)
+        first = self._mail_closed_ticket(ticket, "<day-1@test.mimer.nu>")
+        self.assertEqual(self._addresses(first), [REQUESTER_ADDRESS])
+
+        ticket.sudo().closed_reply_sent_at = fields.Datetime.now() - timedelta(hours=23)
+        within_a_day = self._mail_closed_ticket(ticket, "<day-2@test.mimer.nu>")
+
+        self.assertFalse(within_a_day)
+
+        ticket.sudo().closed_reply_sent_at = fields.Datetime.now() - timedelta(hours=25)
+        a_day_later = self._mail_closed_ticket(ticket, "<day-3@test.mimer.nu>")
+
+        self.assertEqual(self._addresses(a_day_later), [REQUESTER_ADDRESS])
+
+    def test_it_handler_mail_on_closed_gets_no_automatic_reply(self):
+        ticket = self._ticket(self.stage_closed)
+
+        to_handler = self._mail_closed_ticket(
+            ticket,
+            "<from-handler@test.mimer.nu>",
+            sender="IT-handläggare <it.handlaggare@test.mimer.nu>",
+        )
+
+        self.assertFalse(to_handler)
+        self.assertIn(
+            "<from-handler@test.mimer.nu>", ticket.message_ids.mapped("message_id")
+        )
+
+        # the handler's mail does not use up the requester's reply for the day
+        to_requester = self._mail_closed_ticket(ticket, "<after-handler@test.mimer.nu>")
+
+        self.assertEqual(self._addresses(to_requester), [REQUESTER_ADDRESS])
+
+    def test_requester_mail_on_an_open_ticket_gets_no_automatic_reply(self):
+        for stage in (self.stage_solved, self.stage_awaiting_user):
+            with self.subTest(stage=stage.name):
+                ticket = self._ticket(stage)
+                self.flush_tracking()
+
+                with self.mock_mail_gateway():
+                    self._mail_from_requester(
+                        ticket, f"<open-{ticket.id}@test.mimer.nu>"
+                    )
+                    self.flush_tracking()
+
+                self.assertEqual(ticket.stage_id, self.stage_user_replied)
+                self.assertFalse(self._mails)
+                self.assertFalse(self._new_mails)
+
+    def test_requester_post_on_closed_gets_no_automatic_reply(self):
+        for from_backend in (True, False):
+            with self.subTest(from_backend=from_backend):
+                ticket = self._ticket(self.stage_closed)
+                self.flush_tracking()
+
+                with self.mock_mail_gateway():
+                    send_message_as(
+                        self.requester,
+                        ticket,
+                        "Felet är tillbaka.",
+                        suggested_recipients=from_backend,
+                    )
+                    self.flush_tracking()
+
+                self.assertFalse(
+                    [m for m in self._mails if REQUESTER_ADDRESS in recipients(m)]
+                )
+                self.assertFalse(
+                    ticket.message_ids.filtered(
+                        lambda message: "Automatiskt svar" in (message.body or "")
+                    )
+                )
