@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- The priority labels, written to every language on each upgrade -->
+    <function model="helpdesk.ticket" name="_set_priority_labels_in_all_languages"/>
+</odoo>

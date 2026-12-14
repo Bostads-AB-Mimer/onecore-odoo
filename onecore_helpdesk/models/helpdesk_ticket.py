@@ -15,6 +15,13 @@ QUESTION_BLOCKS = (
 class HelpdeskTicket(models.Model):
     _inherit = "helpdesk.ticket"
 
+    # OCA's keys, named as IT's priorities: "3" is P1, the most urgent.
+    priority = fields.Selection(
+        selection=[("0", "P4"), ("1", "P3"), ("2", "P2"), ("3", "P1 (akut)")]
+    )
+    p1_alarm_sent = fields.Boolean(
+        string="P1-larm skickat", copy=False, readonly=True
+    )
     form_id = fields.Many2one(
         comodel_name="helpdesk.ticket.form",
         string="Formulär",
@@ -53,6 +60,25 @@ class HelpdeskTicket(models.Model):
     form_question_intro = fields.Html(related="form_id.description")
     addon_question_title = fields.Char(related="addon_form_id.name")
     addon_question_intro = fields.Html(related="addon_form_id.description")
+
+    @api.model
+    def _set_priority_labels_in_all_languages(self):
+        """Name the priorities as the field does in en_US and every installed
+        language.
+
+        Relabelling a selection only changes its en_US value: the other
+        languages keep the translation from helpdesk_mgmt.
+        """
+        langs = [code for code, _name in self.env["res.lang"].get_installed()]
+        labels = dict(self._fields["priority"].selection)
+        options = self.env["ir.model.fields.selection"].search(
+            [("field_id.model", "=", self._name), ("field_id.name", "=", "priority")]
+        )
+        for option in options:
+            option.update_field_translations(
+                "name", dict.fromkeys([*langs, "en_US"], labels[option.value])
+            )
+        self.env.registry.clear_cache("stable")
 
     @api.depends("category_id")
     def _compute_form_id(self):
