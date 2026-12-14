@@ -642,7 +642,17 @@ class CoreApi:
 
     def fetch_kvv_areas(self, **kwargs):
         """All kvv areas: ``[{"code", "name", "costCenter": {...},
-        "responsible": {firstName, lastName, email, ...} | None}]``."""
+        "responsible": {id, firstName, lastName, email, ...} | None,
+        "responsibleKeycloakUserId"?: str | None}]``.
+
+        ``responsible`` is None when core cannot name the user. Without the
+        ``responsibleKeycloakUserId`` key (older core) the sync takes the id
+        from ``responsible``, and keeps the stored id when that is None too;
+        an explicit null clears it. A core that sends the key
+        sends it in every response: the assigned id when Keycloak cannot be
+        reached, and null only when nobody is assigned or Keycloak answered
+        that the user lacks the role.
+        """
         return self._get_json("/kvv-areas", **kwargs)
 
     def fetch_cost_centers(self, **kwargs):
@@ -672,9 +682,18 @@ class CoreApi:
         )
 
     def fetch_cost_center_tree(self, cost_center_id, **kwargs):
-        """Cost center tree: ``{code, name, kvvAreas: [{code, name, properties: [{code, ...}]}]}``.
+        """Cost center tree: ``{code, name, lead, deputy, leadKeycloakUserId?,
+        deputyKeycloakUserId?, kvvAreas: [{code, name, properties: [{code, ...}]}]}``.
 
         Used by the cost-center master sync for lead/deputy (distriktschef).
+        ``lead`` / ``deputy`` are Keycloak user summaries ``{id, firstName,
+        lastName, email, ...}``, or None when core cannot name the user.
+        Without a ``*KeycloakUserId`` key (older core) the sync takes the id
+        from the summary, and keeps the stored id when that is None too; an
+        explicit null clears it. A core that sends the keys
+        sends them in every response: the assigned id when Keycloak cannot be
+        reached, and null only when nobody is assigned or Keycloak answered
+        that the user lacks the role.
         """
         return self._get_json(
             f"/cost-centers/{urllib.parse.quote(str(cost_center_id), safe='')}/tree",

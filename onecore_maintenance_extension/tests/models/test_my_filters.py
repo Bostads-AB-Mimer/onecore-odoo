@@ -10,6 +10,7 @@ favorites negate them. The favorites are then evaluated the way the web
 client does (domain, group-by, sort) for all three profiles.
 """
 import json
+from unittest.mock import patch
 
 from lxml import etree
 from odoo.fields import Domain
@@ -23,7 +24,10 @@ from ..utils.test_utils import (
     create_maintenance_request,
     create_maintenance_team,
 )
+from ...models.services.management_area_service import ManagementAreaService
 from .test_status_filters import GROUP_BREAKS
+
+CORE_API_PATH = "odoo.addons.onecore_api.core_api.CoreApi"
 
 
 class MyFiltersFixture:
@@ -808,6 +812,72 @@ class TestInMyDistrictAsDistrictChef(MyFiltersFixture, TransactionCase):
             self.district_user,
             [("in_my_district", "=", True)],
             self.own_here | self.own_elsewhere | self.other_here | self.done,
+        )
+
+
+@tagged("onecore")
+class TestMyFiltersAfterKeycloakOutage(MyFiltersFixture, TransactionCase):
+    """A night when OneCore's Keycloak lookup failed sends every lead, deputy
+    and steward as None without an id: the nightly syncs keep the stored
+    ids, so "Mitt distrikt" and "Mitt område" still find the ärenden."""
+
+    def setUp(self):
+        super().setUp()
+        CostCenter = self.env["maintenance.cost.center"]
+        CostCenter.create(
+            {"code": "61120", "name": "Distrikt Öst", "lead_keycloak_id": "kc-chef-ost"}
+        )
+        CostCenter.create(
+            {
+                "code": "61140",
+                "name": "Distrikt Väst",
+                "lead_keycloak_id": "kc-chef-vast",
+                "deputy_keycloak_id": "kc-dep-vast",
+            }
+        )
+        self.ost_chef = create_internal_user(self.env, oauth_uid="kc-chef-ost")
+        self.env["ir.config_parameter"].sudo().set_param(
+            "onecore_base_url", "https://core.test"
+        )
+        self.service = ManagementAreaService(self.env)
+
+    def test_chef_still_finds_their_district_after_an_outage_sync(self):
+        trees = [
+            {"code": "61120", "name": "Distrikt Öst", "lead": None, "deputy": None},
+            {"code": "61140", "name": "Distrikt Väst", "lead": None, "deputy": None},
+        ]
+        with patch(CORE_API_PATH) as MockApi:
+            api = MockApi.return_value
+            api.fetch_cost_centers.return_value = [
+                {"id": i, "code": tree["code"]} for i, tree in enumerate(trees)
+            ]
+            api.fetch_cost_center_tree.side_effect = list(trees)
+            self.service.sync_cost_centers()
+
+        self.assertEqual(api.fetch_cost_center_tree.call_count, 2)
+        self.assertMatches(
+            self.ost_chef, [("in_my_district", "=", True)], self.own_elsewhere
+        )
+
+    def test_steward_still_finds_their_area_after_an_outage_sync(self):
+        areas = [
+            {
+                "code": "61141",
+                "name": "Väst 1",
+                "costCenter": {"code": "61140"},
+                "responsible": None,
+            }
+        ]
+        with patch(CORE_API_PATH) as MockApi:
+            api = MockApi.return_value
+            api.fetch_kvv_areas.return_value = areas
+            self.service.sync_kvv_areas()
+
+        api.fetch_kvv_areas.assert_called_once()
+        self.assertMatches(
+            self.district_user,
+            [("in_my_kvv_areas", "=", True)],
+            self.own_here | self.other_here | self.done,
         )
 
 

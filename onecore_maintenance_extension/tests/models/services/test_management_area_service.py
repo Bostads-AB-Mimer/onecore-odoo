@@ -705,6 +705,81 @@ class TestManagementAreaService(ManagementAreaTestMixin, TransactionCase):
         self.assertEqual(self._sync_with(changed), 1)
         self.assertEqual(area.responsible_name, "Vik Arie")
 
+    def _kvv_area(self, code):
+        return self.env["maintenance.kvv.area"].search([("code", "=", code)])
+
+    def _sync_steward_abc_123(self):
+        """Store area 61141 with steward abc-123 (Kim Kvartersvärd)."""
+        self._configure_onecore()
+        self._sync_with(self._kvv_area_list()[:1])
+
+    @staticmethod
+    def _unresolved_steward(**extra):
+        """Area 61141 as core sends it when it cannot name the steward."""
+        return [
+            {
+                "id": 41,
+                "code": "61141",
+                "name": "Distrikt Väst: BÄCKBY",
+                "costCenter": {"id": 4, "code": "61140", "name": "Distrikt Väst"},
+                "responsible": None,
+                **extra,
+            }
+        ]
+
+    def test_sync_kvv_areas_keeps_the_steward_when_core_sends_no_id(self):
+        self._sync_steward_abc_123()
+
+        self._sync_with(self._unresolved_steward())
+
+        area = self._kvv_area("61141")
+        self.assertEqual(area.responsible_keycloak_id, "abc-123")
+        self.assertEqual(area.responsible_name, "Kim Kvartersvärd")
+        self.assertEqual(area.responsible_email, "kim@mimer.nu")
+        self.assertEqual(area.responsible_phone, "070-123 45 67")
+
+    def test_sync_kvv_areas_keeps_the_steward_when_core_sends_the_same_id(self):
+        self._sync_steward_abc_123()
+
+        synced = self._sync_with(
+            self._unresolved_steward(responsibleKeycloakUserId="abc-123")
+        )
+
+        self.assertEqual(synced, 0)
+        area = self._kvv_area("61141")
+        self.assertEqual(area.responsible_keycloak_id, "abc-123")
+        self.assertEqual(area.responsible_name, "Kim Kvartersvärd")
+
+    def test_sync_kvv_areas_takes_another_id_without_a_name(self):
+        self._sync_steward_abc_123()
+
+        self._sync_with(self._unresolved_steward(responsibleKeycloakUserId="def-456"))
+
+        area = self._kvv_area("61141")
+        self.assertEqual(area.responsible_keycloak_id, "def-456")
+        self.assertIs(area.responsible_name, False)
+        self.assertIs(area.responsible_email, False)
+        self.assertIs(area.responsible_phone, False)
+
+    def test_sync_kvv_areas_clears_the_steward_on_an_explicit_null_id(self):
+        self._sync_steward_abc_123()
+
+        self._sync_with(self._unresolved_steward(responsibleKeycloakUserId=None))
+
+        area = self._kvv_area("61141")
+        self.assertIs(area.responsible_keycloak_id, False)
+        self.assertIs(area.responsible_name, False)
+
+    def test_sync_kvv_areas_creates_a_new_area_without_an_id(self):
+        self._configure_onecore()
+
+        self.assertEqual(self._sync_with(self._unresolved_steward()), 1)
+
+        area = self._kvv_area("61141")
+        self.assertEqual(len(area), 1)
+        self.assertIs(area.responsible_keycloak_id, False)
+        self.assertIs(area.responsible_name, False)
+
     def test_sync_kvv_areas_skips_when_not_configured(self):
         with patch(CORE_API_PATH) as MockApi:
             self.assertEqual(self.service.sync_kvv_areas(), 0)
@@ -840,6 +915,78 @@ class TestManagementAreaService(ManagementAreaTestMixin, TransactionCase):
         vast = self._cost_center("61140")
         self.assertEqual(vast.lead_keycloak_id, "kc-lead")
         self.assertEqual(vast.deputy_keycloak_id, "kc-dep")
+
+    def _sync_chefs_with_ids(self):
+        """Store Väst with lead kc-lead and deputy kc-dep, Student with
+        lead kc-student and no deputy."""
+        self._configure_onecore()
+        self._sync_cost_centers_with(self._cost_center_trees_with_keycloak_ids())
+
+    @staticmethod
+    def _unresolved_trees(**extra):
+        """Both trees as core sends them when it cannot name lead or deputy."""
+        return [
+            {"code": "61140", "name": "Distrikt Väst",
+             "lead": None, "deputy": None, **extra},
+            {"code": "61150", "name": "Mimer Student",
+             "lead": None, "deputy": None, **extra},
+        ]
+
+    def test_sync_cost_centers_keeps_lead_and_deputy_when_core_sends_no_ids(self):
+        self._sync_chefs_with_ids()
+
+        synced = self._sync_cost_centers_with(self._unresolved_trees())
+
+        self.assertEqual(synced, 0)
+        vast = self._cost_center("61140")
+        self.assertEqual(vast.lead_keycloak_id, "kc-lead")
+        self.assertEqual(vast.lead_name, "Mats Hedlund")
+        self.assertEqual(vast.lead_email, "mats@mimer.nu")
+        self.assertEqual(vast.deputy_keycloak_id, "kc-dep")
+        self.assertEqual(vast.deputy_name, "Conny Larsson")
+        student = self._cost_center("61150")
+        self.assertEqual(student.lead_keycloak_id, "kc-student")
+        self.assertEqual(student.lead_name, "Lo Student")
+
+    def test_sync_cost_centers_keeps_the_lead_when_core_sends_the_same_id(self):
+        self._sync_chefs_with_ids()
+        trees = self._cost_center_trees_with_keycloak_ids()
+        trees[0] = dict(trees[0], lead=None, leadKeycloakUserId="kc-lead")
+
+        self._sync_cost_centers_with(trees)
+
+        vast = self._cost_center("61140")
+        self.assertEqual(vast.lead_keycloak_id, "kc-lead")
+        self.assertEqual(vast.lead_name, "Mats Hedlund")
+
+    def test_sync_cost_centers_clears_the_deputy_on_an_explicit_null_id(self):
+        self._sync_chefs_with_ids()
+        trees = self._cost_center_trees_with_keycloak_ids()
+        trees[0] = dict(trees[0], deputy=None, deputyKeycloakUserId=None)
+
+        self._sync_cost_centers_with(trees)
+
+        vast = self._cost_center("61140")
+        self.assertIs(vast.deputy_keycloak_id, False)
+        self.assertIs(vast.deputy_name, False)
+        self.assertEqual(vast.lead_keycloak_id, "kc-lead")
+
+    def test_sync_cost_centers_takes_a_new_lead_with_id_and_summary(self):
+        self._sync_chefs_with_ids()
+        trees = self._cost_center_trees_with_keycloak_ids()
+        trees[0] = dict(
+            trees[0],
+            lead={"id": "kc-lead-2", "firstName": "Ny", "lastName": "Chef",
+                  "email": "ny@mimer.nu"},
+            leadKeycloakUserId="kc-lead-2",
+        )
+
+        self.assertEqual(self._sync_cost_centers_with(trees), 1)
+
+        vast = self._cost_center("61140")
+        self.assertEqual(vast.lead_keycloak_id, "kc-lead-2")
+        self.assertEqual(vast.lead_name, "Ny Chef")
+        self.assertEqual(vast.lead_email, "ny@mimer.nu")
 
     def test_sync_cost_centers_skips_when_not_configured(self):
         with patch(CORE_API_PATH) as MockApi:
