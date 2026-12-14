@@ -854,6 +854,7 @@ class TestMyFiltersAfterKeycloakOutage(MyFiltersFixture, TransactionCase):
             api.fetch_cost_center_tree.side_effect = list(trees)
             self.service.sync_cost_centers()
 
+        self.assertEqual(api.fetch_cost_center_tree.call_count, 2)
         self.assertMatches(
             self.ost_chef, [("in_my_district", "=", True)], self.own_elsewhere
         )
@@ -868,9 +869,11 @@ class TestMyFiltersAfterKeycloakOutage(MyFiltersFixture, TransactionCase):
             }
         ]
         with patch(CORE_API_PATH) as MockApi:
-            MockApi.return_value.fetch_kvv_areas.return_value = areas
+            api = MockApi.return_value
+            api.fetch_kvv_areas.return_value = areas
             self.service.sync_kvv_areas()
 
+        api.fetch_kvv_areas.assert_called_once()
         self.assertMatches(
             self.district_user,
             [("in_my_kvv_areas", "=", True)],
