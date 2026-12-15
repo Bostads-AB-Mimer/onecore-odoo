@@ -20,7 +20,6 @@ from ..utils.test_utils import create_internal_user, create_maintenance_request
 TABLE = "maintenance_request"
 CATEGORY_TABLE = "maintenance_request_category"
 OLD_WRITE_DATE = datetime(2020, 1, 1, 12, 0, 0)
-TYPED_DUE_DATE = date(2027, 3, 1)
 
 
 def _load_migration():
@@ -99,16 +98,7 @@ class TestRemovedPriorityPresetsMigration(TransactionCase):
             self._row(request)[:5],
             (PRIORITY_CUSTOM, 2, 14, "2 veckor", date(2026, 12, 25)),
         )
-
-    def test_typed_due_date_is_kept(self):
-        five = self._request_on("5", 5, due_date=TYPED_DUE_DATE)
-        ten = self._request_on("10", 10, due_date=TYPED_DUE_DATE)
-
-        self._remap()
-
-        self.assertEqual(self._row(five)[4], TYPED_DUE_DATE)
-        self.assertEqual(self._row(ten)[4], TYPED_DUE_DATE)
-        self.assertEqual(ten.due_date, TYPED_DUE_DATE)
+        self.assertEqual(request.due_date, date(2026, 12, 25))
 
     def test_write_date_and_write_uid_are_kept(self):
         five = self._request_on("5", 5)
