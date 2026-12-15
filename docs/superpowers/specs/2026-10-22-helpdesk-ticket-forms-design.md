@@ -132,7 +132,10 @@ pattern OCA uses for teams.
   (private, so not callable over RPC) creates the ticket inside
   `form_rules_skipped()`, a Python context variable a client cannot send,
   so an email to a team without a default category never bounces. No
-  context key skips it. `write` checks only when
+  context key skips it. Known gap: `mail.thread.message_process` stays
+  callable over RPC (the mailgate script uses it), and a made-up mail that
+  matches no alias falls back to the caller's model and values, so it still
+  skips the rule with values the caller picks. `write` checks only when
   the category, form or answers are in the payload, so stage moves and other
   edits on an old ticket without answers still save; the client-side check
   mirrors this (new record, or answers/form changed). A write that changes

@@ -414,7 +414,8 @@ class HelpdeskTicket(models.Model):
         category, and an email can neither pick a form nor answer questions,
         so only mail reception skips the rules (form_rules_skipped) and an
         agent completes the ticket later. Private, so no RPC client can call
-        it to skip them.
+        it directly; ``message_process`` still reaches it over RPC with the
+        caller's values when the mail matches no alias.
 
         An unknown sender gets a contact, the ticket's requester and the
         message's author, so IT's answers have someone to go to."""
