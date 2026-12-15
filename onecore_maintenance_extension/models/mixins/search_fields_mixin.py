@@ -297,7 +297,7 @@ class SearchFieldsMixin(models.AbstractModel):
         if parsed is None:
             return NotImplemented
         team_ids, negate = parsed
-        # browse, not search: archived teams still have members.
+        # browse, not search: an archived team id resolves to no orderers, so its domain is empty.
         Team = self.env["maintenance.team"]
         teams = Team.browse(team_ids).exists()
         domain = Domain(Team._ordered_domain(list(teams._orderer_team_ids())))

@@ -37,7 +37,7 @@ class ResUsers(models.Model):
             "Resursgruppen där användarens beställningar räknas under "
             "Bevakning, och dit Återsänd skickar ärenden tillbaka. Måste "
             "vara en grupp användaren är medlem i. Utan huvudgrupp används "
-            "den första gruppen."
+            "den först skapade gruppen."
         ),
     )
 

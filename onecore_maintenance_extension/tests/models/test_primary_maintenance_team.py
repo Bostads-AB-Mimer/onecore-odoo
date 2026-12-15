@@ -60,8 +60,9 @@ class TestPrimaryMaintenanceTeamField(PrimaryTeamFixture, TransactionCase):
         self.assertIn("Huvud C (test)", str(ctx.exception))
 
     def test_group_the_user_is_not_in_is_refused_on_create(self):
-        with self.assertRaises(ValidationError):
+        with self.assertRaises(ValidationError) as ctx:
             create_internal_user(self.env, primary_maintenance_team_id=self.team_c.id)
+        self.assertIn("Huvud C (test)", str(ctx.exception))
 
     def test_own_group_is_saved(self):
         self.multi.primary_maintenance_team_id = self.team_b
