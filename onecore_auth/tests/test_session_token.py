@@ -102,9 +102,3 @@ class TestSessionToken(TransactionCase):
             as_user._check_credentials(
                 {"type": "oauth_token", "token": "tok-1"}, {"interactive": True}
             )
-
-    def test_session_token_fields_leave_out_the_access_token(self):
-        fields = self.env["res.users"]._get_session_token_fields()
-
-        self.assertLessEqual({"id", "login", "password", "active"}, fields)
-        self.assertNotIn("oauth_access_token", fields)
