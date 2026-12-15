@@ -147,8 +147,8 @@ pattern OCA uses for teams.
   form, and never in a write that also carries the category or the form;
   answers written to the other block in the same write are still checked.
   The client-side check mirrors this exemption: on a saved ticket it skips a
-  block with a form whose questions carry either flag, unless a form is
-  among the unsaved changes. Agents are not
+  block with a form whose questions carry either flag, unless the category
+  or the form is among the unsaved changes. Agents are not
   exempt: a
   category with one form preselects it, so the rule rarely costs them a
   click. If IT later wants to re-categorise email tickets without a form,
