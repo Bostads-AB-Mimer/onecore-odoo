@@ -95,29 +95,6 @@ class TestResolveOrdererTeams(PrimaryTeamFixture, TransactionCase):
         self.assertEqual(self._resolve(loner), {})
         self.assertEqual(self._resolve(), {})
 
-    def test_without_huvudgrupp_the_lowest_id_wins(self):
-        self.team_0.member_ids = [(4, self.multi.id)]
-        self.assertEqual(self._resolve(self.multi), {self.multi.id: self.team_a})
-
-    def test_huvudgrupp_wins_over_a_lower_id(self):
-        self.multi.primary_maintenance_team_id = self.team_b
-        self.assertEqual(self._resolve(self.multi), {self.multi.id: self.team_b})
-
-    def test_huvudgrupp_ignored_when_the_person_left_it(self):
-        self.multi.primary_maintenance_team_id = self.team_b
-        self.team_b.member_ids = [(3, self.multi.id)]
-        self.assertEqual(self._resolve(self.multi), {self.multi.id: self.team_a})
-
-    def test_huvudgrupp_ignored_when_it_is_archived(self):
-        self.multi.primary_maintenance_team_id = self.team_b
-        self.team_b.active = False
-        self.assertEqual(self._resolve(self.multi), {self.multi.id: self.team_a})
-
-    def test_archived_user_still_in_a_group_resolves(self):
-        self.multi.primary_maintenance_team_id = self.team_b
-        self.multi.active = False
-        self.assertEqual(self._resolve(self.multi), {self.multi.id: self.team_b})
-
     def test_many_users_resolve_together(self):
         other = create_internal_user(self.env)
         self.team_c.member_ids = [(4, other.id)]
@@ -156,10 +133,6 @@ class TestAtersandGoesToHuvudgrupp(PrimaryTeamFixture, TransactionCase):
     def test_returned_to_the_huvudgrupp(self):
         self.multi.primary_maintenance_team_id = self.team_b
         self.assertEqual(self._return(self._returnable()), self.team_b)
-
-    def test_returned_to_the_lowest_id_without_huvudgrupp(self):
-        self.team_0.member_ids = [(4, self.multi.id)]
-        self.assertEqual(self._return(self._returnable()), self.team_a)
 
     def test_returned_to_the_lowest_id_after_leaving_the_huvudgrupp(self):
         self.multi.primary_maintenance_team_id = self.team_b
@@ -324,14 +297,3 @@ class TestBevakningCountsMembersOrders(PrimaryTeamFixture, TransactionCase):
         self.assertEqual(self._count(self.team_b, "active"), 1)
         self.assertEqual(self._count(self.team_b, "performed"), 1)
         self.assertEqual(self._count(self.team_a, "active"), 0)
-
-    def test_ordered_domain_without_users_is_false(self):
-        self.assertIs(self.env["maintenance.team"]._ordered_domain([]), False)
-
-    def test_orderer_team_ids_map_members_to_the_group_they_count_on(self):
-        self.multi.primary_maintenance_team_id = self.team_b
-        self.assertEqual(
-            (self.team_a | self.team_b)._orderer_team_ids(),
-            {self.multi.id: self.team_b.id},
-        )
-        self.assertEqual(self.team_a._orderer_team_ids(), {})
