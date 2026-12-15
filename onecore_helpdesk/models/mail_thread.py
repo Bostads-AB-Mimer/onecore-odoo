@@ -1,6 +1,7 @@
 import re
 
-from odoo import api, models
+from odoo import _, api, models
+from odoo.exceptions import AccessError
 from odoo.tools import email_normalize
 
 # The part before the @ of an address that only a system sends from
@@ -55,7 +56,24 @@ class MailThread(models.AbstractModel):
     @api.model
     def _message_route_process(self, message, message_dict, routes):
         """Tell the ticket whether the incoming mail is automated: only here are
-        its headers at hand."""
+        its headers at hand.
+
+        ``message_process`` is public, so a logged-in user can hand it a
+        made-up mail. One that matches no alias takes the fallback route and
+        would create an IT ticket as the caller, with the caller's values.
+        Such a route is refused unless the caller runs in sudo, as the
+        fetchmail cron and "Fetch now" do. Mail to an IT address (an alias
+        route) and replies to an existing ticket are not affected."""
+        if not self.env.su and any(
+            route[0] == "helpdesk.ticket" and not route[1] and not route[4]
+            for route in routes or []
+        ):
+            raise AccessError(
+                _(
+                    "Ärenden skapas från e-post bara när e-posten tas emot. "
+                    "Skapa ärendet i formuläret i stället."
+                )
+            )
         automated = self._is_automated_mail(message_dict.get("email_from"), message)
         return super(
             MailThread, self.with_context(automated_mail=automated)

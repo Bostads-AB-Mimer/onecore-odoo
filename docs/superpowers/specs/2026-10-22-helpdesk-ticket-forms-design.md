@@ -132,10 +132,12 @@ pattern OCA uses for teams.
   (private, so not callable over RPC) creates the ticket inside
   `form_rules_skipped()`, a Python context variable a client cannot send,
   so an email to a team without a default category never bounces. No
-  context key skips it. Known gap: `mail.thread.message_process` stays
-  callable over RPC (the mailgate script uses it), and a made-up mail that
-  matches no alias falls back to the caller's model and values, so it still
-  skips the rule with values the caller picks. `write` checks only when
+  context key skips it. `mail.thread.message_process` stays callable over
+  RPC (the mailgate script uses it), and a made-up mail that matches no
+  alias would fall back to the caller's model and values: such a route to
+  `helpdesk.ticket` is refused (`AccessError`) unless the caller runs in
+  sudo, as fetched mail and the cron do. Mail to an IT address gets that
+  address's team and category whoever hands it in. `write` checks only when
   the category, form or answers are in the payload, so stage moves and other
   edits on an old ticket without answers still save; the client-side check
   mirrors this (new record, or answers/form changed). A write that changes
@@ -395,7 +397,8 @@ it into each form, it is a form record of its own that categories point at:
   replicator and program questions and has no intro text.
 - The mail gateway now always skips the ticket rules: an email can neither
   pick a form nor answer questions. Only mail reception does, through
-  `form_rules_skipped()`, which a client cannot set. The team's default
+  `form_rules_skipped()`, which a client cannot set; a made-up mail to no
+  IT address is refused unless the gateway runs in sudo. The team's default
   category is still applied in `create`.
 - Tried and rejected on the way: questions on the category record itself
   (not reachable from the Formulär list, and a second place to maintain
