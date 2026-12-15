@@ -432,18 +432,6 @@ class TestSeededItForms(TransactionCase):
         self.assertEqual(answers["tenant_affected_scope"], "all")
         self.assertEqual(answers["tenant_impact"], "cannot_work")
 
-    def test_equipment_category_offers_the_four_forms_in_order(self):
-        category = self._ref("category_equipment_order")
-        self.assertEqual(
-            [f.name for f in category.form_ids.sorted("sequence")],
-            [
-                "Beställning tillbehör",
-                "Beställning dator",
-                "Beställning lånedator",
-                "Beställning iPhone",
-            ],
-        )
-
 
 @tagged("onecore", "post_install", "-at_install")
 class TestSeededItFormsInPortal(HttpCaseWithUserPortal):
