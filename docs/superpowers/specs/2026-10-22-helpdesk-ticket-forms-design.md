@@ -229,13 +229,39 @@ Initial forms, based on the current intranet "Felanmälan IT" form:
   - `impact` selection, label "Hur drabbas du/ni?". Options from
     the current intranet form; if unavailable, seed: "Kan arbeta som
     vanligt", "Kan arbeta med begränsningar", "Kan inte arbeta".
-- Screenshots of the remaining intranet forms are expected from the
-  product owner; when they arrive, this section is extended with one seeded
-  form per screenshot, same conventions.
-- Other categories (Beställning av utrustning, Beställning av Teams,
-  Felanmälan hyresgäster och sökande, Beställning IT i fastigheter,
-  Övriga IT-frågor): no forms seeded. They behave as plain title +
-  description until IT adds forms in the UI.
+- The other forms were transcribed from the Topdesk self-service portal and
+  seeded in separate `noupdate` blocks with new xml-ids (11 forms in all, plus
+  Felanmälan IT above). Each question has an English `name` that is unique
+  across all forms, because the portal uses it as the input id. Every form has
+  an intro text; text that Topdesk showed between questions or on a category
+  landing page sits in the intro of the forms it concerns.
+  - **Beställning av utrustning**: "Beställning tillbehör", "Beställning
+    dator", "Beställning lånedator", "Beställning iPhone". Topdesk's dator
+    form with a radio for new or loan computer is split into two forms.
+    iPhone has no required question.
+  - **Beställning av Teams**: "Beställ nytt Team" and "Ta bort befintligt
+    Team" (split from Topdesk's single form with a radio). The warning that
+    documents cannot be restored sits in the intro of the removal form.
+  - **Beställning IT i fastigheter**: "Beställning VLAN85 till fastighet",
+    "Beställning fördelningsswitch", "Beställning telefoni fastigheter",
+    "Beställning av IP-adresser" (no required question).
+  - **Felanmälan hyresgäster och sökande**: "Felanmälan för hyresgäster och
+    sökande", with the two required questions "Vilka påverkas?" and "Hur
+    drabbas de?" on the form itself (tenant wording, so the employee Påverkan
+    add-on is not used). No "Kategori" question. The intro asks for the
+    tenant's name and how to reach them, and says not to write personnummer.
+  - **Övriga IT-frågor**: no form. The category is the team's default for mail
+    and stays without a form so that mail and API payloads work.
+  - Manager approval is not built, so the approval sentence from Topdesk is
+    removed. All forms go to the IT team through their category.
+  - Known limits compared with Topdesk: radio buttons become a dropdown
+    (selection), questions have no (i) help text, there is no landing page per
+    category (its text is repeated in the forms' intros), no text or images
+    between questions (no product photos), and links to the management system
+    are plain text. The Excel template for IP addresses is not linked: the
+    intro asks the requester to ask IT for it, until IT has agreed where it
+    lives. Existing tickets in these categories have no form and ask for one
+    when saved in the backend.
 
 The exact labels and option lists are content, owned by IT. The builder
 should make them easy to change (they are, since they live in the
