@@ -181,18 +181,12 @@ class TestStatusFilters(TransactionCase):
                 self.assertEqual(Request.search(scope + [negation]), self.requests - active)
 
     def test_open_filters_leave_performed_out(self):
-        """Blockerat, Klart and Ej schemalagt read as "open" next to Aktiva,
-        so they share its definition: a performed request is in none of them."""
+        """Ej schemalagt reads as "open" next to Aktiva, so it shares its
+        definition: a performed request is not in it."""
         # No request in the fixture has a planned date.
         self.assertEqual(
             self._search("unscheduled", "active"), self._with_status("status_active")
         )
-        for name, state in (("kanban_state_block", "blocked"), ("kanban_state_done", "done")):
-            with self.subTest(filter=name):
-                self.requests.write({"kanban_state": state})
-                self.assertEqual(
-                    self._search(name, "active"), self._with_status("status_active")
-                )
 
     # ------------------------------------------------------------------
     # Where lists open with filters already on
@@ -244,7 +238,14 @@ class TestStatusFilters(TransactionCase):
 
         self.assertEqual([name for name, n in names.items() if n > 1], [])
         self.assertEqual(self.filters["done"].get("string"), "Avslutade")
-        self.assertIn("kanban_state_done", names)
+
+    def test_ball_filters_are_gone(self):
+        """Blockerat and Klart (the ball's states) are no longer offered, and
+        no filter reads kanban_state."""
+        self.assertNotIn("kanban_state_block", self.filters)
+        self.assertNotIn("kanban_state_done", self.filters)
+        for node in self.arch.iter("filter"):
+            self.assertNotIn("kanban_state", node.get("domain") or "", node.get("name"))
 
     def test_labels(self):
         self.assertEqual(
