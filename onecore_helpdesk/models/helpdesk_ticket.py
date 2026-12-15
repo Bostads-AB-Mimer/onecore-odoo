@@ -217,10 +217,13 @@ class HelpdeskTicket(models.Model):
         """The answer fields in ``vals`` whose write changes the questions on
         the form (the gear editor, read format) rather than plain answers.
 
-        The definition_changed flag comes from the client, so it only counts
-        where Odoo acts on it: Properties.write stores the new definition on
-        the block's container, which checks that the user may write the form.
-        A flagged block without a container changes no questions.
+        A block counts when one of its questions carries definition_changed
+        (added or changed) or definition_deleted (deleted), the two flags
+        Odoo's Properties.write acts on. The flags come from the client, so
+        they only count where Odoo acts on them: Properties.write stores the
+        new definition on the block's container, which checks that the user
+        may write the form. A flagged block without a container changes no
+        questions.
         """
         return {
             field_name
@@ -228,7 +231,8 @@ class HelpdeskTicket(models.Model):
             if self.mapped(container)
             and isinstance(vals.get(field_name), list)
             and any(
-                isinstance(prop, dict) and prop.get("definition_changed")
+                isinstance(prop, dict)
+                and (prop.get("definition_changed") or prop.get("definition_deleted"))
                 for prop in vals[field_name]
             )
         }
@@ -273,8 +277,9 @@ class HelpdeskTicket(models.Model):
             field_name for field_name, _c in QUESTION_BLOCKS if field_name in vals
         }
         # Read before super(): Odoo's Properties.write strips the
-        # definition_changed flags from these dicts. A write that also
-        # carries the category or the form is never a question edit.
+        # definition_changed and definition_deleted flags from these dicts.
+        # A write that also carries the category or the form is never a
+        # question edit.
         definition_blocks = (
             set() if touches_container else self._definition_edit_blocks(vals)
         )

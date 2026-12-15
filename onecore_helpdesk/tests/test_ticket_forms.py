@@ -447,10 +447,11 @@ class TestTicketForms(TransactionCase):
         "definition_changed": True,
     }
 
-    def _handler_ticket_with_a_required_question(self, answer="3"):
-        """A ticket whose form has a required question, in a category without
-        add-on, as a handler who may not write forms. Without ``answer`` the
-        question is left unanswered, as on a ticket older than the question."""
+    def _handler_ticket_with_a_required_question(self, answer="3", user=None):
+        """A ticket whose form has a required question and an optional one,
+        in a category without add-on, as a handler who may not write forms,
+        or as ``user`` when given. Without ``answer`` the required question is
+        left unanswered, as on a ticket older than the question."""
         form = self.Form.create(
             {
                 "name": "Skrivare",
@@ -461,20 +462,22 @@ class TestTicketForms(TransactionCase):
                         "string": "Antal sidor",
                         "type": "char",
                         "required": True,
-                    }
+                    },
+                    {"name": "toner", "string": "Toner", "type": "char"},
                 ],
             }
         )
-        handler = self.env["res.users"].create(
-            {
-                "name": "Hanna Handläggare",
-                "login": "hanna.handlaggare@test.mimer.nu",
-                "email": "hanna.handlaggare@test.mimer.nu",
-                "group_ids": [
-                    (6, 0, [self.env.ref("helpdesk_mgmt.group_helpdesk_user").id])
-                ],
-            }
-        )
+        if not user:
+            user = self.env["res.users"].create(
+                {
+                    "name": "Hanna Handläggare",
+                    "login": "hanna.handlaggare@test.mimer.nu",
+                    "email": "hanna.handlaggare@test.mimer.nu",
+                    "group_ids": [
+                        (6, 0, [self.env.ref("helpdesk_mgmt.group_helpdesk_user").id])
+                    ],
+                }
+            )
         vals = {"category_id": self.category_equipment.id, "form_id": form.id}
         if answer:
             ticket = self._ticket(properties={"pages": answer}, **vals)
@@ -491,7 +494,71 @@ class TestTicketForms(TransactionCase):
                 ).id
             )
         self.assertFalse(ticket.addon_form_id)
-        return ticket.with_user(handler)
+        return ticket.with_user(user)
+
+    def _form_manager(self):
+        return self.env["res.users"].create(
+            {
+                "name": "Fia Formuläradmin",
+                "login": "fia.formularadmin@test.mimer.nu",
+                "email": "fia.formularadmin@test.mimer.nu",
+                "group_ids": [
+                    (6, 0, [self.env.ref("helpdesk_mgmt.group_helpdesk_manager").id])
+                ],
+            }
+        )
+
+    def _delete_question(self, definition, name):
+        """Flag a question the way the gear editor's delete does: only
+        ``definition_deleted``."""
+        for prop in definition:
+            if prop["name"] == name:
+                prop["definition_deleted"] = True
+        return definition
+
+    def test_deleting_a_question_on_a_ticket_missing_a_required_answer_is_allowed(self):
+        ticket = self._handler_ticket_with_a_required_question(
+            answer=None, user=self._form_manager()
+        )
+        definition = self._delete_question(self._read(ticket), "toner")
+
+        ticket.write({"properties": definition})
+
+        self.assertEqual([p["name"] for p in ticket.form_id.ticket_properties], ["pages"])
+        self.assertEqual(self._names(ticket), ["pages"])
+
+    def test_deleting_a_question_needs_write_access_to_the_form(self):
+        ticket = self._handler_ticket_with_a_required_question(answer=None)
+        definition = self._delete_question(self._read(ticket), "toner")
+
+        with self.assertRaisesRegex(AccessError, r"helpdesk\.ticket\.form"):
+            ticket.write({"properties": definition})
+
+    def test_delete_flag_on_a_block_without_form_is_not_a_question_change(self):
+        ticket = self._handler_ticket_with_a_required_question(answer=None)
+        flagged = [
+            {"name": "extra", "string": "Extra", "type": "char", "definition_deleted": True}
+        ]
+
+        with self.assertRaisesRegex(ValidationError, "Antal sidor"):
+            ticket.write({"addon_properties": flagged})
+
+    def test_adding_and_requiring_questions_on_a_ticket_missing_a_required_answer(self):
+        ticket = self._handler_ticket_with_a_required_question(
+            answer=None, user=self._form_manager()
+        )
+        definition = self._read(ticket)
+        for prop in definition:
+            if prop["name"] == "toner":
+                prop.update(required=True, definition_changed=True)
+        definition.append(dict(self.NEW_REQUIRED_QUESTION))
+
+        ticket.write({"properties": definition})
+
+        self.assertEqual(
+            [(p["name"], p.get("required")) for p in ticket.form_id.ticket_properties],
+            [("pages", True), ("toner", True), ("building", True)],
+        )
 
     def test_question_flag_on_a_block_without_form_is_not_a_question_change(self):
         ticket = self._handler_ticket_with_a_required_question(answer=None)
@@ -675,7 +742,6 @@ class TestTicketForms(TransactionCase):
         for prop in definition:
             if prop["name"] == "port_replicator":
                 prop["definition_deleted"] = True
-                prop["definition_changed"] = True
 
         first.write({"properties": definition})
 
