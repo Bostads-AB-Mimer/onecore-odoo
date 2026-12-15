@@ -55,7 +55,7 @@ class TestMaintenanceRequestDueDate(FakerMixin, TransactionCase):
     def test_due_date_with_priority_and_request_date(self):
         """Due date should be request_date + priority_expanded days if start_date is not set."""
         request_date = date.today()
-        priority_days = 5
+        priority_days = 7
         request = create_maintenance_request(
             self.env, request_date=request_date, priority_expanded=str(priority_days)
         )
@@ -66,7 +66,7 @@ class TestMaintenanceRequestDueDate(FakerMixin, TransactionCase):
         """Due date should be start_date + priority_expanded days if start_date is set."""
         request_date = date.today()
         start_date = request_date + timedelta(days=2)
-        priority_days = 5
+        priority_days = 7
         request = create_maintenance_request(
             self.env,
             request_date=request_date,
