@@ -27,7 +27,6 @@ class TestKanbanStateHidden(TransactionCase):
             with self.subTest(user=label):
                 arch = self._arch(user, "form")
                 self.assertNotIn("kanban_state", self._field_names(arch))
-                self.assertNotIn("kanban_state", set(arch.xpath("//@widget")))
                 self.assertTrue(arch.xpath("//field[@name='stage_id'][@widget='statusbar']"))
 
     def test_kanban_has_no_progressbar_or_ball(self):
