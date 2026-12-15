@@ -420,7 +420,7 @@ class TestFieldChangeTracker(TransactionCase):
         request = create_maintenance_request(
             self.env,
             description="Old description",
-            priority_expanded="5",
+            priority_expanded="1",
             start_date=date(2023, 1, 15),
             hidden_from_my_pages=False,
         )
@@ -430,7 +430,7 @@ class TestFieldChangeTracker(TransactionCase):
             request,
             {
                 "description": "New description",
-                "priority_expanded": "10",
+                "priority_expanded": "7",
                 "start_date": date(2023, 2, 20),
                 "hidden_from_my_pages": True,
             },
@@ -449,8 +449,8 @@ class TestFieldChangeTracker(TransactionCase):
 
         # Check selection field formatting
         priority_change = next((c for c in change_texts if "Prioritet" in c), None)
-        self.assertIn("5 dagar", priority_change)
-        self.assertIn("10 dagar", priority_change)
+        self.assertIn("1 dag", priority_change)
+        self.assertIn("7 dagar", priority_change)
         self.assertIn("→", priority_change)
 
     def test_many2one_field_change_formatting(self):
@@ -491,10 +491,10 @@ class TestFieldChangeTracker(TransactionCase):
 
         # Test priority change
         change = self.change_tracker._format_field_change(
-            request._fields["priority_expanded"], "5", "10", "Priority"
+            request._fields["priority_expanded"], "1", "7", "Priority"
         )
-        self.assertIn("5 dagar", change)
-        self.assertIn("10 dagar", change)
+        self.assertIn("1 dag", change)
+        self.assertIn("7 dagar", change)
         self.assertIn("→", change)
 
         # Test setting from empty
@@ -577,7 +577,7 @@ class TestFieldChangeTracker(TransactionCase):
 
         # Update with change tracking enabled (clear creating_records context)
         request.with_context(creating_records=False).write(
-            {"description": "Updated description", "priority_expanded": "10"}
+            {"description": "Updated description", "priority_expanded": "1"}
         )
 
         # Should have posted a new message
@@ -613,7 +613,7 @@ class TestFieldChangeTracker(TransactionCase):
 
         # Update both records
         changes = self.change_tracker.track_field_changes(
-            requests, {"priority_expanded": "10"}
+            requests, {"priority_expanded": "1"}
         )
 
         # Should track changes for both records
