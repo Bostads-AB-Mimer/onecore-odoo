@@ -44,7 +44,7 @@ CLAUDE.local.md
 # Local AI e2e testing files
 .playwright-cli
 
-# Local AI planning / dev files (save docs/superpowers however for tracking plans)
+# Local AI planning / dev files. docs/superpowers/ (specs and plans) may be committed on epic branches only; it is removed before the epic merges to main, and CI fails PRs to main that contain it.
 .superpowers
 
 # Local backups

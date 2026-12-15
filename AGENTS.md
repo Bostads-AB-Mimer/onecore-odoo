@@ -88,6 +88,7 @@ Odoo 19 addons that Bostads AB Mimer uses for ärenden (maintenance requests). O
 - A check that previews an action (a button's visibility, a "can I?" method) calls the same helper as the action.
 - Code, identifiers, test names, fixtures and comments are in English; UI strings are in Swedish. Comments say what the code does; why it changed, and ticket numbers, go in the PR.
 - Remove code your change supersedes, and don't ship code for a follow-up card ahead of time.
+- Specs and plans (`docs/superpowers/`) may be committed on epic branches, where they help during the work, and are removed before the epic merges to main. A CI check fails PRs to main that contain them. Write the decisions in the PR description and the card.
 - When you add or rename something this file names, update this file in the same PR.
 
 ### Security
