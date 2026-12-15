@@ -1,0 +1,5 @@
+// The column resize handle takes the touch drag, so the browser does not pan
+// the table and cancel the resize.
+.o_list_renderer th .o_resize {
+    touch-action: none;
+}
