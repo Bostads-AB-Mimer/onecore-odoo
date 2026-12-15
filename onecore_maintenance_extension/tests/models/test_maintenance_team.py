@@ -271,11 +271,11 @@ class TestMaintenanceTeamCard(TransactionCase):
                     paths.add(action["path"])
         self.assertEqual(len(paths), len(QUEUE_FIELDS) + len(ORDERED_FIELDS))
 
-    def test_request_returned_to_a_third_team_is_active_in_bevakning(self):
+    def test_order_from_someone_in_no_group_counts_on_no_card(self):
         """Returned by the contractor to an orderer in no resource group, the
-        request goes to Kundcenter: still open with another team, so it is
-        Aktiva in the department's Bevakning, and Ny kundinfo stays a subset
-        of Aktiva + Utförda."""
+        request goes to Kundcenter. Bevakning counts what a group's members
+        ordered, so a colleague in the same department who is in no group is
+        not counted, in the number or in the list."""
         loner = create_internal_user(self.env, ad_office_location="Testavdelning Väst")
         returned = self._request(
             loner, self.ost, "onecore_maintenance_extension.stage_atersand"
@@ -283,16 +283,12 @@ class TestMaintenanceTeamCard(TransactionCase):
         returned.recently_added_tenant = True
         self.assertNotIn(returned.maintenance_team_id, self.vast | self.ost)
 
-        self.assertIn(
+        self.assertNotIn(
             returned, self._opened(self.vast, "action_open_ordered_requests", "active")
         )
-        counts = self._counts(self.vast, ORDERED_FIELDS)
-        self.assertEqual(counts["active"], 4)
+        self.assertEqual(self._counts(self.vast, ORDERED_FIELDS)["active"], 3)
         new_info = self._opened(self.vast, "action_open_ordered_requests", "new_info")
-        active_or_performed = self._opened(
-            self.vast, "action_open_ordered_requests", "active"
-        ) | self._opened(self.vast, "action_open_ordered_requests", "performed")
-        self.assertLessEqual(new_info, active_or_performed)
+        self.assertNotIn(returned, new_info)
 
     def test_opened_lists_hold_the_expected_requests(self):
         self.assertEqual(

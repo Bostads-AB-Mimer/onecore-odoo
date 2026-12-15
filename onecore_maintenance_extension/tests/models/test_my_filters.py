@@ -327,7 +327,7 @@ class TestMyFilters(MyFiltersFixture, TransactionCase):
     # ------------------------------------------------------------------
     # ordered_by_team_id
     # ------------------------------------------------------------------
-    def test_ordered_by_team_id_resolves_to_the_members_departments(self):
+    def test_ordered_by_team_id_resolves_to_what_the_members_ordered(self):
         """What the team's people ordered — wherever the requests sit now."""
         self.assertMatches(
             self.kundcenter_user,
@@ -340,7 +340,7 @@ class TestMyFilters(MyFiltersFixture, TransactionCase):
             self.other_here | self.blank,
         )
 
-    def test_ordered_by_team_id_unions_the_departments_of_all_members(self):
+    def test_ordered_by_team_id_unions_every_members_orders(self):
         self.vast_team.member_ids = [(4, self.kundcenter_user.id)]
 
         self.assertMatches(
@@ -358,15 +358,14 @@ class TestMyFilters(MyFiltersFixture, TransactionCase):
             self.env["maintenance.request"],
         )
 
-    def test_ordered_by_team_id_ignores_members_without_department(self):
-        """The blank member adds no department, and must not turn the filter
-        into 'requests with an empty department'."""
+    def test_ordered_by_team_id_counts_members_without_department(self):
+        """A member with no AD unit still ordered what they created."""
         self.ost_team.member_ids = [(4, self.blank_user.id)]
 
         self.assertMatches(
             self.district_user,
             [("ordered_by_team_id", "=", self.ost_team.id)],
-            self.env["maintenance.request"],
+            self.blank,
         )
 
     def test_ordered_by_team_id_accepts_several_teams(self):

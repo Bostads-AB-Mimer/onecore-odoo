@@ -98,8 +98,8 @@ class SearchFieldsMixin(models.AbstractModel):
         "Beställt av resursgrupp",
         store=False,
         search="_search_ordered_by_team_id",
-        help="Ärenden beställda av någon av resursgruppens medlemmars "
-        "avdelningar.",
+        help="Ärenden beställda av resursgruppens medlemmar, räknade på "
+        "var och ens huvudgrupp.",
     )
     # The domains behind the overview's numbers (AreaOverviewService). Not in
     # the search view: nobody types a team or area id.
@@ -291,20 +291,16 @@ class SearchFieldsMixin(models.AbstractModel):
         return ~domain if operator in ("!=", "not in") else domain
 
     def _search_ordered_by_team_id(self, operator, value):
-        """Requests ordered by any department a member of the team belongs to
-        (see maintenance.team._member_departments)."""
+        """Requests ordered by the people whose orders count on the team
+        (see maintenance.team._orderer_team_ids)."""
         parsed = self._id_search_values(operator, value)
         if parsed is None:
             return NotImplemented
         team_ids, negate = parsed
-        # browse, not search: archived teams still have members with
-        # departments.
-        departments = self.env["maintenance.team"].browse(team_ids)._member_departments()
-        domain = (
-            Domain("ordering_department", "in", sorted(departments))
-            if departments
-            else Domain(False)
-        )
+        # browse, not search: archived teams still have members.
+        Team = self.env["maintenance.team"]
+        teams = Team.browse(team_ids).exists()
+        domain = Domain(Team._ordered_domain(list(teams._orderer_team_ids())))
         return ~domain if negate else domain
 
     @staticmethod

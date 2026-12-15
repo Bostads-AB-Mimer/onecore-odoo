@@ -17,11 +17,10 @@ QUEUE_BUCKETS = {
     "returned": ("onecore_maintenance_extension.stage_atersand",),
     "new_info": None,
 }
-# "Bevakning av beställningar": what the team's people ordered that sits with
-# someone else. Active is everything not Utförd or Avslutad, so Väntar på
+# "Bevakning av beställningar": what the team's members ordered (each counted
+# on their Huvudgrupp, else their lowest-id group) that sits with someone else. Active is everything not Utförd or Avslutad, so Väntar på
 # handläggning counts (the order is still out, picked up or not), and so does
-# Återsänd: a request returned to a third team, e.g. Kundcenter because the
-# orderer is in no resource group, is still open with someone else.
+# Återsänd: a request returned to a third team is still open with someone else.
 ORDERED_BUCKETS = {
     "active": (
         "maintenance.stage_0",
