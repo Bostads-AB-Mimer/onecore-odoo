@@ -1,3 +1,5 @@
+import contextlib
+import contextvars
 from datetime import timedelta
 
 from markupsafe import Markup, escape
@@ -13,6 +15,23 @@ QUESTION_BLOCKS = (
     ("properties", "form_id"),
     ("addon_properties", "addon_form_id"),
 )
+
+# Set only while the mail gateway creates a ticket (message_new). A Python
+# context variable, not an Odoo context key: an RPC client sends the context
+# and could set a key, but cannot reach this variable.
+_form_rules_skipped = contextvars.ContextVar(
+    "onecore_helpdesk_form_rules_skipped", default=False
+)
+
+
+@contextlib.contextmanager
+def form_rules_skipped():
+    """Skip the category/form/answer rules for tickets created in the block."""
+    token = _form_rules_skipped.set(True)
+    try:
+        yield
+    finally:
+        _form_rules_skipped.reset(token)
 
 
 class HelpdeskTicket(models.Model):
@@ -110,19 +129,34 @@ class HelpdeskTicket(models.Model):
                     )
                 )
 
+    # The category is read in sudo: the constraint also runs when the related
+    # field is recomputed, for users who cannot read the category's add-on.
+    @api.constrains("addon_form_id")
+    def _check_addon_form_follows_category(self) -> None:
+        for ticket in self:
+            if ticket.addon_form_id != ticket.category_id.sudo().addon_form_id:
+                raise ValidationError(
+                    _(
+                        "Tilläggsformuläret följer kategorin och kan inte ändras "
+                        "på ärendet %(ticket)s. Byt kategori, eller byt "
+                        "tilläggsformulär på kategorin.",
+                        ticket=ticket.number,
+                    )
+                )
+
     # Every ticket needs a category, and a form when the category has any,
     # whoever creates it: users in Odoo, the portal, the mail gateway, API
     # clients and automations alike. Automated callers get defaults instead
     # of an exemption: a ticket created without a category gets the team's
-    # default category (see create). Only ``skip_ticket_form_rules`` in the
-    # context bypasses the rule; message_new sets it, since an email can
-    # neither pick a form nor answer questions. Not a constraint: write only
+    # default category (see create). Only mail reception skips the rule:
+    # message_new runs inside form_rules_skipped(), since an email can neither
+    # pick a form nor answer questions. Not a constraint: write only
     # checks when the category, form or answers change, so stage moves and
     # other edits never trip over an old ticket.
     def _check_category_and_form_required(self, answer_blocks=None):
         """``answer_blocks``: the answer fields to check for required
         answers; every block when left out."""
-        if self.env.context.get("skip_ticket_form_rules"):
+        if _form_rules_skipped.get():
             return
         for ticket in self:
             if not ticket.category_id:
@@ -373,11 +407,15 @@ class HelpdeskTicket(models.Model):
             )
         return res
 
+    @api.private
     @api.model
     def message_new(self, msg, custom_values=None):
         """Email tickets are free text: create gives them the team's default
         category, and an email can neither pick a form nor answer questions,
-        so the rules are skipped and an agent completes the ticket later.
+        so only mail reception skips the rules (form_rules_skipped) and an
+        agent completes the ticket later. Private, so no RPC client can call
+        it directly; ``message_process`` still reaches it over RPC with the
+        caller's values when the mail matches no alias.
 
         An unknown sender gets a contact, the ticket's requester and the
         message's author, so IT's answers have someone to go to."""
@@ -392,9 +430,8 @@ class HelpdeskTicket(models.Model):
             custom_values or {},
             opened_by_automated_mail=self.env.context.get("automated_mail", False),
         )
-        return super(
-            HelpdeskTicket, self.with_context(skip_ticket_form_rules=True)
-        ).message_new(msg, custom_values=custom_values)
+        with form_rules_skipped():
+            return super().message_new(msg, custom_values=custom_values)
 
     def _notify_get_recipients(self, message, msg_vals=False, **kwargs):
         """Everyone outside IT (no Helpdesk group) gets a ticket's messages by
