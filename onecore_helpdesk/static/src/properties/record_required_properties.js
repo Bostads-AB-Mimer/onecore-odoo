@@ -14,6 +14,12 @@ import { isMissingRequiredAnswer } from "./required_answers";
  * old ticket, so a stage move on a ticket that arrived without answers
  * still saves.
  *
+ * A block whose questions were changed with the gear (a question added,
+ * changed or deleted, flagged `definition_changed` or `definition_deleted`)
+ * is not checked on a saved ticket with a form for the block, unless the
+ * category or the form changes in the same save. That is configuration, not
+ * answering, and matches the server's exemption per block.
+ *
  * Odoo also runs this check after every field edit with `removeInvalidOnly`,
  * to clear marks on fields that became valid. In that mode a block only
  * stays marked if it already was; new marks appear on a save attempt, like
@@ -51,7 +57,7 @@ patch(Record.prototype, {
                 this.isNew ||
                 fieldName in this._changes ||
                 field.definition_record in this._changes;
-            if (!touched) {
+            if (!touched || this._isQuestionEdit(fieldName)) {
                 continue;
             }
             const properties = this.data[fieldName] || [];
@@ -60,5 +66,47 @@ patch(Record.prototype, {
             }
         }
         return missing;
+    },
+
+    /**
+     * Whether saving the properties field `fieldName` changes the questions
+     * of its block (the gear editor) rather than only answers: the record is
+     * saved, the block has a form, neither the category nor the form is among
+     * the changes, and a question carries `definition_changed` or
+     * `definition_deleted`.
+     *
+     * @param {string} fieldName a properties field
+     * @returns {boolean}
+     */
+    _isQuestionEdit(fieldName) {
+        const definitionRecord = this.fields[fieldName].definition_record;
+        if (this.isNew || !this.data[definitionRecord]) {
+            return false;
+        }
+        if (this._questionEditContainerFields().some((name) => name in this._changes)) {
+            return false;
+        }
+        const properties = this.data[fieldName] || [];
+        return properties.some(
+            (property) => property?.definition_changed || property?.definition_deleted
+        );
+    },
+
+    /**
+     * Fields whose change in the same save ends the gear exemption. On a
+     * ticket these are the fields the server's `write()` checks (category and
+     * form; the add-on follows the category). On other models, the forms of
+     * the properties fields.
+     *
+     * @returns {string[]}
+     */
+    _questionEditContainerFields() {
+        if (this.resModel === "helpdesk.ticket") {
+            return ["category_id", "form_id"];
+        }
+        return Object.keys(this.activeFields)
+            .map((name) => this.fields[name])
+            .filter((field) => field?.type === "properties")
+            .map((field) => field.definition_record);
     },
 });

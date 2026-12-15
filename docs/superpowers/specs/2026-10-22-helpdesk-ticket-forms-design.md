@@ -139,12 +139,16 @@ pattern OCA uses for teams.
   the category, form or answers are in the payload, so stage moves and other
   edits on an old ticket without answers still save; the client-side check
   mirrors this (new record, or answers/form changed). A write that changes
-  the questions of a block (the gear editor) skips the required-answer check
-  for that block, since adding a required question is configuration, not
-  answering. It counts only when the ticket has a form for the block, so
-  that Odoo has checked write access to the form, and never in a write that
-  also carries the category or the form; answers written to the other block
-  in the same write are still checked. Agents are not
+  the questions of a block (the gear editor: a question added or changed,
+  flagged `definition_changed`, or deleted, flagged `definition_deleted`)
+  skips the required-answer check for that block, since adding a required
+  question is configuration, not answering. It counts only when the ticket
+  has a form for the block, so that Odoo has checked write access to the
+  form, and never in a write that also carries the category or the form;
+  answers written to the other block in the same write are still checked.
+  The client-side check mirrors this exemption: on a saved ticket it skips a
+  block with a form whose questions carry either flag, unless the category
+  or the form is among the unsaved changes. Agents are not
   exempt: a
   category with one form preselects it, so the rule rarely costs them a
   click. If IT later wants to re-categorise email tickets without a form,
@@ -272,7 +276,9 @@ What exists:
   selection becomes a hidden, disabled placeholder so the question starts
   empty but cannot be set back to empty; and a patch on the record's
   validity check so saving is blocked with Odoo's normal "Missing required
-  fields" notice and a red outline on the unanswered question.
+  fields" notice and a red outline on the unanswered question. Like the
+  server, that check skips a block whose questions were added, changed or
+  deleted with the gear (see "Category and form rule").
 - Seed: "Vilka påverkas?" and "Hur drabbas du/ni?" are required.
 - `question_summary` marks required questions with `*`.
 
