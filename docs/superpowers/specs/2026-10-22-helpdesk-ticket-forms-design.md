@@ -128,9 +128,11 @@ pattern OCA uses for teams.
   and server side in `create` and `write`. There is no superuser exemption:
   automated callers get defaults instead. A ticket created without any
   category gets the team's default category in `create`; an explicit empty
-  category is rejected. Only the context key `skip_ticket_form_rules`
-  bypasses the rule, and only `message_new` sets it, for a team without a
-  default category, so an email never bounces. `write` checks only when
+  category is rejected. Only mail reception skips the rule: `message_new`
+  (private, so not callable over RPC) creates the ticket inside
+  `form_rules_skipped()`, a Python context variable a client cannot send,
+  so an email to a team without a default category never bounces. No
+  context key skips it. `write` checks only when
   the category, form or answers are in the payload, so stage moves and other
   edits on an old ticket without answers still save; the client-side check
   mirrors this (new record, or answers/form changed). A write that changes
@@ -362,7 +364,10 @@ it into each form, it is a form record of its own that categories point at:
 - The ticket gets a second block, `addon_properties`, whose definition is
   the add-on's. A Properties definition may only follow one relation, so
   the category's add-on is mirrored on the ticket as the stored related
-  field `addon_form_id` and the block follows that. Everything written for
+  field `addon_form_id` and the block follows that. The ticket's add-on
+  always follows its category: a constraint refuses an `addon_form_id` that
+  is not the category's (a resent equal value passes), and the category's
+  add-on is read in sudo so its recompute passes for every user. Everything written for
   the form block (required answers, the onchange fix, the chatter snapshot
   on container change, the client patches, the portal) applies to both;
   the model keeps the pairs in `QUESTION_BLOCKS`.
@@ -380,8 +385,9 @@ it into each form, it is a form record of its own that categories point at:
   by the IT fault category. The Felanmälan IT form keeps only the port
   replicator and program questions and has no intro text.
 - The mail gateway now always skips the ticket rules: an email can neither
-  pick a form nor answer questions. The team's default category is still
-  applied in `create`.
+  pick a form nor answer questions. Only mail reception does, through
+  `form_rules_skipped()`, which a client cannot set. The team's default
+  category is still applied in `create`.
 - Tried and rejected on the way: questions on the category record itself
   (not reachable from the Formulär list, and a second place to maintain
   questions), and a separator question as the block's title (rendered as a
