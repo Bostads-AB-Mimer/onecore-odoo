@@ -1,5 +1,8 @@
 from odoo.exceptions import AccessError, ValidationError
+from odoo.service.model import get_public_method
 from odoo.tests import TransactionCase, tagged
+
+from odoo.addons.onecore_helpdesk.models.helpdesk_ticket import form_rules_skipped
 
 from .test_mail_gateway import EMAIL_TEMPLATE
 
@@ -281,14 +284,15 @@ class TestTicketForms(TransactionCase):
 
     def test_form_implies_its_category_on_write(self):
         # an old ticket without category, e.g. mail to a team without default
-        ticket = self.Ticket.with_context(skip_ticket_form_rules=True).create(
-            {
-                "name": "Skrivaren på plan 3",
-                "description": "<p>Skrivaren fungerar inte.</p>",
-                "team_id": self.team.id,
-                "category_id": False,
-            }
-        )
+        with form_rules_skipped():
+            ticket = self.Ticket.create(
+                {
+                    "name": "Skrivaren på plan 3",
+                    "description": "<p>Skrivaren fungerar inte.</p>",
+                    "team_id": self.team.id,
+                    "category_id": False,
+                }
+            )
         self.assertFalse(ticket.category_id)
 
         ticket.write({"form_id": self.form_fault.id, "addon_properties": self.ANSWERS})
@@ -386,18 +390,161 @@ class TestTicketForms(TransactionCase):
         with self.assertRaises(ValidationError):
             self._ticket(category_id=self.category_fault.id)
 
-    def test_skip_context_key_bypasses_the_rules(self):
-        ticket = self.Ticket.with_context(skip_ticket_form_rules=True).create(
+    def test_skip_context_key_does_not_bypass_the_rules(self):
+        employee = self._employee()
+
+        with self.assertRaisesRegex(ValidationError, r"Hur drabbas du/ni\?"):
+            self.Ticket.with_user(employee).with_context(
+                skip_ticket_form_rules=True
+            ).create(
+                {
+                    "name": "Skrivaren på plan 3",
+                    "description": "<p>Skrivaren fungerar inte.</p>",
+                    "team_id": self.team.id,
+                    "category_id": self.category_fault.id,
+                }
+            )
+
+    def test_skip_context_key_does_not_bypass_the_rules_on_write(self):
+        employee = self._employee()
+        ticket = self._fault_ticket(user=employee)
+
+        with self.assertRaisesRegex(ValidationError, "Besvara de obligatoriska frågorna"):
+            ticket.with_user(employee).with_context(skip_ticket_form_rules=True).write(
+                {"addon_properties": {"affected_scope": "me", "impact": False}}
+            )
+
+    def test_message_new_cannot_be_called_over_rpc(self):
+        with self.assertRaisesRegex(AccessError, "message_new"):
+            get_public_method(self.Ticket, "message_new")
+
+    # The add-on follows the category -------------------------------------
+
+    ADDON_MESSAGE = "Tilläggsformuläret"
+
+    def _employee_fault_ticket(self):
+        employee = self._employee()
+        ticket = self._fault_ticket(user=employee)
+        return employee, ticket.with_user(employee)
+
+    def test_clearing_the_addon_on_a_ticket_is_refused(self):
+        _employee, ticket = self._employee_fault_ticket()
+
+        with self.assertRaisesRegex(ValidationError, self.ADDON_MESSAGE) as error:
+            ticket.write({"addon_form_id": False})
+
+        self.assertIn(ticket.sudo().number, str(error.exception))
+
+    def test_writing_another_addon_on_a_ticket_is_refused(self):
+        _employee, ticket = self._employee_fault_ticket()
+        other_addon = self.Form.create(
             {
-                "name": "Skrivaren på plan 3",
-                "description": "<p>Skrivaren fungerar inte.</p>",
-                "team_id": self.team.id,
-                "category_id": self.category_fault.id,
+                "name": "Plats",
+                "kind": "addon",
+                "ticket_properties": [
+                    {"name": "building", "string": "Byggnad", "type": "char"}
+                ],
             }
         )
 
-        self.assertEqual(ticket.form_id, self.form_fault)
-        self.assertFalse(ticket.addon_properties["impact"])
+        with self.assertRaisesRegex(ValidationError, self.ADDON_MESSAGE):
+            ticket.write({"addon_form_id": other_addon.id})
+
+    def test_an_addon_sent_with_a_new_category_follows_that_category(self):
+        # the category change recomputes the add-on over the sent value
+        _employee, ticket = self._employee_fault_ticket()
+
+        ticket.write(
+            {"category_id": self.category_other.id, "addon_form_id": self.addon_impact.id}
+        )
+
+        self.assertEqual(ticket.category_id, self.category_other)
+        self.assertFalse(ticket.addon_form_id)
+
+    def test_creating_without_the_category_addon_still_asks_its_questions(self):
+        # create stores the category's add-on whatever the client sends
+        with self.assertRaisesRegex(
+            ValidationError, r"Besvara de obligatoriska frågorna: Vilka påverkas\?"
+        ):
+            self._ticket(
+                user=self._employee(),
+                category_id=self.category_fault.id,
+                addon_form_id=False,
+            )
+
+    def test_creating_with_the_category_addon_is_allowed(self):
+        ticket = self._ticket(
+            user=self._employee(),
+            category_id=self.category_fault.id,
+            addon_form_id=self.addon_impact.id,
+            addon_properties=self.ANSWERS,
+        )
+
+        self.assertEqual(ticket.addon_form_id, self.addon_impact)
+        self.assertEqual(ticket.addon_properties["affected_scope"], "Bara jag")
+
+    def test_resending_the_category_addon_on_write_is_allowed(self):
+        _employee, ticket = self._employee_fault_ticket()
+
+        ticket.write({"addon_form_id": self.addon_impact.id})
+
+        self.assertEqual(ticket.addon_form_id, self.addon_impact)
+
+    def test_employee_recategorising_into_a_category_with_addon_gets_it(self):
+        employee = self._employee()
+        ticket = self._ticket(user=employee, category_id=self.category_other.id)
+
+        ticket.with_user(employee).write(
+            {"category_id": self.category_fault.id, "addon_properties": self.ANSWERS}
+        )
+
+        self.assertEqual(ticket.category_id, self.category_fault)
+        self.assertEqual(ticket.addon_form_id, self.addon_impact)
+
+    def _drifted_ticket(self):
+        """A fault ticket whose stored add-on no longer follows its category,
+        as left by a direct write before the add-on was enforced."""
+        employee, ticket = self._employee_fault_ticket()
+        self.env.cr.execute(
+            "UPDATE helpdesk_ticket SET addon_form_id = NULL WHERE id = %s", [ticket.id]
+        )
+        ticket.invalidate_recordset()
+        self.assertFalse(ticket.addon_form_id)
+        return employee, ticket
+
+    def test_editing_a_drifted_ticket_leaves_its_addon_alone(self):
+        _employee, ticket = self._drifted_ticket()
+
+        ticket.write({"name": "Skrivaren på plan 4"})
+
+        self.assertEqual(ticket.name, "Skrivaren på plan 4")
+        self.assertFalse(ticket.addon_form_id)
+
+    def test_repointing_the_category_addon_repairs_a_drifted_ticket(self):
+        _employee, ticket = self._drifted_ticket()
+        other_addon = self.Form.create(
+            {
+                "name": "Plats",
+                "kind": "addon",
+                "ticket_properties": [
+                    {"name": "building", "string": "Byggnad", "type": "char"}
+                ],
+            }
+        )
+        manager = self.env["res.users"].create(
+            {
+                "name": "Maja Manager",
+                "login": "maja.manager@test.mimer.nu",
+                "email": "maja.manager@test.mimer.nu",
+                "group_ids": [
+                    (6, 0, [self.env.ref("helpdesk_mgmt.group_helpdesk_manager").id])
+                ],
+            }
+        )
+
+        self.category_fault.with_user(manager).write({"addon_form_id": other_addon.id})
+
+        self.assertEqual(ticket.sudo().addon_form_id, other_addon)
 
     def test_adding_a_required_question_from_a_ticket_is_allowed(self):
         """The gear editor writes the new definition through the host ticket;
@@ -482,17 +629,15 @@ class TestTicketForms(TransactionCase):
         if answer:
             ticket = self._ticket(properties={"pages": answer}, **vals)
         else:
-            unchecked = self.Ticket.with_context(skip_ticket_form_rules=True)
-            ticket = self.Ticket.browse(
-                unchecked.create(
+            with form_rules_skipped():
+                ticket = self.Ticket.create(
                     {
                         "name": "Skrivaren på plan 3",
                         "description": "<p>Skrivaren fungerar inte.</p>",
                         "team_id": self.team.id,
                         **vals,
                     }
-                ).id
-            )
+                )
         self.assertFalse(ticket.addon_form_id)
         return ticket.with_user(user)
 
@@ -899,6 +1044,30 @@ class TestTicketForms(TransactionCase):
         self.assertEqual(ticket.category_id, self.category_other)
         self.assertFalse(ticket.form_id)
         self.assertFalse(ticket.properties)
+
+    def test_mail_to_a_category_with_form_and_required_addon_creates_a_ticket(self):
+        alias_domain = self.env["mail.alias.domain"].create({"name": "test.mimer.nu"})
+        self.env.company.alias_domain_id = alias_domain
+        self.env["mail.alias"].create(
+            {
+                "alias_name": "it-fault-test",
+                "alias_domain_id": alias_domain.id,
+                "alias_model_id": self.env["ir.model"]._get_id("helpdesk.ticket"),
+                "alias_defaults": str(
+                    {"team_id": self.team.id, "category_id": self.category_fault.id}
+                ),
+            }
+        )
+
+        ticket = self._process_mail("it-fault-test@test.mimer.nu", "<fault@test.mimer.nu>")
+
+        self.assertEqual(ticket.category_id, self.category_fault)
+        self.assertEqual(ticket.form_id, self.form_fault)
+        self.assertEqual(ticket.addon_form_id, self.addon_impact)
+        self.assertFalse(ticket.addon_properties["impact"])
+        # the exemption ends with the mail
+        with self.assertRaisesRegex(ValidationError, r"Hur drabbas du/ni\?"):
+            self._ticket(category_id=self.category_fault.id)
 
     def test_mail_to_a_team_without_default_category_is_not_rejected(self):
         alias_domain = self.env["mail.alias.domain"].create({"name": "test.mimer.nu"})
