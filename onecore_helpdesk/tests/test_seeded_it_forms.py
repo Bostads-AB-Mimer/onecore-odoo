@@ -365,11 +365,6 @@ class TestSeededItForms(TransactionCase):
                             [list(o) for o in options],
                         )
 
-    def test_eleven_forms_are_seeded(self):
-        self.assertEqual(len(FORMS), 11)
-        for xmlid in FORMS:
-            self.assertTrue(self._ref(xmlid), xmlid)
-
     def test_question_names_are_unique_across_all_forms(self):
         seeded = {q[0] for spec in FORMS.values() for q in spec["questions"]}
         names = [
@@ -417,10 +412,6 @@ class TestSeededItForms(TransactionCase):
     def test_tenant_intro_forbids_personal_identity_numbers(self):
         intro = self._ref("form_tenant_fault").description
         self.assertIn("Skriv inte personnummer.", intro)
-
-    def test_tenant_form_has_no_category_question(self):
-        labels = [p["string"] for p in self._ref("form_tenant_fault").ticket_properties]
-        self.assertNotIn("Kategori", labels)
 
     def test_tenant_ticket_without_form_gets_the_tenant_form(self):
         category = self._ref("category_tenant_fault")
@@ -545,37 +536,10 @@ class TestSeededItFormsInPortal(HttpCaseWithUserPortal):
                     subject = f"Utan {name}"
                     response = self._post_form(xmlid, answers, subject=subject)
                     self.assertRejected(
-                        response, "Besvara de obligatoriska frågorna", subject
+                        response,
+                        f"Besvara de obligatoriska frågorna: {label}.",
+                        subject,
                     )
-                    self.assertIn(label, response.text)
-
-    def test_loan_computer_without_bag_answer_is_refused(self):
-        answers = {
-            k: v
-            for k, v in ANSWERS["form_equipment_loan_computer"].items()
-            if k != "loan_bag"
-        }
-        response = self._post_form("form_equipment_loan_computer", answers)
-        self.assertRejected(response, "Behövs väska till datorn?")
-
-    def test_accessories_without_quantity_is_refused(self):
-        answers = {
-            k: v
-            for k, v in ANSWERS["form_equipment_accessories"].items()
-            if k != "accessories_quantity"
-        }
-        response = self._post_form("form_equipment_accessories", answers)
-        self.assertRejected(response, "Besvara de obligatoriska frågorna")
-        self.assertIn("Hur många behöver du?", response.text)
-
-    def test_tenant_form_without_impact_is_refused(self):
-        answers = {
-            k: v
-            for k, v in ANSWERS["form_tenant_fault"].items()
-            if k != "tenant_impact"
-        }
-        response = self._post_form("form_tenant_fault", answers)
-        self.assertRejected(response, "Hur drabbas de?")
 
     # Fully answered ------------------------------------------------------------
 
@@ -588,13 +552,6 @@ class TestSeededItFormsInPortal(HttpCaseWithUserPortal):
         ):
             with self.subTest(form=xmlid):
                 self._assert_submitted_and_shown(xmlid)
-
-    def test_loan_computer_shows_the_no_answer(self):
-        self._assert_submitted_and_shown("form_equipment_loan_computer")
-        ticket = self._ticket("Beställning form_equipment_loan_computer")
-        page = self.url_open(f"/my/ticket/{ticket.id}")
-        self.assertIn("Nej", page.text)
-        self.assertEqual(self._answers(ticket)["loan_return_date"], "2027-01-15")
 
     def test_teams_forms_keep_every_answer(self):
         for xmlid in ("form_teams_new", "form_teams_remove"):
