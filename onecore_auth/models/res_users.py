@@ -54,6 +54,11 @@ NEW_USER_TZ = "Europe/Stockholm"
 class ResUsers(models.Model):
     _inherit = "res.users"
 
+    def _get_session_token_fields(self):
+        # A Keycloak login writes a new oauth_access_token; leaving it out of
+        # the session token keeps the user's other sessions logged in.
+        return super()._get_session_token_fields() - {"oauth_access_token"}
+
     @api.model
     def _auth_oauth_signin(self, provider, validation, params):
         # no_user_creation: on a miss stock would otherwise fall back to
