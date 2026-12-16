@@ -4,12 +4,16 @@ import { patch } from "@web/core/utils/patch";
 import { useService } from "@web/core/utils/hooks";
 import { user } from "@web/core/user";
 import { KanbanRecord } from "@web/views/kanban/kanban_record";
-import { ConfirmationDialog } from "@web/core/confirmation_dialog/confirmation_dialog";
 import { _t } from "@web/core/l10n/translation";
 import ConfirmDialog from "./confirm_dialog";
 import { confirmReturnToTeam } from "./confirm_return_dialog";
 import { askComponentQuestion } from "./component_question_dialog";
 import { openComponentWizardDialog } from "./open_component_wizard_dialog";
+import {
+  askLoanProductAtPerformed,
+  confirmLoanProductReturnedAtClose,
+  loanProductQuestion,
+} from "./loan_product_dialog";
 
 /**
  * Records that answered "Ja" to the component question and are waiting for
@@ -22,29 +26,6 @@ import { openComponentWizardDialog } from "./open_component_wizard_dialog";
  * commented for easy re-enabling alongside the component question.
  */
 // const pendingComponentWizard = new Map();
-
-/**
- * Shows a dialog asking if the loan product has been returned.
- * @param {Object} dialogService - The dialog service
- * @param {string} productDetails - Details about the loan product
- * @returns {Promise<boolean>} - true if user confirms, false otherwise
- */
-const showLoanProductDialog = (dialogService, productDetails) => {
-  return new Promise((resolve) => {
-    const bodyMessage = productDetails
-      ? `Det finns en låneprodukt (${productDetails}) i ärendet. Har kunden lämnat tillbaka låneprodukten?`
-      : "Det finns en låneprodukt i ärendet. Har kunden lämnat tillbaka låneprodukten?";
-
-    dialogService.add(ConfirmationDialog, {
-      title: _t("Låneprodukt ej återlämnad"),
-      body: _t(bodyMessage),
-      confirm: () => resolve(true),
-      cancel: () => resolve(false),
-      confirmLabel: _t("Återlämna och avsluta"),
-      cancelLabel: _t("Ångra"),
-    });
-  });
-};
 
 /**
  * Gets the stage name for a given stage ID by looking up the groups.
@@ -100,20 +81,38 @@ patch(KanbanRecord.prototype, {
 
       const targetStageName = getStageName(record, changes.stage_id);
 
-      // Check for loan product when moving to "Avslutad"
-      if (targetStageName === "Avslutad" && record.data.has_loan_product) {
-        const confirmed = await showLoanProductDialog(
+      // A loan product out is asked about at Utförd and must be returned
+      // before Avslutad. "Återlämnad" saves has_loan_product = false with
+      // the stage.
+      const loanQuestion = loanProductQuestion(record, changes.stage_id);
+      const loanDetails = record.data.loan_product_details || "";
+      if (loanQuestion === "closed") {
+        const confirmed = await confirmLoanProductReturnedAtClose(
           this.dialogService,
-          record.data.loan_product_details || ""
+          loanDetails
         );
-
-        if (confirmed) {
-          // User confirmed - mark loan product as returned
-          changes.has_loan_product = false;
-          return true;
+        if (!confirmed) {
+          return false;
         }
-        // User cancelled - abort the stage change
-        return false;
+        changes.has_loan_product = false;
+        return true;
+      }
+      let loanAskedAtPerformed = false;
+      if (loanQuestion === "performed") {
+        const answer = await askLoanProductAtPerformed(
+          this.dialogService,
+          loanDetails,
+          await user.hasGroup(
+            "onecore_maintenance_extension.group_external_contractor"
+          )
+        );
+        if (answer === "abort") {
+          return false;
+        }
+        if (answer === "returned") {
+          changes.has_loan_product = false;
+        }
+        loanAskedAtPerformed = true;
       }
 
       // MIM-486: all users confirm before returning a request, and are told
@@ -137,8 +136,9 @@ patch(KanbanRecord.prototype, {
         );
 
         // External contractors keep the plain irreversibility confirm —
-        // component functionality is internal-only for now.
-        if (userIsExternalContractor) {
+        // component functionality is internal-only for now. The loan
+        // question already said it.
+        if (userIsExternalContractor && !loanAskedAtPerformed) {
           return await ConfirmDialog(
             this.dialogService,
             "Bekräfta ändring",

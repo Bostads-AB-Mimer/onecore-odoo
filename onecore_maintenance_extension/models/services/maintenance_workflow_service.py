@@ -23,6 +23,7 @@ class MaintenanceStageManager:
 
     ATERSAND_STAGE_XML_ID = "onecore_maintenance_extension.stage_atersand"
     CLOSED_STAGE_XML_ID = "maintenance.stage_6"
+    PERFORMED_STAGE_XML_ID = "maintenance.stage_5"
 
     def __init__(self, env):
         self.env = env
@@ -170,6 +171,56 @@ class MaintenanceStageManager:
                 self.CLOSED_STAGE_XML_ID, raise_if_not_found=False
             ) or self.env["maintenance.stage"]
         return self._closed_stage
+
+    def get_performed_stage(self):
+        """The "Utförd" stage by xml-id, or an empty recordset when the
+        xml-id is missing. Memoized per manager instance."""
+        if not hasattr(self, "_performed_stage"):
+            self._performed_stage = self.env.ref(
+                self.PERFORMED_STAGE_XML_ID, raise_if_not_found=False
+            ) or self.env["maintenance.stage"]
+        return self._performed_stage
+
+    def validate_loan_product_returned(self, records, vals):
+        """Refuse a write that moves an ärende with a loan product still out
+        into Avslutad."""
+        message = self.loan_product_close_error(records, vals)
+        if message:
+            raise exceptions.UserError(message)
+
+    def loan_product_close_error(self, records, vals):
+        """The message ``validate_loan_product_returned`` would refuse the
+        write of ``vals`` on ``records`` with, or None when it is allowed."""
+        if self.env.su or "stage_id" not in vals:
+            return None
+        closed_stage = self.get_closed_stage()
+        if not closed_stage or vals["stage_id"] != closed_stage.id:
+            return None
+        refused = sorted(
+            record.id
+            for record in records
+            if record.stage_id != closed_stage
+            and (
+                vals["has_loan_product"]
+                if "has_loan_product" in vals
+                else record.has_loan_product
+            )
+        )
+        if not refused:
+            return None
+        codes = ", ".join(f"od-{record_id}" for record_id in refused)
+        if len(refused) == 1:
+            return _(
+                "%(codes)s har en låneprodukt som inte är återlämnad. Öppna "
+                "ärendet och flytta det till Avslutad där, så frågar Odoo om "
+                "låneprodukten.",
+                codes=codes,
+            )
+        return _(
+            "%(codes)s har låneprodukter som inte är återlämnade. Avsluta dem "
+            "ett och ett i ärendet.",
+            codes=codes,
+        )
 
     def is_atersand_stage(self, stage_id):
         """Check whether stage_id is the "Återsänd" stage."""
@@ -514,6 +565,9 @@ class FieldChangeTracker:
         # tracking message instead (maintenance.request._message_track), so a
         # stage change gives one message showing "Status: gammal → ny"
         "stage_id",
+        # Stage ids the browser's loan product question compares with
+        "performed_stage_id",
+        "closed_stage_id",
         # Location address/estate: stored computes and their form-side
         # related copies, never a user change of their own
         "address",

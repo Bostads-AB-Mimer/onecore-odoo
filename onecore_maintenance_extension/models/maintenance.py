@@ -169,6 +169,13 @@ class OneCoreMaintenanceRequest(
         store=True,
         help="Beskrivning av vilken produkt som lämnats ut",
     )
+    # The Utförd and Avslutad stages, for the browser's loan product question.
+    performed_stage_id = fields.Many2one(
+        "maintenance.stage", compute="_compute_loan_question_stages"
+    )
+    closed_stage_id = fields.Many2one(
+        "maintenance.stage", compute="_compute_loan_question_stages"
+    )
 
     space_caption = fields.Selection(
         selection=SORTED_SPACES,
@@ -1402,7 +1409,7 @@ class OneCoreMaintenanceRequest(
         self.sudo().write({"close_requested_at": requested_at})
         return True
 
-    def action_accept_close_request(self):
+    def action_accept_close_request(self, loan_product_returned=False):
         """Close the case on the tenant's request ("Avsluta ärendet").
 
         Writes the stage as the acting user, so the workflow and the
@@ -1412,10 +1419,24 @@ class OneCoreMaintenanceRequest(
         the transition itself stamps it, in the same write.
         """
         self.ensure_one()
+        self.check_access("write")
+        if not isinstance(loan_product_returned, bool):
+            raise UserError(_("Ogiltigt svar om låneprodukten."))
         if not self.close_request_pending:
             raise UserError(_("Begäran om avslut är redan hanterad."))
-        closed_stage = MaintenanceStageManager(self.env)._get_stage_by_name("Avslutad")
-        self.write({"stage_id": closed_stage.id})
+        closed_stage = MaintenanceStageManager(self.env).get_closed_stage()
+        if not closed_stage:
+            raise UserError(
+                _(
+                    "Statusen Avslutad saknas, så od-%(id)s kan inte avslutas. "
+                    "Kontakta en systemadministratör.",
+                    id=self.id,
+                )
+            )
+        vals = {"stage_id": closed_stage.id}
+        if loan_product_returned:
+            vals["has_loan_product"] = False
+        self.write(vals)
         return True
 
     def action_decline_close_request(self):
@@ -1579,6 +1600,14 @@ class OneCoreMaintenanceRequest(
         is_external = external_contractor_service.is_external_contractor()
         for record in self:
             record.user_is_external_contractor = is_external
+
+    def _compute_loan_question_stages(self):
+        stage_manager = MaintenanceStageManager(self.env)
+        performed = stage_manager.get_performed_stage()
+        closed = stage_manager.get_closed_stage()
+        for record in self:
+            record.performed_stage_id = performed
+            record.closed_stage_id = closed
 
     @api.depends("maintenance_team_id", "archive", "stage_id")
     def _compute_priority_required_by_team(self):
@@ -2577,6 +2606,7 @@ class OneCoreMaintenanceRequest(
             external_contractor_service.validate_stage_transition(
                 self, vals["stage_id"]
             )
+            stage_manager.validate_loan_product_returned(self, vals)
             stage_updates = stage_manager.handle_stage_change(
                 self, vals["stage_id"], vals
             )
@@ -2788,10 +2818,20 @@ class OneCoreMaintenanceRequest(
         )
 
     def _track_loan_product_changes(self, vals):
-        """Track loan product changes for existing records."""
+        """Track loan product changes for existing records: issued, updated,
+        returned, and not returned when the ärende enters Utförd."""
         loan_product_messages = {}
 
-        if "has_loan_product" not in vals and "loan_product_details" not in vals:
+        performed_stage = self.env["maintenance.stage"]
+        if "stage_id" in vals:
+            performed_stage = MaintenanceStageManager(self.env).get_performed_stage()
+        entering_performed = bool(performed_stage) and vals["stage_id"] == performed_stage.id
+
+        if (
+            "has_loan_product" not in vals
+            and "loan_product_details" not in vals
+            and not entering_performed
+        ):
             return loan_product_messages
 
         for record in self:
@@ -2803,11 +2843,11 @@ class OneCoreMaintenanceRequest(
             new_has_loan = vals.get("has_loan_product", old_has_loan)
             new_details = vals.get("loan_product_details", old_details) or ""
 
-            message = None
+            lines = []
 
             # Loan product being returned (toggle OFF)
             if not new_has_loan and old_has_loan:
-                message = (
+                lines.append(
                     f"Låneprodukt återlämnad: {old_details}"
                     if old_details
                     else "Låneprodukt återlämnad"
@@ -2815,11 +2855,11 @@ class OneCoreMaintenanceRequest(
 
             # Loan product being issued (toggle ON with details)
             elif new_has_loan and not old_has_loan and new_details:
-                message = f"Låneprodukt utlämnad: {new_details}"
+                lines.append(f"Låneprodukt utlämnad: {new_details}")
 
             # Details added to already-active loan product
             elif new_has_loan and old_has_loan and not old_details and new_details:
-                message = f"Låneprodukt utlämnad: {new_details}"
+                lines.append(f"Låneprodukt utlämnad: {new_details}")
 
             # Details updated while loan product is active
             elif (
@@ -2828,22 +2868,38 @@ class OneCoreMaintenanceRequest(
                 and old_details
                 and new_details != old_details
             ):
-                message = f"Låneprodukt uppdaterad: {new_details}"
+                lines.append(f"Låneprodukt uppdaterad: {new_details}")
 
-            if message:
-                loan_product_messages[record.id] = message
+            # Entering Utförd with the loan product still out
+            if (
+                entering_performed
+                and record.stage_id != performed_stage
+                and new_has_loan
+            ):
+                lines.append(
+                    f"Låneprodukt inte återlämnad vid Utförd: {new_details}"
+                    if new_details
+                    else "Låneprodukt inte återlämnad vid Utförd"
+                )
+
+            if lines:
+                loan_product_messages[record.id] = lines
 
         return loan_product_messages
 
     def _post_loan_product_messages(self, loan_product_messages):
-        """Post loan product change messages to records."""
+        """Post loan product change messages to records. A message is one
+        line or a list of lines; the text is escaped."""
         for record in self:
             if record.id in loan_product_messages:
-                html_content = (
-                    f"<div><strong>{loan_product_messages[record.id]}</strong></div>"
+                lines = loan_product_messages[record.id]
+                if isinstance(lines, str):
+                    lines = [lines]
+                body = Markup("<div>%s</div>") % Markup("<br/>").join(
+                    Markup("<strong>%s</strong>") % line for line in lines
                 )
                 record.message_post(
-                    body=Markup(html_content),
+                    body=body,
                     message_type="notification",
                     subtype_xmlid="mail.mt_note",
                 )

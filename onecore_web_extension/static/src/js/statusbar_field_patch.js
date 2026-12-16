@@ -7,6 +7,11 @@ import ConfirmDialog from "./confirm_dialog";
 import { confirmReturnToTeam } from "./confirm_return_dialog";
 import { askComponentQuestion } from "./component_question_dialog";
 import { openComponentWizardDialog } from "./open_component_wizard_dialog";
+import {
+  askLoanProductAtPerformed,
+  confirmLoanProductReturnedAtClose,
+  loanProductQuestion,
+} from "./loan_product_dialog";
 
 patch(StatusBarField.prototype, {
   setup() {
@@ -74,6 +79,38 @@ patch(StatusBarField.prototype, {
     const goingToAtersand =
       isMaintenanceRequest && item.label === "Återsänd" && !item.isSelected;
 
+    // A loan product out is asked about at Utförd and must be returned
+    // before Avslutad. "Återlämnad" saves has_loan_product = false with the
+    // stage.
+    let loanAskedAtPerformed = false;
+    if (isMaintenanceRequest) {
+      const question = loanProductQuestion(record, item.value);
+      const details = record.data.loan_product_details || "";
+      if (question === "closed") {
+        const confirmed = await confirmLoanProductReturnedAtClose(
+          this.dialogService,
+          details
+        );
+        if (!confirmed) {
+          return;
+        }
+        await record.update({ has_loan_product: false });
+      } else if (question === "performed") {
+        const answer = await askLoanProductAtPerformed(
+          this.dialogService,
+          details,
+          this.userIsExternalContractor
+        );
+        if (answer === "abort") {
+          return;
+        }
+        if (answer === "returned") {
+          await record.update({ has_loan_product: false });
+        }
+        loanAskedAtPerformed = true;
+      }
+    }
+
     // MIM-486: all users confirm before returning a request, and are told
     // which team it goes back to (see confirmReturnToTeam).
     if (goingToAtersand) {
@@ -103,8 +140,9 @@ patch(StatusBarField.prototype, {
     }
 
     // External contractors keep the plain irreversibility confirm —
-    // component functionality is internal-only for now.
-    if (this.userIsExternalContractor) {
+    // component functionality is internal-only for now. The loan question
+    // already said it.
+    if (this.userIsExternalContractor && !loanAskedAtPerformed) {
       const confirmed = await ConfirmDialog(
         this.dialogService,
         "Bekräfta ändring",
