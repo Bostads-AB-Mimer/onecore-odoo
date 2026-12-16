@@ -146,6 +146,11 @@ class TestAtersandGoesToHuvudgrupp(PrimaryTeamFixture, TransactionCase):
         self.team_b.member_ids = [(3, self.multi.id)]
         self.assertEqual(self._return(self._returnable()), self.team_a)
 
+    def test_returned_to_the_lowest_id_not_the_first_name_without_huvudgrupp(self):
+        # "0 Huvud" comes first by name and has a higher id than A and B.
+        self.team_0.member_ids = [(4, self.multi.id)]
+        self.assertEqual(self._return(self._returnable()), self.team_a)
+
     def test_returned_to_the_lowest_id_when_the_huvudgrupp_is_archived(self):
         self.multi.primary_maintenance_team_id = self.team_b
         self.team_b.active = False
@@ -382,6 +387,11 @@ class TestBevakningCountsMembersOrders(PrimaryTeamFixture, TransactionCase):
         request = self._order(self.multi)
         self._agree(self.team_a, request)
         self._agree(self.team_b, self.nothing)
+
+        # "0 Huvud" comes first by name but has a higher id.
+        self.team_0.member_ids = [(4, self.multi.id)]
+        self._agree(self.team_a, request)
+        self._agree(self.team_0, self.nothing)
 
     def test_ordered_from_the_huvudgrupp_itself_is_in_its_queue_not_bevakning(self):
         self.multi.primary_maintenance_team_id = self.team_b

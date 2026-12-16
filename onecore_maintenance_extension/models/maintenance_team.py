@@ -3,6 +3,10 @@ from collections import defaultdict
 from odoo import api, fields, models
 from odoo.exceptions import UserError
 from odoo.fields import Domain
+from odoo.orm.utils import parse_field_expr
+from odoo.tools import SQL
+
+from .constants import SWEDISH_COLLATION
 
 from .request_buckets import (
     BUCKET_LABELS,
@@ -18,10 +22,14 @@ from .request_buckets import (
 )
 from .services.maintenance_workflow_service import MaintenanceStageManager
 from .services.ordering_department_service import OrderingDepartmentService
+from .utils.sql_collation import collate_if_available
 
 
 class MaintenanceTeam(models.Model):
     _inherit = 'maintenance.team'
+    # By name, in Swedish letter order (_order_field_to_sql). An automatic pick
+    # that must not follow the names passes order="id".
+    _order = "name, id"
 
     # Väntar på handläggning. Name kept from before the card had more numbers.
     first_column_request_count = fields.Integer(
@@ -75,6 +83,20 @@ class MaintenanceTeam(models.Model):
         "data/maintenance.team.csv och skrivs om därifrån vid varje "
         "moduluppgradering — ändringar här överlever bara till nästa release.",
     )
+
+    def _order_field_to_sql(self, alias, field_name, direction, nulls, query):
+        if parse_field_expr(field_name) != ("name", None):
+            return super()._order_field_to_sql(
+                alias, field_name, direction, nulls, query
+            )
+        expr = collate_if_available(
+            self.env.cr,
+            self._field_to_sql(alias, "name", query),
+            SWEDISH_COLLATION,
+        )
+        # A grouped query must also group by what it orders on.
+        query._order_groupby.append(expr)
+        return SQL("%s %s %s", expr, direction, nulls)
 
     # ------------------------------------------------------------------
     # Who the team's people are

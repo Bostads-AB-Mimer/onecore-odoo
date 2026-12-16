@@ -174,7 +174,8 @@ CANCELLED_COLUMN_VALUE = -1
 CANCELLED_COLUMN_LABEL = "Makulerade"
 
 # Swedish letter order, with digit runs compared as numbers. Used by the Adress
-# column (maintenance.request.init) and the ärende list's sorts.
+# column (maintenance.request.init), the ärende list's sorts and the resource
+# groups' own order (maintenance.team).
 SWEDISH_COLLATION = "sv_natural"
 SWEDISH_COLLATION_ICU_LOCALE = "sv-u-kn-true"
 

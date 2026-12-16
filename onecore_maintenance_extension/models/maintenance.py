@@ -129,6 +129,16 @@ class OneCoreMaintenanceRequest(
         required=True,
         store=True,
     )
+
+    def _default_team_oldest_first(self):
+        # The stock default takes the first group in _order, which is by name.
+        Team = self.env["maintenance.team"]
+        team = Team.search(
+            [("company_id", "=", self.env.company.id)], order="id", limit=1
+        )
+        return (team or Team.search([], order="id", limit=1)).id
+
+    maintenance_team_id = fields.Many2one(default=_default_team_oldest_first)
     start_date = fields.Date("Startdatum", store=True)
     performed_date = fields.Datetime("Utfört datum", store=True, readonly=True)
     closed_date = fields.Datetime("Avslutat datum", store=True, readonly=True)

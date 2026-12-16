@@ -291,7 +291,7 @@ class ManagementAreaService:
         teams = (
             self.env["maintenance.team"]
             .sudo()
-            .search([("cost_center_code", "=", cost_center_code)])
+            .search([("cost_center_code", "=", cost_center_code)], order="id")
         )
         if len(teams) > 1:
             _logger.warning(
