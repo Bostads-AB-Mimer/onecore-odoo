@@ -59,6 +59,7 @@ from .models import test_close_request
 from .models import test_post_message_from_tenant
 from .models import test_my_filters
 from .models import test_status_filters
+from .models import test_kanban_state_hidden
 from .models import test_create_location_links
 from .models import test_location_address
 from .models import test_address_collation

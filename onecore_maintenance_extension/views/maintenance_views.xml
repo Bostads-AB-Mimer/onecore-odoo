@@ -58,13 +58,6 @@
                         <filter string="Avslutade" name="done"
                             domain="[('stage_id.done', '=', True)]" />
                         <separator />
-                        <filter string="Blockerat" name="kanban_state_block"
-                            domain="[('is_active_status', '=', True), ('kanban_state', '=', 'blocked')]" />
-                        <!-- Not "done": stock names this one done as well,
-                             which makes search_default_done ambiguous. -->
-                        <filter string="Klart" name="kanban_state_done"
-                            domain="[('is_active_status', '=', True), ('kanban_state', '=', 'done')]" />
-                        <separator />
                         <!-- MIM-2038: ranges rather than one filter per value —
                              antal veckor is free-form, so a filter per literal
                              value is no longer writable. -->
@@ -250,6 +243,8 @@
                 <!-- Stock's archive badge; the Makulerad badge is with the
                      other badges below. -->
                 <xpath expr="//sheet/div[span[hasclass('badge')]]" position="replace" />
+                <!-- The kanban_state ball is removed. -->
+                <xpath expr="//sheet/field[@name='kanban_state']" position="replace" />
 
                 <!-- Expose dialog-unread flags to the chatter button (see tenant_chatter.xml) -->
                 <xpath expr="//header" position="inside">
@@ -1157,6 +1152,8 @@
                     <attribute name="group_create">false</attribute>
                     <attribute name="group_delete">false</attribute>
                 </xpath>
+                <!-- The progress bar coloured by kanban_state is removed. -->
+                <xpath expr="//progressbar" position="replace" />
                 <xpath expr="//field[@name='archive']" position="after">
                     <field name="stage_id" />
                     <field name="maintenance_team_id" />
@@ -1171,7 +1168,6 @@
                     <field name="user_id" />
                     <field name="owner_user_id" />
                     <field name="category_id" />
-                    <field name="kanban_state" />
                     <field name="activity_ids" />
                     <field name="activity_state" />
                     <field name="archive" />
