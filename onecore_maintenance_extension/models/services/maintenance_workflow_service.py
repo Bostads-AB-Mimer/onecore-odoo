@@ -23,6 +23,8 @@ class MaintenanceStageManager:
 
     ATERSAND_STAGE_XML_ID = "onecore_maintenance_extension.stage_atersand"
     CLOSED_STAGE_XML_ID = "maintenance.stage_6"
+    WAITING_STAGE_XML_ID = "maintenance.stage_0"
+    RESOURCE_ASSIGNED_STAGE_XML_ID = "maintenance.stage_1"
 
     def __init__(self, env):
         self.env = env
@@ -118,7 +120,7 @@ class MaintenanceStageManager:
         new_stage = self.env["maintenance.stage"].browse(new_stage_id)
         if new_stage.name in self.PRIORITY_EXEMPT_STAGES:
             return False
-        return not record.priority_expanded
+        return not record or not all(record.mapped("priority_expanded"))
 
     def _validate_priority_set(self, record, new_stage_id):
         """Validate priority_expanded is set before moving to a handling stage."""
@@ -162,19 +164,70 @@ class MaintenanceStageManager:
             self._atersand_stage = stage or self._get_stage_by_name("Återsänd")
         return self._atersand_stage
 
+    def _stage_by_xml_id(self, xml_id):
+        """The stage behind xml_id, or an empty recordset when it is missing.
+        Memoized per manager instance."""
+        if not hasattr(self, "_stages_by_xml_id"):
+            self._stages_by_xml_id = {}
+        if xml_id not in self._stages_by_xml_id:
+            self._stages_by_xml_id[xml_id] = (
+                self.env.ref(xml_id, raise_if_not_found=False)
+                or self.env["maintenance.stage"]
+            )
+        return self._stages_by_xml_id[xml_id]
+
     def get_closed_stage(self):
         """The "Avslutad" stage by xml-id, or an empty recordset when the
-        xml-id is missing. Memoized per manager instance."""
-        if not hasattr(self, "_closed_stage"):
-            self._closed_stage = self.env.ref(
-                self.CLOSED_STAGE_XML_ID, raise_if_not_found=False
-            ) or self.env["maintenance.stage"]
-        return self._closed_stage
+        xml-id is missing."""
+        return self._stage_by_xml_id(self.CLOSED_STAGE_XML_ID)
 
     def is_atersand_stage(self, stage_id):
         """Check whether stage_id is the "Återsänd" stage."""
         atersand = self._get_atersand_stage()
         return bool(atersand) and stage_id == atersand.id
+
+    def forward_returned(self, requests):
+        """Move on the requests in "Återsänd" among those a user has just moved
+        to another resource group: to "Resurs tilldelad" with a resource and
+        the priority that stage needs, otherwise to "Väntar på handläggning".
+        Makulerade requests and moves by the superuser or a contractor are
+        left alone. Returns the records it moved."""
+        nothing = requests.browse()
+        if (
+            self.env.is_superuser()
+            or ExternalContractorService(self.env).is_external_contractor()
+        ):
+            return nothing
+        returned = requests.filtered(
+            lambda r: self.is_atersand_stage(r.stage_id.id)
+            and not r.archive
+            and r.maintenance_team_id
+        )
+        if not returned:
+            return nothing
+
+        waiting = self._stage_by_xml_id(self.WAITING_STAGE_XML_ID)
+        assigned = self._stage_by_xml_id(self.RESOURCE_ASSIGNED_STAGE_XML_ID)
+        to_assigned = returned.filtered(
+            lambda r: r.user_id and not self._priority_missing(r, assigned.id)
+        )
+        moved = nothing
+        for xml_id, stage, records in (
+            (self.RESOURCE_ASSIGNED_STAGE_XML_ID, assigned, to_assigned),
+            (self.WAITING_STAGE_XML_ID, waiting, returned - to_assigned),
+        ):
+            if not records:
+                continue
+            if not stage:
+                _logger.warning(
+                    "Stage %s is missing; returned requests %s stay in Återsänd",
+                    xml_id,
+                    records.ids,
+                )
+                continue
+            records.write({"stage_id": stage.id})
+            moved |= records
+        return moved
 
     def kundcenter_team(self):
         """The Kundcenter team, or an empty recordset when missing or archived.
