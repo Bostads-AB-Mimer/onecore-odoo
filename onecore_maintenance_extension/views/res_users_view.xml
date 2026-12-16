@@ -11,6 +11,9 @@
             <xpath expr="//page[@name='preferences']//group[@name='other_preferences']"
                 position="inside">
                 <field name="ad_office_location" />
+                <field name="primary_maintenance_team_id"
+                    domain="[('member_ids', 'in', [id])]"
+                    options="{'no_create': True}" />
             </xpath>
         </field>
     </record>

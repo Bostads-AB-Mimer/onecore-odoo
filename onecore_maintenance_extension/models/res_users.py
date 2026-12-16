@@ -1,4 +1,5 @@
-from odoo import api, fields, models
+from odoo import _, api, fields, models
+from odoo.exceptions import ValidationError
 
 from .services.home_action_service import HomeActionService
 
@@ -23,6 +24,40 @@ class ResUsers(models.Model):
             "avdelning på ärenden som användaren skapar."
         ),
     )
+
+    # The resource group the user's orders count on in "Bevakning av
+    # beställningar" and where Återsänd hands a request back to. Must be one
+    # of the user's own groups; without it the lowest-id group is used.
+    primary_maintenance_team_id = fields.Many2one(
+        "maintenance.team",
+        string="Huvudgrupp",
+        copy=False,
+        ondelete="set null",
+        help=(
+            "Resursgruppen där användarens beställningar räknas under "
+            "Bevakning, och dit Återsänd skickar ärenden tillbaka. Måste "
+            "vara en grupp användaren är medlem i. Utan huvudgrupp används "
+            "den först skapade gruppen."
+        ),
+    )
+
+    @api.constrains("primary_maintenance_team_id")
+    def _check_primary_maintenance_team(self):
+        for user in self:
+            team = user.primary_maintenance_team_id
+            if not team:
+                continue
+            members = team.sudo().with_context(active_test=False).member_ids
+            if user not in members:
+                raise ValidationError(
+                    _(
+                        "%(user)s är inte medlem i %(team)s och kan inte ha den "
+                        "som huvudgrupp. Lägg till användaren i gruppen först, "
+                        "eller välj en av användarens egna grupper.",
+                        user=user.name,
+                        team=team.name,
+                    )
+                )
 
     # ------------------------------------------------------------------
     # MIM-2010: what this module adds to a user onecore_auth creates at their

@@ -44,15 +44,16 @@ from .maintenance_workflow_service import FieldChangeTracker, MaintenanceStageMa
 _logger = logging.getLogger(__name__)
 
 # ir.config_parameter key for the department stamped on Mina sidor requests.
-# The default matches no AD unit, so no resource group's members order them.
+# The default matches no AD unit; placeholder departments are never counted as
+# ordered by a resource group's members.
 # A parameter, so changing it does not take a release.
 MIMER_NU_DEPARTMENT_PARAM = "onecore_maintenance_extension.mimer_nu_ordering_department"
 MIMER_NU_DEPARTMENT_DEFAULT = "Mina sidor"
 
 # Stamped on requests a member of Kundcenter creates outside the categories
 # Kundcenter orders in (maintenance.request.category.kundcenter_orders):
-# Kundcenter passes those on without ordering them. Matches no AD unit, so no
-# resource group's members order them.
+# Kundcenter passes those on without ordering them. Matches no AD unit and is
+# never counted as ordered by a resource group's members.
 KUNDCENTER_MEDIATED_DEPARTMENT = "Förmedlat av Kundcenter"
 
 
@@ -214,8 +215,8 @@ class OrderingDepartmentService:
         the team under sudo(). Not external contractors, and not members of
         Kundcenter, who distribute requests without ordering them. Not
         someone in no resource group: Återsänd hands a request back to its
-        orderer's first resource group, so theirs would land at Kundcenter
-        instead of where it came from.
+        orderer's Huvudgrupp or lowest-id resource group, so theirs would
+        land at Kundcenter instead of where it came from.
         """
         return self._passes_on(MaintenanceStageManager(self.env).kundcenter_team())
 

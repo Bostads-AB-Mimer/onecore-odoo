@@ -158,18 +158,15 @@ class TestMaintenanceReturnStage(StageTestMixin, TransactionCase):
         self.assertNotEqual(request.maintenance_team_id, self.kundcenter_team)
 
     def test_orderer_in_multiple_teams_takes_first(self):
-        """An orderer in several teams: the first match is used"""
+        """An orderer in several teams and no Huvudgrupp: the lowest id"""
         second_team = self.env["maintenance.team"].create(
-            {"name": "Second Orderer Team", "member_ids": [(4, self.internal_user.id)]}
+            {"name": "0 Second Team", "member_ids": [(4, self.internal_user.id)]}
         )
-        expected_team = self.env["maintenance.team"].search(
-            [("member_ids", "in", [self.internal_user.id])], limit=1
-        )
+        self.assertGreater(second_team.id, self.orderer_team.id)
         request = self._create_returnable_request()
 
         request.write({"stage_id": self.stage_atersand.id})
-        self.assertEqual(request.maintenance_team_id, expected_team)
-        self.assertIn(request.maintenance_team_id, self.orderer_team | second_team)
+        self.assertEqual(request.maintenance_team_id, self.orderer_team)
 
     def test_user_cleared_without_stage_bounce(self):
         """Clearing user_id on return must not bounce to 'Väntar på handläggning'"""

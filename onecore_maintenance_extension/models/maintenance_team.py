@@ -1,6 +1,6 @@
 from collections import defaultdict
 
-from odoo import fields, models
+from odoo import api, fields, models
 from odoo.exceptions import UserError
 from odoo.fields import Domain
 
@@ -16,7 +16,8 @@ from .request_buckets import (
     QUEUE_BUCKETS,
     SUPPLIER_MESSAGE_BUCKET,
 )
-from .services.ordering_department_service import clean_department
+from .services.maintenance_workflow_service import MaintenanceStageManager
+from .services.ordering_department_service import OrderingDepartmentService
 
 
 class MaintenanceTeam(models.Model):
@@ -78,19 +79,40 @@ class MaintenanceTeam(models.Model):
     # ------------------------------------------------------------------
     # Who the team's people are
     # ------------------------------------------------------------------
-    def _member_departments(self):
-        """AD departments of the members, in the form stamped on requests.
+    def _orderer_team_ids(self):
+        """{user id: team id} for the members of ``self`` whose orders count
+        on a team in ``self``: each person counts on one group only, their
+        Huvudgrupp or else the lowest-id group they are in
+        (MaintenanceStageManager.resolve_orderer_teams).
 
         A resource group is a work queue and orders nothing itself; what it
-        ordered is what its people's departments ordered. sudo: a contractor
-        cannot read other users. Active members only (the relation hides
-        archived users) — an ex-member's department did not order on the
-        team's behalf.
+        ordered is what its people ordered. sudo: a contractor cannot read
+        other users. Archived users still in a group are included.
         """
+        members = self.sudo().with_context(active_test=False).member_ids
+        resolved = MaintenanceStageManager(self.env).resolve_orderer_teams(members)
         return {
-            clean_department(member.ad_office_location)
-            for member in self.sudo().member_ids
-        } - {False}
+            user_id: team.id for user_id, team in resolved.items() if team in self
+        }
+
+    @api.model
+    def _ordered_domain(self, user_ids):
+        """Requests ordered by ``user_ids``: the owner, or the creator when
+        there is no owner. Not the ones stamped with a placeholder
+        department (Mina sidor, Förmedlat av Kundcenter): nobody in a group
+        ordered those. False when there are no users."""
+        if not user_ids:
+            return False
+        placeholders = sorted(OrderingDepartmentService(self.env).placeholder_departments())
+        return Domain(
+            [
+                "|",
+                ("owner_user_id", "in", list(user_ids)),
+                "&",
+                ("owner_user_id", "=", False),
+                ("create_uid", "in", list(user_ids)),
+            ]
+        ) & Domain("ordering_department", "not in", placeholders)
 
     # ------------------------------------------------------------------
     # Counting, shared by the card numbers and the lists they open
@@ -199,11 +221,18 @@ class MaintenanceTeam(models.Model):
             team.new_info_request_count = team_counts["new_info"]
 
     def _compute_ordered_request_counts(self):
-        departments = {team.id: team._member_departments() for team in self}
-        ordered_domain = [
-            ("ordering_department", "in", sorted(set().union(*departments.values())))
-        ]
-        groupby = ["ordering_department", "maintenance_team_id"]
+        orderer_team = self._orderer_team_ids()
+        ordered_domain = self._ordered_domain(list(orderer_team))
+        zero = dict.fromkeys(ORDERED_BUCKETS, 0)
+        if ordered_domain is False:
+            for team in self:
+                team.ordered_active_count = 0
+                team.ordered_performed_count = 0
+                team.ordered_new_info_count = 0
+                team.ordered_overdue_count = 0
+                team.ordered_supplier_message_count = 0
+            return
+        groupby = ["owner_user_id", "create_uid", "maintenance_team_id"]
         counts = self._count_requests_by_bucket(ordered_domain, groupby, ORDERED_BUCKETS)
         overdue, supplier_message = (
             self._count_requests_matching(
@@ -211,24 +240,29 @@ class MaintenanceTeam(models.Model):
             )
             for bucket in (OVERDUE_BUCKET, SUPPLIER_MESSAGE_BUCKET)
         )
+
+        def counted_on(key):
+            """The group the request's orderer counts on, when the request
+            sits with another team; what sits with the team itself is
+            already in its own queue."""
+            owner_id, creator_id, at_team_id = key
+            team_id = orderer_team.get(owner_id or creator_id)
+            return team_id if team_id != at_team_id else None
+
         for team in self:
-            totals = dict.fromkeys(ORDERED_BUCKETS, 0)
+            totals = dict(zero)
+            for key, bucket_counts in counts.items():
+                if counted_on(key) == team.id:
+                    for bucket, count in bucket_counts.items():
+                        totals[bucket] += count
             team.ordered_overdue_count = sum(
-                count
-                for (department, at_team_id), count in overdue.items()
-                if department in departments[team.id] and at_team_id != team.id
+                count for key, count in overdue.items() if counted_on(key) == team.id
             )
             team.ordered_supplier_message_count = sum(
                 count
-                for (department, at_team_id), count in supplier_message.items()
-                if department in departments[team.id] and at_team_id != team.id
+                for key, count in supplier_message.items()
+                if counted_on(key) == team.id
             )
-            for (department, at_team_id), bucket_counts in counts.items():
-                # Ordered by the team's people and sitting with someone else;
-                # what sits with the team is already in its own queue.
-                if department in departments[team.id] and at_team_id != team.id:
-                    for bucket, count in bucket_counts.items():
-                        totals[bucket] += count
             team.ordered_active_count = totals["active"]
             team.ordered_performed_count = totals["performed"]
             team.ordered_new_info_count = totals["new_info"]

@@ -390,21 +390,48 @@ class MaintenanceStageManager:
                 )
             )
 
-    def resolve_orderer_team(self, orderer):
-        """First (active) team ``orderer`` is a member of, or an empty recordset."""
-        if not orderer:
-            return self.env["maintenance.team"]
-        return (
+    def resolve_orderer_teams(self, users):
+        """{user id: team} for the (active) resource group each of ``users``
+        counts on: their Huvudgrupp when they are a member of it, else the
+        lowest-id group they are a member of. Users in no group are left out.
+
+        sudo and active_test=False on the users: a contractor cannot read
+        other users, and an archived user still in a group keeps their
+        orders on it. One search whatever the number of users.
+        """
+        users = users.sudo().with_context(active_test=False)
+        if not users:
+            return {}
+        teams = (
             self.env["maintenance.team"]
             .sudo()
-            .search([("member_ids", "in", [orderer.id])], limit=1)
+            .search([("member_ids", "in", users.ids)], order="id")
+            .with_context(active_test=False)
+        )
+        result = {}
+        for user in users:
+            own = teams.filtered(lambda team: user in team.member_ids)
+            if not own:
+                continue
+            primary = user.primary_maintenance_team_id
+            result[user.id] = primary if primary in own else own[0]
+        return result
+
+    def resolve_orderer_team(self, orderer):
+        """The resource group ``orderer`` counts on (see resolve_orderer_teams),
+        or an empty recordset."""
+        if not orderer:
+            return self.env["maintenance.team"]
+        return self.resolve_orderer_teams(orderer).get(
+            orderer.id, self.env["maintenance.team"]
         )
 
     def resolve_return_team(self, record):
         """Team to hand a returned (Återsänd) request back to (MIM-486).
 
-        The orderer's first resource group by membership, falling back to
-        Kundcenter. Deliberately *not* the stamped "Beställande avdelning"
+        The orderer's Huvudgrupp, else their lowest-id resource group by
+        membership, falling back to Kundcenter. Deliberately *not* the
+        stamped "Beställande avdelning"
         (MIM-1970/2011): a department is an attribute of a person, not a
         queue a request can sit in, so it cannot be a target. An orderer who
         is in no resource group does not work the Odoo queues at all, so a
