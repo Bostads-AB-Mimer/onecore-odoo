@@ -527,6 +527,8 @@ class FieldChangeTracker:
         "cancel_hid_from_my_pages",
         "can_cancel",
         "priority_required_by_team",
+        # Stock's kanban_state ball, not shown anywhere
+        "kanban_state",
     }
 
     def __init__(self, env):

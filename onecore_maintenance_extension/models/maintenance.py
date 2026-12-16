@@ -149,6 +149,10 @@ class OneCoreMaintenanceRequest(
         string="Dold på Mina sidor av makulering", copy=False
     )
     can_cancel = fields.Boolean(compute="_compute_can_cancel")
+    # Stock's kanban_state ball is not shown. Stock write() resets it to
+    # normal on every stage change, which its tracking would log in the
+    # chatter; selection and default stay stock's.
+    kanban_state = fields.Selection(tracking=False)
     # The Markera som ny kundinfo button's visibility (CustomerInfoService).
     can_mark_customer_info = fields.Boolean(
         compute="_compute_can_mark_customer_info"

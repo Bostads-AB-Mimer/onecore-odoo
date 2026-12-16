@@ -63,8 +63,8 @@ class SearchFieldsMixin(models.AbstractModel):
         help="Ärenden i steget Utförd (klara men inte avslutade).",
     )
     # The one definition of "active" the search filters share (Aktiva,
-    # Förfallna, Ej schemalagt): Utförd is not a done
-    # stage, so "not done" alone would count it.
+    # Förfallna, Ej schemalagt): Utförd is not a done stage, so "not done"
+    # alone would count it.
     is_active_status = fields.Boolean(
         "Aktiv",
         store=False,
