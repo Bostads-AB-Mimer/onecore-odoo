@@ -5,15 +5,20 @@ depends on ``auth_oauth`` is guaranteed to load after it — and stock
 ``_auth_oauth_signin`` does not call super(), so an override that loads
 first is silently dead.
 
-One override, two jobs, in this order:
+Two overrides:
 
-1. MIM-2010 — get a login for the Keycloak subject. Stock only knows users
-   that already carry the subject as ``oauth_uid``; an employee who has never
-   logged in via Keycloak is re-linked (existing account) or created (new
-   employee) here instead of being turned away.
-2. MIM-2011 — copy the AD department claim onto that user. Last on purpose,
-   so a user created or re-linked a moment ago gets their department in the
-   very same login.
+- ``_get_session_token_fields`` leaves out ``oauth_access_token``, which
+  every Keycloak login rewrites, so a login on one device does not log the
+  user out on the others.
+- ``_auth_oauth_signin`` does two jobs, in this order:
+
+  1. MIM-2010 — get a login for the Keycloak subject. Stock only knows users
+     that already carry the subject as ``oauth_uid``; an employee who has
+     never logged in via Keycloak is re-linked (existing account) or created
+     (new employee) here instead of being turned away.
+  2. MIM-2011 — copy the AD department claim onto that user. Last on
+     purpose, so a user created or re-linked a moment ago gets their
+     department in the very same login.
 """
 
 import logging
@@ -53,6 +58,11 @@ NEW_USER_TZ = "Europe/Stockholm"
 
 class ResUsers(models.Model):
     _inherit = "res.users"
+
+    def _get_session_token_fields(self):
+        # A Keycloak login writes a new oauth_access_token; leaving it out of
+        # the session token keeps the user's other sessions logged in.
+        return super()._get_session_token_fields() - {"oauth_access_token"}
 
     @api.model
     def _auth_oauth_signin(self, provider, validation, params):
