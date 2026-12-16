@@ -17,7 +17,7 @@
 
 To update: copy the module folders from a newer commit of the same branch, update the commit above, and upgrade the modules in Odoo.
 
-Note: the `odoo-git-installer` and `odoo-module-upgrade` jobs in prod only pick up `onecore_*` folders, so these modules need an installer change before they reach a production Odoo.
+Note: from `odoo-git-installer` 1.0.49, the `odoo-git-install` job copies every folder with a `__manifest__.py` (and every `onecore_*` folder), and `odoo-module-upgrade` upgrades those that are installed. Neither job installs a new module: after its first release, install it by hand under Appar.
 
 ## Deploying to test environment
 
