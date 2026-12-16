@@ -95,7 +95,7 @@ Odoo 19 addons that Bostads AB Mimer uses for ärenden (maintenance requests). O
 - Hiding a button or field is not access control. Enforce on the server too.
 - Guards in `create()` check the created records after `super().create()`, not `vals`: `default_*` in the context fills fields the guard never sees.
 - The client controls the context. Never use a context key to skip a check.
-- Odoo's `message_process` is public: a made-up mail that matches no alias reaches the fallback route as the caller, with the caller's values. IT tickets refuse such a route unless the caller runs in sudo (fetched mail, the cron).
+- Odoo's `message_process` is public: a made-up mail that matches no alias reaches the fallback route as the caller, with the caller's values. IT tickets refuse such a route unless the caller runs in sudo (fetched mail, the cron), and without sudo refuse a reply to a ticket the caller can't read.
 - A new model that mirrors `maintenance.request`'s access copies its global multi-company rule as well as the group rules.
 - The server sets attribution fields (who, when) and ignores client values. Option ids from the client must belong to `env.user`.
 - Identity-provider claims are untrusted: require `email_verified`, check types, and fail closed.

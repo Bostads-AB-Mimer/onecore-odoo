@@ -54,26 +54,45 @@ class MailThread(models.AbstractModel):
         )
 
     @api.model
-    def _message_route_process(self, message, message_dict, routes):
-        """Tell the ticket whether the incoming mail is automated: only here are
-        its headers at hand.
+    def _check_ticket_mail_routes(self, routes):
+        """Refuse the IT ticket routes of a made-up mail.
 
         ``message_process`` is public, so a logged-in user can hand it a
-        made-up mail. One that matches no alias takes the fallback route and
-        would create an IT ticket as the caller, with the caller's values.
-        Such a route is refused unless the caller runs in sudo, as the
-        fetchmail cron and "Fetch now" do. Mail to an IT address (an alias
-        route) and replies to an existing ticket are not affected."""
-        if not self.env.su and any(
-            route[0] == "helpdesk.ticket" and not route[1] and not route[4]
-            for route in routes or []
-        ):
-            raise AccessError(
-                _(
-                    "Ärenden skapas från e-post bara när e-posten tas emot. "
-                    "Skapa ärendet i formuläret i stället."
+        made-up mail. Without sudo, a route that would create an IT ticket
+        (the fallback route, as the caller with the caller's values) is
+        refused, and so is a route to an existing IT ticket the caller cannot
+        read. The fetchmail cron and "Fetch now" run in sudo and are not
+        checked."""
+        if self.env.su:
+            return
+        for route in routes or []:
+            if route[0] != "helpdesk.ticket":
+                continue
+            if not route[1] and not route[4]:
+                raise AccessError(
+                    _(
+                        "Ärenden skapas från e-post bara när e-posten tas emot. "
+                        "Skapa ärendet i formuläret i stället."
+                    )
                 )
-            )
+            if route[1] and not (
+                isinstance(route[1], int)
+                and not isinstance(route[1], bool)
+                and self.env["helpdesk.ticket"].browse(route[1]).has_access("read")
+            ):
+                raise AccessError(
+                    _(
+                        "E-post kan bara läggas på ett ärende du har tillgång till. "
+                        "Svara på ärendet i portalen eller från din e-post i stället."
+                    )
+                )
+
+    @api.model
+    def _message_route_process(self, message, message_dict, routes):
+        """Tell the ticket whether the incoming mail is automated: only here are
+        its headers at hand. IT ticket routes of a made-up mail are refused
+        first (``_check_ticket_mail_routes``)."""
+        self._check_ticket_mail_routes(routes)
         automated = self._is_automated_mail(message_dict.get("email_from"), message)
         return super(
             MailThread, self.with_context(automated_mail=automated)

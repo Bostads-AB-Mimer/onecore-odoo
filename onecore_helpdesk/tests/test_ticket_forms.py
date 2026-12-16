@@ -4,7 +4,8 @@ from odoo.tests import TransactionCase, tagged
 
 from odoo.addons.onecore_helpdesk.models.helpdesk_ticket import form_rules_skipped
 
-from .test_mail_gateway import EMAIL_TEMPLATE
+from .test_access import EMPLOYEE, TEAM_HANDLER, create_ticket, create_user
+from .test_mail_gateway import EMAIL_TEMPLATE, reply_headers
 
 
 @tagged("onecore", "post_install", "-at_install")
@@ -1031,20 +1032,23 @@ class TestTicketForms(TransactionCase):
         env=None,
         model=None,
         custom_values=None,
+        sender="Anna Andersson <anna.andersson@mimer.nu>",
+        thread_id=None,
+        extra_headers="",
     ):
         """Hand one mail to the mail intake. ``env`` decides who calls it: the
         superuser (the fetchmail cron) by default."""
         message = EMAIL_TEMPLATE.format(
-            sender="Anna Andersson <anna.andersson@mimer.nu>",
+            sender=sender,
             to=to,
             msg_id=msg_id,
-            extra_headers="",
+            extra_headers=extra_headers,
             subject=subject,
             body="Skrivaren fungerar inte.",
         )
         env = env if env is not None else self.env
         thread_id = env["mail.thread"].message_process(
-            model, message, custom_values=custom_values
+            model, message, custom_values=custom_values, thread_id=thread_id
         )
         return self.Ticket.browse(thread_id)
 
@@ -1207,3 +1211,167 @@ class TestTicketForms(TransactionCase):
 
         self.assertEqual(ticket.team_id, self.team)
         self.assertEqual(ticket.category_id, self.category_other)
+
+    # Made-up replies to a ticket ------------------------------------------
+
+    REPLY_REFUSED = "ärende du har tillgång till"
+
+    def _ticket_awaiting_reply(self):
+        """An IT ticket waiting for its requester, a contact without a user,
+        the sender of the mails ``_process_mail`` makes up by default."""
+        requester = self.env["res.partner"].create(
+            {"name": "Anna Andersson", "email": "anna.andersson@mimer.nu"}
+        )
+        ticket = create_ticket(self.env, "Skrivaren på plan 3", requester, self.team)
+        ticket.stage_id = self.env.ref("onecore_helpdesk.stage_awaiting_user")
+        return ticket
+
+    def _first_message_headers(self, ticket):
+        return reply_headers(ticket.message_ids.sorted("id")[:1].message_id)
+
+    def _outsider(self, ticket):
+        """An employee who is neither the ticket's requester nor a follower."""
+        employee = create_user(
+            self.env, "Erik Utomstående", "erik.utomstaende@test.mimer.nu", EMPLOYEE
+        )
+        self.assertFalse(ticket.with_user(employee).has_access("read"))
+        return employee
+
+    def _assert_made_up_reply_is_refused(self, ticket, msg_id, **mail):
+        employee = self._outsider(ticket)
+        messages_before = len(ticket.message_ids)
+
+        # a subtest, so that a missing refusal also shows what got through
+        with self.subTest("refused"):
+            with self.assertRaisesRegex(AccessError, self.REPLY_REFUSED):
+                self._process_mail(
+                    self.MADE_UP_TO,
+                    msg_id,
+                    subject="Re: Skrivaren på plan 3",
+                    env=self.env(user=employee),
+                    **mail,
+                )
+
+        ticket.invalidate_recordset()
+        self.assertEqual(
+            ticket.stage_id,
+            self.env.ref("onecore_helpdesk.stage_awaiting_user"),
+            ticket.stage_id.name,
+        )
+        self.assertFalse(
+            self.env["mail.message"].search_count([("message_id", "=", msg_id)])
+        )
+        self.assertEqual(len(ticket.message_ids), messages_before)
+
+    def test_made_up_reply_with_thread_id_to_an_unreadable_ticket_is_refused(self):
+        ticket = self._ticket_awaiting_reply()
+
+        self._assert_made_up_reply_is_refused(
+            ticket,
+            "<made-up-thread-id@test.mimer.nu>",
+            model="helpdesk.ticket",
+            thread_id=ticket.id,
+        )
+
+    def test_made_up_reply_with_reply_headers_to_an_unreadable_ticket_is_refused(self):
+        ticket = self._ticket_awaiting_reply()
+
+        self._assert_made_up_reply_is_refused(
+            ticket,
+            "<made-up-in-reply-to@test.mimer.nu>",
+            extra_headers=self._first_message_headers(ticket),
+        )
+
+    def test_reply_by_a_follower_who_can_read_the_ticket_is_posted(self):
+        ticket = self._ticket_awaiting_reply()
+        employee = create_user(
+            self.env, "Frida Följare", "frida.foljare@test.mimer.nu", EMPLOYEE
+        )
+        ticket.message_subscribe(partner_ids=employee.partner_id.ids)
+        self.assertTrue(ticket.with_user(employee).has_access("read"))
+        msg_id = "<follower-reply@test.mimer.nu>"
+
+        posted = self._process_mail(
+            self.MADE_UP_TO,
+            msg_id,
+            subject="Re: Skrivaren på plan 3",
+            env=self.env(user=employee),
+            model="helpdesk.ticket",
+            sender="Frida Följare <frida.foljare@test.mimer.nu>",
+            thread_id=ticket.id,
+        )
+
+        self.assertEqual(posted, ticket)
+        message = self.env["mail.message"].search([("message_id", "=", msg_id)])
+        self.assertEqual((message.model, message.res_id), ("helpdesk.ticket", ticket.id))
+
+    def test_fetched_reply_from_the_requester_is_posted_whoever_fetches_it(self):
+        fetchers = {
+            "cron": self.env,
+            # "Fetch now" on the incoming mail server: the clicking user, in sudo
+            "fetch now": self.env(user=self.env.ref("base.user_admin"), su=True),
+        }
+        ticket = self._ticket_awaiting_reply()
+        requester = ticket.partner_id
+        for fetcher, gateway_env in fetchers.items():
+            with self.subTest(fetcher=fetcher):
+                ticket = create_ticket(
+                    self.env, "Skrivaren på plan 3", requester, self.team
+                )
+                ticket.stage_id = self.env.ref("onecore_helpdesk.stage_awaiting_user")
+                msg_id = f"<fetched-reply-{fetcher.replace(' ', '-')}@test.mimer.nu>"
+
+                posted = self._process_mail(
+                    self.MADE_UP_TO,
+                    msg_id,
+                    subject="Re: Skrivaren på plan 3",
+                    env=gateway_env,
+                    extra_headers=self._first_message_headers(ticket),
+                )
+
+                self.assertEqual(posted, ticket)
+                message = self.env["mail.message"].search([("message_id", "=", msg_id)])
+                self.assertEqual(message.res_id, ticket.id)
+                self.assertEqual(
+                    ticket.stage_id, self.env.ref("onecore_helpdesk.stage_user_replied")
+                )
+
+    def test_fetched_reply_from_a_team_handler_is_posted(self):
+        ticket = self._ticket_awaiting_reply()
+        handler = create_user(
+            self.env, "Hans Handläggare", "hans.handlaggare@test.mimer.nu", TEAM_HANDLER
+        )
+        self.team.user_ids = [(4, handler.id)]
+        msg_id = "<handler-reply@test.mimer.nu>"
+
+        posted = self._process_mail(
+            self.MADE_UP_TO,
+            msg_id,
+            subject="Re: Skrivaren på plan 3",
+            sender="Hans Handläggare <hans.handlaggare@test.mimer.nu>",
+            extra_headers=self._first_message_headers(ticket),
+        )
+
+        self.assertEqual(posted, ticket)
+        message = self.env["mail.message"].search([("message_id", "=", msg_id)])
+        self.assertEqual((message.model, message.res_id), ("helpdesk.ticket", ticket.id))
+        self.assertEqual(message.author_id, handler.partner_id)
+
+    def test_mail_script_reply_to_a_ticket_is_posted(self):
+        ticket = self._ticket_awaiting_reply()
+        # the mailgate script logs in and calls message_process, without sudo
+        admin = self.env.ref("base.user_admin")
+        msg_id = "<mailgate-reply@test.mimer.nu>"
+
+        posted = self._process_mail(
+            self.MADE_UP_TO,
+            msg_id,
+            subject="Re: Skrivaren på plan 3",
+            env=self.env(user=admin),
+            model=False,
+            extra_headers=self._first_message_headers(ticket),
+        )
+
+        self.assertEqual(posted, ticket)
+        message = self.env["mail.message"].search([("message_id", "=", msg_id)])
+        self.assertEqual((message.model, message.res_id), ("helpdesk.ticket", ticket.id))
