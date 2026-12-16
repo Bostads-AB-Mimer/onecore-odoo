@@ -1,15 +1,19 @@
 """Tests for migrations/19.0.1.0.17/pre-migration.py.
 
 The presets "5" (5 dagar) and "10" (10 dagar) are removed: ärenden and
-categories on "5" move to "7", those on "10" to Antal veckor 2. The ORM
+categories on "5" move to "7", those on "10" to Antal veckor 2, and stored
+ir.default rows on either are deleted. The ORM
 refuses both values once they are gone, so rows on them are written with raw
 SQL, as they sit in the database before the upgrade. DDL is transactional in
 PostgreSQL, so the test transaction's rollback restores a dropped column.
 """
 
 import importlib.util
+import json
+import logging
 import os
 from datetime import date, datetime
+from unittest.mock import patch
 
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase
@@ -80,13 +84,14 @@ class TestRemovedPriorityPresetsMigration(TransactionCase):
         return count
 
     def test_five_days_moves_to_seven_days_and_keeps_due_date(self):
-        request = self._request_on("5", 5, due_date=date(2026, 12, 20))
+        request = self._request_on(
+            "5", 5, due_date=date(2026, 12, 20), priority_weeks=3
+        )
 
         self._remap()
 
-        expanded, _weeks, days, label, due_date, _wd, _wu = self._row(request)
         self.assertEqual(
-            (expanded, days, label, due_date), ("7", 7, "7 dagar", date(2026, 12, 20))
+            self._row(request)[:5], ("7", 0, 7, "7 dagar", date(2026, 12, 20))
         )
 
     def test_ten_days_moves_to_two_weeks_and_keeps_due_date(self):
@@ -144,6 +149,43 @@ class TestRemovedPriorityPresetsMigration(TransactionCase):
         self.assertEqual(before[3][:4], (PRIORITY_CUSTOM, 3, 21, "3 veckor"))
         self.assertIsNone(before[4][0])
 
+    def test_without_computed_columns_only_priority_and_weeks_are_written(self):
+        """Below 19.0.1.0.12, priority_days and priority_label are created by
+        init_models after this runs."""
+        five = self._request_on("5", 5)
+        ten = self._request_on("10", 10)
+        missing = {"priority_days", "priority_label"}
+
+        with patch.object(
+            self.migration,
+            "column_exists",
+            side_effect=lambda cr, table, column: column not in missing,
+        ):
+            self.assertEqual(self._remap(), 2)
+
+        self.assertEqual(self._row(five)[:4], ("7", 0, 5, "5 dagar"))
+        self.assertEqual(self._row(ten)[:4], (PRIORITY_CUSTOM, 2, 10, "10 dagar"))
+
+    def test_moved_ids_are_logged(self):
+        five = self._request_on("5", 5)
+        ten = self._request_on("10", 10)
+
+        # The int: Odoo registers its own level under the name "INFO".
+        with self.assertLogs(self.migration._logger.name, logging.INFO) as logs:
+            self._remap()
+
+        output = "\n".join(logs.output)
+        self.assertIn("Moved 1 maintenance request(s) from priority 5 to 7.", output)
+        self.assertIn(
+            "Moved maintenance request(s) from priority 5 to 7, ids: %d" % five.id,
+            output,
+        )
+        self.assertIn(
+            "Moved maintenance request(s) from priority 10 to %s, ids: %d"
+            % (PRIORITY_CUSTOM, ten.id),
+            output,
+        )
+
     def test_second_run_changes_nothing(self):
         five = self._request_on("5", 5)
         ten = self._request_on("10", 10)
@@ -192,9 +234,14 @@ class TestRemovedPriorityPresetsCategoryMigration(TransactionCase):
         return count
 
     def test_five_and_ten_categories_are_moved(self):
+        self.env.cr.execute(
+            f"UPDATE {CATEGORY_TABLE} SET default_priority_weeks = 3 WHERE id = %s",
+            (self.cat_5.id,),
+        )
+
         self.assertEqual(self._remap(), 2)
 
-        self.assertEqual(self._row(self.cat_5)[0], "7")
+        self.assertEqual(self._row(self.cat_5), ("7", 0))
         self.assertEqual(self._row(self.cat_10), (PRIORITY_CUSTOM, 2))
 
     def test_new_request_in_a_moved_ten_category_gets_two_weeks(self):
@@ -237,3 +284,67 @@ class TestRemovedPriorityPresetsCategoryMigration(TransactionCase):
             (self.cat_10.id,),
         )
         self.assertEqual(self.env.cr.fetchone()[0], "10")
+
+
+@tagged("onecore")
+class TestRemovedPriorityPresetsDefaultsMigration(TransactionCase):
+    """_delete_stored_defaults: ir.default rows on "5" or "10" are deleted."""
+
+    def setUp(self):
+        super().setUp()
+        self.migration = _load_migration()
+        self.user = create_internal_user(self.env)
+
+    def _stored_default(self, model, field_name, value, user_id=None):
+        """An ir.default row as it sits in the database before the upgrade:
+        the ORM refuses the removed values."""
+        field = self.env["ir.model.fields"]._get(model, field_name)
+        self.env.cr.execute(
+            "INSERT INTO ir_default (field_id, json_value, user_id) "
+            "VALUES (%s, %s, %s) RETURNING id",
+            (field.id, json.dumps(value), user_id),
+        )
+        default_id = self.env.cr.fetchone()[0]
+        # The registry after an upgrade starts without cached defaults.
+        self.env.registry.clear_cache()
+        return default_id
+
+    def _existing(self, ids):
+        self.env.cr.execute("SELECT id FROM ir_default WHERE id IN %s", (tuple(ids),))
+        return {row[0] for row in self.env.cr.fetchall()}
+
+    def test_defaults_on_five_and_ten_are_deleted_and_others_kept(self):
+        removed = [
+            self._stored_default("maintenance.request", "priority_expanded", "5"),
+            self._stored_default(
+                "maintenance.request", "priority_expanded", "10", self.user.id
+            ),
+            self._stored_default(
+                "maintenance.request.category", "default_priority_expanded", "10"
+            ),
+        ]
+        kept = [
+            self._stored_default(
+                "maintenance.request", "priority_expanded", "7", self.user.id
+            ),
+            self._stored_default(
+                "maintenance.request.category", "default_priority_weeks", 5
+            ),
+        ]
+
+        self.assertEqual(self.migration._delete_stored_defaults(self.env.cr), 3)
+
+        self.assertEqual(self._existing(removed + kept), set(kept))
+        self.assertEqual(self.migration._delete_stored_defaults(self.env.cr), 0)
+
+    def test_category_create_works_after_a_ten_default_is_deleted(self):
+        self._stored_default(
+            "maintenance.request.category", "default_priority_expanded", "10"
+        )
+
+        self.migration.migrate(self.env.cr, "19.0.1.0.16")
+
+        category = self.env["maintenance.request.category"].create(
+            {"name": "Test efter migrering"}
+        )
+        self.assertFalse(category.default_priority_expanded)
