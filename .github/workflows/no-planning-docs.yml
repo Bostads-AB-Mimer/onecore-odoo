@@ -2,8 +2,12 @@ name: Planning docs
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited]
     branches:
       - main
+
+permissions:
+  contents: read
 
 jobs:
   no-planning-docs:
