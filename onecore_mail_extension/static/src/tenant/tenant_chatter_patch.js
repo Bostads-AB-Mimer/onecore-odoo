@@ -6,6 +6,7 @@ import { ConfirmationDialog } from "@web/core/confirmation_dialog/confirmation_d
 import { patch } from "@web/core/utils/patch";
 import { rpc } from "@web/core/network/rpc";
 import { _t } from "@web/core/l10n/translation";
+import { ONECORE_DEFAULT_LOG_FILTER } from "./log_filters";
 
 patch(Chatter, {
   components: { ...Chatter.components, Message },
@@ -43,43 +44,27 @@ patch(Chatter.prototype, {
       .sort((a, b) => b.id - a.id);
   },
 
-  // Every record opens on "Alla" (MIM-1956). The Thread record is a store
-  // singleton that outlives this component, so a stale category would
-  // otherwise survive navigation between ärenden.
+  // Every saved ärende opens on the default log filter; other records and
+  // unsaved ärenden show the whole log. The Thread record is a store singleton
+  // that outlives this component, so the choice made last time would otherwise
+  // survive navigation between ärenden.
   //
   // changeThread — not load — is the hook for that reset. Base calls load()
   // after EVERY post and after the full composer closes as well
   // (mail/static/src/chatter/web_portal/chatter.js: onPostCallback,
-  // onCloseFullComposerCallback), so resetting in load() threw the user's
-  // filter away mid-session: logging an intern notering under Kommunikation
-  // snapped the pills back to "Alla" while the log still held only the
-  // previous category's page. changeThread runs exactly on chatter mount and
-  // on a record switch, which is what "opens on Alla" means.
+  // onCloseFullComposerCallback), so resetting in load() would throw the user's
+  // filter away mid-session. changeThread runs exactly on chatter mount and on
+  // a record switch. No fetch here — base load() follows.
   changeThread(threadModel, threadId) {
     super.changeThread(threadModel, threadId);
     const thread = this.state.thread;
-    if (thread?.onecoreLogCategory) {
-      // Drop the filtered window together with the filter. Without it the
-      // reopened log renders the previous category's page under an active
-      // "Alla" pill. No refetch here — base load() runs right after
-      // changeThread and does it.
-      this._onecoreSetLogCategory(thread, undefined);
+    const filterId =
+      threadModel === "maintenance.request" && threadId
+        ? ONECORE_DEFAULT_LOG_FILTER
+        : undefined;
+    if (thread && (thread.onecoreLogCategory ?? undefined) !== filterId) {
+      thread.onecoreSetLogFilter(filterId);
     }
-  },
-
-  // The one place that switches händelselogg category (MIM-1956). Setting the
-  // category alone is not enough: the loaded window belongs to the OLD
-  // category, so fetchNewMessages would ask for messages after an id from it.
-  // Three callers — onClickLogFilter, changeThread and onClickSearch — so this
-  // lives in one method rather than three copies of the same five lines.
-  // Deliberately does NOT fetch: changeThread must not, since base load()
-  // follows immediately.
-  _onecoreSetLogCategory(thread, categoryId) {
-    thread.onecoreLogCategory = categoryId;
-    thread.messages = [];
-    thread.isLoaded = false;
-    thread.loadOlder = false;
-    thread.loadNewer = false;
   },
 
   // Base fetchNewMessages/fetchMessages silently no-op while
@@ -87,7 +72,7 @@ patch(Chatter.prototype, {
   // set by fetches this module starts. Base's fetchThreadData fires
   // fetchNewMessages() unawaited on every chatter mount, and onPostCallback,
   // MAIL:RELOAD-THREAD and _acknowledgeSignals all land the thread in
-  // "loading" too. Clearing thread.messages (_onecoreSetLogCategory) while one
+  // "loading" too. Clearing thread.messages (onecoreSetLogFilter) while one
   // of those is in flight, then having our own fetchNewMessages no-op against
   // it, leaves an emptied list for the in-flight unfiltered fetch to splice
   // its results into — an active pill over an unfiltered page (review on
@@ -118,11 +103,12 @@ patch(Chatter.prototype, {
     this.store.insert(result.data);
   },
 
-  // MIM-1956 — händelselogg filter. Single-select, reset to "Alla" on every
-  // record open: the filter is component state only, deliberately not
-  // persisted, so nobody comes back tomorrow to a log that looks truncated.
+  // MIM-1956 — händelselogg filter. Single-select, reset to the default on
+  // every record open: the choice is deliberately not persisted, so every
+  // ärende opens the same way.
   get onecoreLogFilters() {
     return [
+      { id: ONECORE_DEFAULT_LOG_FILTER, label: _t("Noteringar & kommunikation") },
       { id: undefined, label: _t("Alla") },
       { id: "event", label: _t("Händelser") },
       { id: "internal_note", label: _t("Interna noteringar") },
@@ -168,7 +154,7 @@ patch(Chatter.prototype, {
       if (!this.state.thread?.eq(thread) || this.isActiveLogFilter(categoryId)) {
         return;
       }
-      this._onecoreSetLogCategory(thread, categoryId);
+      thread.onecoreSetLogFilter(categoryId);
       await thread.fetchNewMessages();
     } finally {
       this.state.onecoreLogFilterBusy = false;
@@ -195,7 +181,7 @@ patch(Chatter.prototype, {
       if (!this.state.thread?.eq(thread) || !thread.onecoreLogCategory) {
         return;
       }
-      this._onecoreSetLogCategory(thread, undefined);
+      thread.onecoreSetLogFilter(undefined);
       await thread.fetchNewMessages();
     }
   },

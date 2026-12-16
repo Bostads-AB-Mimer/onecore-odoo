@@ -17,6 +17,19 @@ LOG_CATEGORY_EVENT = "event"
 LOG_CATEGORY_INTERNAL_NOTE = "internal_note"
 LOG_CATEGORY_COMMUNICATION = "communication"
 
+# The filters the chatter can ask for, each mapped to the categories it shows.
+# Mirrored by static/src/tenant/log_filters.js.
+LOG_FILTER_NOTES_AND_COMMUNICATION = "notes_and_communication"
+LOG_FILTER_CATEGORIES: dict[str, tuple[str, ...]] = {
+    LOG_CATEGORY_EVENT: (LOG_CATEGORY_EVENT,),
+    LOG_CATEGORY_INTERNAL_NOTE: (LOG_CATEGORY_INTERNAL_NOTE,),
+    LOG_CATEGORY_COMMUNICATION: (LOG_CATEGORY_COMMUNICATION,),
+    LOG_FILTER_NOTES_AND_COMMUNICATION: (
+        LOG_CATEGORY_INTERNAL_NOTE,
+        LOG_CATEGORY_COMMUNICATION,
+    ),
+}
+
 # ============================================================================
 # SENDER SHOWN TO THE TENANT (MIM-2040)
 # ============================================================================
@@ -677,20 +690,31 @@ class OneCoreMailMessage(models.Model):
         raise ValueError(f"Okänd loggkategori: {category}")
 
     @api.model
+    def _onecore_log_filter_domain(self, log_filter):
+        """The search domain for one of the chatter's filters."""
+        if log_filter not in LOG_FILTER_CATEGORIES:
+            raise ValueError(f"Okänt loggfilter: {log_filter}")
+        return Domain.OR(
+            self._onecore_log_category_domain(category)
+            for category in LOG_FILTER_CATEGORIES[log_filter]
+        )
+
+    @api.model
     def _onecore_sanitize_log_category(self, category):
-        """Reduces a client-supplied category to a known value, or None.
+        """Reduces a client-supplied filter to a known value, or None.
 
         onecore_log_category arrives from the browser as a top-level parameter
         to /onecore/mail/thread/messages, so a stale or hand-crafted value must
         not turn a malformed request into an Internal Server Error plus a
         traceback in the log. Unknown values are dropped and the fetch returns
         the unfiltered log (i.e. Alla). Nothing is exposed either way: the
-        category domain only ever narrows, and the fetch runs as the requesting
+        filter domain only ever narrows, and the fetch runs as the requesting
         user with no sudo().
         """
         if not category:
             return None
-        if category not in self._fields["onecore_log_category"].get_values(self.env):
+        # Type first: a list or dict is unhashable and would raise TypeError.
+        if not isinstance(category, str) or category not in LOG_FILTER_CATEGORIES:
             _logger.warning(
                 "Okänd loggkategori i händelseloggens filter, ignoreras: %r", category
             )
@@ -707,7 +731,7 @@ class OneCoreMailMessage(models.Model):
         if onecore_log_category:
             domain = Domain(
                 True if domain is None else domain
-            ) & self._onecore_log_category_domain(onecore_log_category)
+            ) & self._onecore_log_filter_domain(onecore_log_category)
         return super()._message_fetch(domain, **kwargs)
 
 

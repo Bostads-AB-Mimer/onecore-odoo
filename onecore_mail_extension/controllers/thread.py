@@ -55,27 +55,26 @@ class OneCoreThreadController(ThreadController):
         # in step with base on Odoo upgrades.
         thread = self._get_thread_with_access(thread_model, thread_id, mode="read")
         MailMessage = request.env["mail.message"]
+        # onecore_log_category comes straight from the browser, so it is
+        # validated here rather than letting _onecore_log_filter_domain's
+        # ValueError become a 500 plus a traceback. Unknown values are dropped
+        # -> unfiltered log.
+        log_filter = MailMessage._onecore_sanitize_log_category(onecore_log_category)
         res = MailMessage._message_fetch(
             domain=None,
             thread=thread,
-            # onecore_log_category comes straight from the browser, so it is
-            # validated against the field's selection here rather than letting
-            # _onecore_log_category_domain's ValueError become a 500 plus a
-            # traceback. Unknown values are dropped -> unfiltered log.
-            onecore_log_category=MailMessage._onecore_sanitize_log_category(
-                onecore_log_category
-            ),
+            onecore_log_category=log_filter,
             **(fetch_params or {}),
         )
         messages = res.pop("messages")
         if not request.env.user._is_public():
-            # Marks only the FETCHED subset as read, so under an active filter
-            # the needs-action counter drops by the messages of that category
-            # only. Base /mail/thread/messages has the same property with
-            # pagination (it only ever marks the current 30), so this is a
-            # difference in degree, not in kind — noted so nobody debugs a
-            # stubborn unread counter cold.
             messages.set_message_done()
+            if log_filter:
+                # Opening the log also reads what the filter hides: mark the
+                # page the unfiltered log would have loaded.
+                MailMessage._message_fetch(
+                    domain=None, thread=thread, **(fetch_params or {})
+                )["messages"].set_message_done()
         return {
             **res,
             "data": Store().add(messages).get_result(),

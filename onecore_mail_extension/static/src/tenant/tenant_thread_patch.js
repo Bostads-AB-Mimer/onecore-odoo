@@ -4,9 +4,13 @@ import { Thread } from "@mail/core/common/thread_model";
 import { Thread as ThreadComponent } from "@mail/core/common/thread";
 import { patch } from "@web/core/utils/patch";
 import { _t } from "@web/core/l10n/translation";
+import {
+  ONECORE_DEFAULT_LOG_FILTER,
+  ONECORE_LOG_FILTER_CATEGORIES,
+} from "./log_filters";
 
 // MIM-1956 — the händelselogg filter. `thread.onecoreLogCategory` is set by the
-// pill row in the chatter (see tenant_chatter_patch.js) and is undefined
+// chatter (see tenant_chatter_patch.js) on ärenden only and is undefined
 // everywhere else, so every patch below delegates straight to super() when it
 // is unset. Discuss and all other chatters therefore take untouched code paths.
 
@@ -29,6 +33,32 @@ patch(Thread.prototype, {
       params.onecore_log_category = this.onecoreLogCategory;
     }
     return params;
+  },
+
+  // The one place that switches the log filter. Setting the filter alone is not
+  // enough: the loaded window belongs to the OLD filter, so fetchNewMessages
+  // would ask for messages after an id from it. Deliberately does NOT fetch:
+  // changeThread must not, since base load() follows immediately.
+  onecoreSetLogFilter(filterId) {
+    this.onecoreLogCategory = filterId;
+    this.messages = [];
+    this.isLoaded = false;
+    this.loadOlder = false;
+    this.loadNewer = false;
+  },
+
+  // A jump (inbox, ?highlight_message_id=) to a message the filtered log does
+  // not hold switches to Alla, where it can be shown.
+  async loadAround(messageId) {
+    if (
+      messageId !== undefined &&
+      this.onecoreLogCategory &&
+      this.status !== "loading" &&
+      !this.messages.some(({ id }) => id === messageId)
+    ) {
+      this.onecoreSetLogFilter(undefined);
+    }
+    return super.loadAround(messageId);
   },
 });
 
@@ -57,26 +87,33 @@ patch(Thread.prototype, {
 // narrows it the same way with super.isEmpty.
 patch(Thread.prototype, {
   get isEmpty() {
-    const category = this.onecoreLogCategory;
-    if (!category) {
+    const categories = ONECORE_LOG_FILTER_CATEGORIES[this.onecoreLogCategory];
+    if (!categories) {
       return super.isEmpty;
     }
-    return !this.messages.some((m) => m.onecore_log_category === category);
+    return !this.messages.some((m) =>
+      categories.includes(m.onecore_log_category),
+    );
   },
 });
 
 patch(ThreadComponent.prototype, {
   get orderedMessages() {
     const messages = super.orderedMessages;
-    const category = this.props.thread?.onecoreLogCategory;
-    if (!category) {
+    const categories =
+      ONECORE_LOG_FILTER_CATEGORIES[this.props.thread?.onecoreLogCategory];
+    if (!categories) {
       return messages;
     }
-    return messages.filter((msg) => msg.onecore_log_category === category);
+    return messages.filter((msg) =>
+      categories.includes(msg.onecore_log_category),
+    );
   },
 
   get onecoreEmptyText() {
     switch (this.props.thread?.onecoreLogCategory) {
+      case ONECORE_DEFAULT_LOG_FILTER:
+        return _t("Inga noteringar eller kommunikation ännu.");
       case "event":
         return _t("Inga händelser att visa.");
       case "internal_note":

@@ -18,6 +18,9 @@ from ..models.mail_message import (
 
 _logger = logging.getLogger(__name__)
 
+# The wire value the chatter sends for its combined default filter.
+NOTES_AND_COMMUNICATION = "notes_and_communication"
+
 
 @tagged("onecore", "post_install", "-at_install")
 class TestOneCoreLogCategory(TransactionCase):
@@ -245,12 +248,24 @@ class TestOneCoreLogCategory(TransactionCase):
         )
         self.assertEqual(len(seen), len(set(seen)), "a message matched two categories")
 
+        combined = MailMessage.search(
+            MailMessage._onecore_log_filter_domain(NOTES_AND_COMMUNICATION)
+            & Domain([("id", "in", messages.ids)])
+        )
+        expected = messages.filtered(
+            lambda m: m.onecore_log_category
+            in (LOG_CATEGORY_INTERNAL_NOTE, LOG_CATEGORY_COMMUNICATION)
+        )
+        self.assertEqual(set(combined.ids), set(expected.ids))
+
     def test_unknown_category_raises(self):
         """The domain builder keeps raising, so a genuine programmer error in
         server code still surfaces loudly. Client input never reaches it — see
         test_sanitize_drops_unknown_category."""
         with self.assertRaises(ValueError):
             self.env["mail.message"]._onecore_log_category_domain("nonsense")
+        with self.assertRaises(ValueError):
+            self.env["mail.message"]._onecore_log_filter_domain("nonsense")
 
     def test_sanitize_drops_unknown_category(self):
         """onecore_log_category arrives from the browser through
@@ -258,7 +273,14 @@ class TestOneCoreLogCategory(TransactionCase):
         (plus a traceback in the log) via the ValueError above. Unknown values
         are dropped, which makes the fetch behave as Alla."""
         MailMessage = self.env["mail.message"]
-        for bogus in ("nonsense", "EVENT", "event; drop table", 42):
+        for bogus in (
+            "nonsense",
+            "EVENT",
+            "event; drop table",
+            42,
+            ["event"],
+            {"a": 1},
+        ):
             self.assertIsNone(
                 MailMessage._onecore_sanitize_log_category(bogus),
                 f"{bogus!r} should have been dropped",
@@ -270,6 +292,7 @@ class TestOneCoreLogCategory(TransactionCase):
             LOG_CATEGORY_EVENT,
             LOG_CATEGORY_INTERNAL_NOTE,
             LOG_CATEGORY_COMMUNICATION,
+            NOTES_AND_COMMUNICATION,
         ):
             self.assertEqual(
                 MailMessage._onecore_sanitize_log_category(category), category
@@ -331,6 +354,13 @@ class TestOneCoreLogCategory(TransactionCase):
             onecore_log_category=LOG_CATEGORY_COMMUNICATION,
         )["messages"]
         self.assertEqual(fetched.ids, sms.ids)
+
+        fetched = MailMessage._message_fetch(
+            domain=None,
+            thread=self.thread,
+            onecore_log_category=NOTES_AND_COMMUNICATION,
+        )["messages"]
+        self.assertEqual(sorted(fetched.ids), sorted((note + sms).ids))
 
     def test_message_fetch_without_category_is_unchanged(self):
         """Alla must stay byte-identical to today's behaviour."""
