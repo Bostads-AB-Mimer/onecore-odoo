@@ -18,7 +18,9 @@ QUESTION_BLOCKS = (
 
 # Set only while the mail gateway creates a ticket (message_new). A Python
 # context variable, not an Odoo context key: an RPC client sends the context
-# and could set a key, but cannot reach this variable.
+# and could set a key, but cannot reach this variable. The gateway reaches
+# message_new for a mail to no IT address only when it runs in sudo (see
+# MailThread._message_route_process).
 _form_rules_skipped = contextvars.ContextVar(
     "onecore_helpdesk_form_rules_skipped", default=False
 )
@@ -148,9 +150,13 @@ class HelpdeskTicket(models.Model):
     # whoever creates it: users in Odoo, the portal, the mail gateway, API
     # clients and automations alike. Automated callers get defaults instead
     # of an exemption: a ticket created without a category gets the team's
-    # default category (see create). Only mail reception skips the rule:
+    # default category (see create). Only the mail gateway skips the rule:
     # message_new runs inside form_rules_skipped(), since an email can neither
-    # pick a form nor answer questions. Not a constraint: write only
+    # pick a form nor answer questions. A mail to an IT address gets that
+    # address's team and category; a mail to no IT address creates a ticket
+    # only when the gateway runs in sudo (fetched mail, the cron), so a
+    # logged-in user cannot pass their own values through
+    # message_process. Not a constraint: write only
     # checks when the category, form or answers change, so stage moves and
     # other edits never trip over an old ticket.
     def _check_category_and_form_required(self, answer_blocks=None):
@@ -417,10 +423,11 @@ class HelpdeskTicket(models.Model):
     def message_new(self, msg, custom_values=None):
         """Email tickets are free text: create gives them the team's default
         category, and an email can neither pick a form nor answer questions,
-        so only mail reception skips the rules (form_rules_skipped) and an
+        so only the mail gateway skips the rules (form_rules_skipped) and an
         agent completes the ticket later. Private, so no RPC client can call
-        it directly; ``message_process`` still reaches it over RPC with the
-        caller's values when the mail matches no alias.
+        it directly. ``message_process`` reaches it for a mail to no IT
+        address only in sudo (fetched mail, the cron): a logged-in user's
+        call is refused before (MailThread._message_route_process).
 
         An unknown sender gets a contact, the ticket's requester and the
         message's author, so IT's answers have someone to go to."""

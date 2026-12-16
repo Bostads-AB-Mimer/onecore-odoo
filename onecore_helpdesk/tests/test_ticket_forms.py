@@ -1022,7 +1022,17 @@ class TestTicketForms(TransactionCase):
 
     # Email tickets -------------------------------------------------------
 
-    def _process_mail(self, to, msg_id, subject="Skrivaren på plan 3"):
+    def _process_mail(
+        self,
+        to,
+        msg_id,
+        subject="Skrivaren på plan 3",
+        env=None,
+        model=None,
+        custom_values=None,
+    ):
+        """Hand one mail to the mail intake. ``env`` decides who calls it: the
+        superuser (the fetchmail cron) by default."""
         message = EMAIL_TEMPLATE.format(
             sender="Anna Andersson <anna.andersson@mimer.nu>",
             to=to,
@@ -1031,7 +1041,16 @@ class TestTicketForms(TransactionCase):
             subject=subject,
             body="Skrivaren fungerar inte.",
         )
-        return self.Ticket.browse(self.env["mail.thread"].message_process(None, message))
+        env = env if env is not None else self.env
+        thread_id = env["mail.thread"].message_process(
+            model, message, custom_values=custom_values
+        )
+        return self.Ticket.browse(thread_id)
+
+    def _it_forms_alias(self):
+        alias_domain = self.env["mail.alias.domain"].create({"name": "test.mimer.nu"})
+        self.env.company.alias_domain_id = alias_domain
+        self.team.alias_name = "it-forms-test"
 
     def test_ticket_from_mail_gets_the_default_category_and_no_form(self):
         alias_domain = self.env["mail.alias.domain"].create({"name": "test.mimer.nu"})
@@ -1082,3 +1101,108 @@ class TestTicketForms(TransactionCase):
 
         self.assertEqual(ticket.team_id, team)
         self.assertFalse(ticket.category_id)
+
+    # Mail made up by a logged-in user ------------------------------------
+
+    MADE_UP_TO = "ingen-adress@test.mimer.nu"
+
+    def _made_up_mail_is_refused(self, msg_id, custom_values):
+        employee = self._employee()
+        # the sender already has a contact, so only the mail intake can refuse
+        self.env["res.partner"].create(
+            {"name": "Anna Andersson", "email": "anna.andersson@mimer.nu"}
+        )
+        tickets_before = self.Ticket.search_count([])
+
+        with self.assertRaisesRegex(AccessError, "(?i)e-post"):
+            self._process_mail(
+                self.MADE_UP_TO,
+                msg_id,
+                env=self.env(user=employee),
+                model="helpdesk.ticket",
+                custom_values=custom_values,
+            )
+
+        self.assertEqual(self.Ticket.search_count([]), tickets_before)
+
+    def test_made_up_mail_with_own_category_and_no_answers_is_refused(self):
+        self._made_up_mail_is_refused(
+            "<made-up-empty@test.mimer.nu>",
+            {"team_id": self.team.id, "category_id": self.category_fault.id},
+        )
+
+    def test_made_up_mail_with_own_category_and_answers_is_refused(self):
+        self._made_up_mail_is_refused(
+            "<made-up-answered@test.mimer.nu>",
+            {
+                "team_id": self.team.id,
+                "category_id": self.category_fault.id,
+                "addon_properties": self.ANSWERS,
+            },
+        )
+
+    def test_made_up_mail_without_values_is_refused(self):
+        self._made_up_mail_is_refused("<made-up-bare@test.mimer.nu>", None)
+
+    def test_made_up_mail_to_an_it_address_gets_the_address_category(self):
+        self._it_forms_alias()
+        # as in production, where the address has received mail before: a
+        # first mail marks the alias valid, which an employee may not write
+        self.team.alias_id.alias_status = "valid"
+        employee = self._employee()
+
+        ticket = self._process_mail(
+            "it-forms-test@test.mimer.nu",
+            "<made-up-alias@test.mimer.nu>",
+            env=self.env(user=employee),
+            model="helpdesk.ticket",
+            custom_values={
+                "team_id": self.team.id,
+                "category_id": self.category_fault.id,
+            },
+        )
+
+        self.assertEqual(ticket.team_id, self.team)
+        self.assertEqual(ticket.category_id, self.category_other)
+        self.assertFalse(ticket.form_id)
+
+    def test_fetched_mail_to_no_it_address_creates_a_ticket_without_category(self):
+        fetchers = {
+            "cron": self.env,
+            # "Fetch now" on the incoming mail server: the clicking user, in sudo
+            "fetch now": self.env(user=self.env.ref("base.user_admin"), su=True),
+        }
+        for fetcher, gateway_env in fetchers.items():
+            with self.subTest(fetcher=fetcher):
+                env = gateway_env(
+                    context=dict(gateway_env.context, fetchmail_cron_running=True)
+                )
+
+                ticket = self._process_mail(
+                    self.MADE_UP_TO,
+                    f"<fetched-{fetcher.replace(' ', '-')}@test.mimer.nu>",
+                    env=env,
+                    model="helpdesk.ticket",
+                )
+
+                self.assertEqual(len(ticket), 1)
+                self.assertFalse(ticket.category_id)
+                self.assertEqual(
+                    ticket.channel_id,
+                    self.env.ref("helpdesk_mgmt.helpdesk_ticket_channel_email"),
+                )
+
+    def test_mail_script_mail_to_an_it_address_creates_a_ticket(self):
+        self._it_forms_alias()
+        # the mailgate script logs in and calls message_process, without sudo
+        admin = self.env.ref("base.user_admin")
+
+        ticket = self._process_mail(
+            "it-forms-test@test.mimer.nu",
+            "<mailgate@test.mimer.nu>",
+            env=self.env(user=admin),
+            model=False,
+        )
+
+        self.assertEqual(ticket.team_id, self.team)
+        self.assertEqual(ticket.category_id, self.category_other)
