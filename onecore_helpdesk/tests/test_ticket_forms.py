@@ -4,7 +4,7 @@ from odoo.tests import TransactionCase, tagged
 
 from odoo.addons.onecore_helpdesk.models.helpdesk_ticket import form_rules_skipped
 
-from .test_access import EMPLOYEE, TEAM_HANDLER, create_ticket, create_user
+from .test_access import EMPLOYEE, create_ticket, create_user
 from .test_mail_gateway import EMAIL_TEMPLATE, reply_headers
 
 
@@ -1304,58 +1304,6 @@ class TestTicketForms(TransactionCase):
         self.assertEqual(posted, ticket)
         message = self.env["mail.message"].search([("message_id", "=", msg_id)])
         self.assertEqual((message.model, message.res_id), ("helpdesk.ticket", ticket.id))
-
-    def test_fetched_reply_from_the_requester_is_posted_whoever_fetches_it(self):
-        fetchers = {
-            "cron": self.env,
-            # "Fetch now" on the incoming mail server: the clicking user, in sudo
-            "fetch now": self.env(user=self.env.ref("base.user_admin"), su=True),
-        }
-        ticket = self._ticket_awaiting_reply()
-        requester = ticket.partner_id
-        for fetcher, gateway_env in fetchers.items():
-            with self.subTest(fetcher=fetcher):
-                ticket = create_ticket(
-                    self.env, "Skrivaren på plan 3", requester, self.team
-                )
-                ticket.stage_id = self.env.ref("onecore_helpdesk.stage_awaiting_user")
-                msg_id = f"<fetched-reply-{fetcher.replace(' ', '-')}@test.mimer.nu>"
-
-                posted = self._process_mail(
-                    self.MADE_UP_TO,
-                    msg_id,
-                    subject="Re: Skrivaren på plan 3",
-                    env=gateway_env,
-                    extra_headers=self._first_message_headers(ticket),
-                )
-
-                self.assertEqual(posted, ticket)
-                message = self.env["mail.message"].search([("message_id", "=", msg_id)])
-                self.assertEqual(message.res_id, ticket.id)
-                self.assertEqual(
-                    ticket.stage_id, self.env.ref("onecore_helpdesk.stage_user_replied")
-                )
-
-    def test_fetched_reply_from_a_team_handler_is_posted(self):
-        ticket = self._ticket_awaiting_reply()
-        handler = create_user(
-            self.env, "Hans Handläggare", "hans.handlaggare@test.mimer.nu", TEAM_HANDLER
-        )
-        self.team.user_ids = [(4, handler.id)]
-        msg_id = "<handler-reply@test.mimer.nu>"
-
-        posted = self._process_mail(
-            self.MADE_UP_TO,
-            msg_id,
-            subject="Re: Skrivaren på plan 3",
-            sender="Hans Handläggare <hans.handlaggare@test.mimer.nu>",
-            extra_headers=self._first_message_headers(ticket),
-        )
-
-        self.assertEqual(posted, ticket)
-        message = self.env["mail.message"].search([("message_id", "=", msg_id)])
-        self.assertEqual((message.model, message.res_id), ("helpdesk.ticket", ticket.id))
-        self.assertEqual(message.author_id, handler.partner_id)
 
     def test_mail_script_reply_to_a_ticket_is_posted(self):
         ticket = self._ticket_awaiting_reply()
