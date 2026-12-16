@@ -15,7 +15,7 @@ class TestPriorityHelpers(TransactionCase):
     it runs in CI alongside everything else."""
 
     def test_days_from_preset(self):
-        for preset, expected in (("0", 0), ("1", 1), ("5", 5), ("7", 7), ("10", 10)):
+        for preset, expected in (("0", 0), ("1", 1), ("7", 7)):
             self.assertEqual(priority_days_from(preset, False), expected)
 
     def test_days_from_custom_weeks(self):
@@ -94,11 +94,59 @@ class TestPriorityHelpers(TransactionCase):
 
 
 @tagged("onecore")
+class TestPriorityPresets(TransactionCase):
+    """The choices offered on the form, the phone and the category setting."""
+
+    EXPECTED = [
+        ("0", "Akut"),
+        ("1", "1 dag"),
+        ("7", "7 dagar"),
+        (PRIORITY_CUSTOM, "Antal veckor"),
+    ]
+
+    def _selection(self, model, field):
+        description = self.env[model].fields_get([field], ["selection"])[field]
+        return [tuple(option) for option in description["selection"]]
+
+    def test_request_priority_offers_only_the_remaining_presets(self):
+        self.assertEqual(
+            self._selection("maintenance.request", "priority_expanded"), self.EXPECTED
+        )
+
+    def test_category_default_priority_offers_only_the_remaining_presets(self):
+        self.assertEqual(
+            self._selection(
+                "maintenance.request.category", "default_priority_expanded"
+            ),
+            self.EXPECTED,
+        )
+
+    def test_create_with_a_removed_preset_is_refused(self):
+        for value in ("5", "10"):
+            with self.subTest(value=value), self.assertRaisesRegex(
+                ValueError,
+                r"^Wrong value for maintenance\.request\.priority_expanded: '%s'$"
+                % value,
+            ):
+                create_maintenance_request(self.env, priority_expanded=value)
+
+    def test_category_with_a_removed_preset_is_refused(self):
+        with self.assertRaisesRegex(
+            ValueError,
+            r"^Wrong value for maintenance\.request\.category\."
+            r"default_priority_expanded: '10'$",
+        ):
+            self.env["maintenance.request.category"].create(
+                {"name": "Test 10 dagar", "default_priority_expanded": "10"}
+            )
+
+
+@tagged("onecore")
 class TestPriorityFields(TransactionCase):
     def test_preset_sets_days_and_label(self):
-        request = create_maintenance_request(self.env, priority_expanded="10")
-        self.assertEqual(request.priority_days, 10)
-        self.assertEqual(request.priority_label, "10 dagar")
+        request = create_maintenance_request(self.env, priority_expanded="1")
+        self.assertEqual(request.priority_days, 1)
+        self.assertEqual(request.priority_label, "1 dag")
 
     def test_custom_weeks_sets_days_and_label(self):
         request = create_maintenance_request(

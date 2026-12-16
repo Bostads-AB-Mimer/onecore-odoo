@@ -194,9 +194,9 @@ class TestCategoryDefaultPriorityCreate(
         self.assertIs(request.priority_label, False)
 
     def test_sent_priority_is_kept(self):
-        request = self._request(self.cat_7, priority_expanded="5")
+        request = self._request(self.cat_7, priority_expanded="1")
 
-        self.assertEqual(request.priority_expanded, "5")
+        self.assertEqual(request.priority_expanded, "1")
 
     def test_sent_due_date_is_kept_with_the_category_default(self):
         due_date = fields.Date.today() + timedelta(days=90)
@@ -328,20 +328,20 @@ class TestCategoryDefaultPriorityForm(CategoryDefaultPriorityFixture, Transactio
         form.maintenance_request_category_id = self.cat_7
         self.assertEqual(form.priority_expanded, "7")
 
-        form.priority_expanded = "5"
+        form.priority_expanded = "1"
 
-        self.assertEqual(form.save().priority_expanded, "5")
+        self.assertEqual(form.save().priority_expanded, "1")
 
     def test_chosen_priority_survives_a_category_change(self):
         form = self._new_form()
         form.maintenance_request_category_id = self.cat_7
         self.assertEqual(form.priority_expanded, "7")
-        form.priority_expanded = "5"
+        form.priority_expanded = "1"
 
         form.maintenance_request_category_id = self.cat_custom
 
-        self.assertEqual(form.priority_expanded, "5")
-        self.assertEqual(form.save().priority_expanded, "5")
+        self.assertEqual(form.priority_expanded, "1")
+        self.assertEqual(form.save().priority_expanded, "1")
 
     def test_default_priority_follows_a_category_change(self):
         form = self._new_form()
@@ -434,21 +434,21 @@ class TestCategoryDefaultPriorityForm(CategoryDefaultPriorityFixture, Transactio
         form.maintenance_request_category_id = self.cat_none
         self.assertEqual(form.stage_id, self.env.ref("maintenance.stage_0"))
 
-        form.priority_expanded = "5"
+        form.priority_expanded = "1"
         request = form.save()
 
-        self.assertEqual(request.priority_expanded, "5")
+        self.assertEqual(request.priority_expanded, "1")
         self.assertEqual(request.user_id, self.user_env.user)
         self.assertEqual(request.stage_id, self.env.ref("maintenance.stage_1"))
 
     def test_priority_chosen_before_the_category_is_kept(self):
         form = self._new_form()
-        form.priority_expanded = "5"
+        form.priority_expanded = "1"
 
         form.maintenance_request_category_id = self.cat_7
 
-        self.assertEqual(form.priority_expanded, "5")
-        self.assertEqual(form.save().priority_expanded, "5")
+        self.assertEqual(form.priority_expanded, "1")
+        self.assertEqual(form.save().priority_expanded, "1")
 
     def test_category_with_default_fills_in_after_one_without(self):
         form = self._new_form()

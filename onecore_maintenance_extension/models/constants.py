@@ -74,9 +74,7 @@ PRIORITY_CUSTOM = "custom"
 PRIORITY_PRESETS = [
     ("0", "Akut"),
     ("1", "1 dag"),
-    ("5", "5 dagar"),
     ("7", "7 dagar"),
-    ("10", "10 dagar"),
     (PRIORITY_CUSTOM, "Antal veckor"),
 ]
 

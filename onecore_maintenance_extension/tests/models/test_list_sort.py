@@ -275,11 +275,11 @@ class TestListSort(TransactionCase):
         requests = [
             self._request(priority_expanded=False),
             self._request(priority_expanded=PRIORITY_CUSTOM, priority_weeks=2),
-            self._request(priority_expanded="10"),
+            self._request(priority_expanded="7"),
             self._request(priority_expanded="1"),
             self._request(priority_expanded="0"),
         ]
-        expected = ["Akut", "1 dag", "10 dagar", "2 veckor", False]
+        expected = ["Akut", "1 dag", "7 dagar", "2 veckor", False]
 
         def label(request):
             return request.priority_label

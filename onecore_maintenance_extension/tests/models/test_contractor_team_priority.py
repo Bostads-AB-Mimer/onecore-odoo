@@ -213,7 +213,7 @@ class TestContractorTeamPriorityWrite(ContractorTeamPriorityFixture, Transaction
             member_ids=[(4, self.contractor.id)],
         )
         first = self._request(self.contractor_team, priority="7")
-        second = self._request(other_team, priority="5")
+        second = self._request(other_team, priority="1")
 
         with self.assertRaises(UserError) as caught:
             self._write(second | first, {"priority_expanded": False})
@@ -224,7 +224,7 @@ class TestContractorTeamPriorityWrite(ContractorTeamPriorityFixture, Transaction
             f"ärendena ligger hos {OTHER_CONTRACTOR_TEAM_NAME}, {CONTRACTOR_TEAM_NAME}.",
         )
         self.assertEqual(first.priority_expanded, "7")
-        self.assertEqual(second.priority_expanded, "5")
+        self.assertEqual(second.priority_expanded, "1")
 
     # Allowed, each next to a refused write that shows the guard is on ------
 
