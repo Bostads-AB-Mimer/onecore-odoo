@@ -23,7 +23,9 @@ class TestTicketForms(TransactionCase):
         cls.team = ref("onecore_helpdesk.team_it")
         cls.category_fault = ref("onecore_helpdesk.category_it_fault")
         cls.category_other = ref("onecore_helpdesk.category_it_other")
-        cls.category_equipment = ref("onecore_helpdesk.category_equipment_order")
+        cls.category_equipment = cls.env["helpdesk.ticket.category"].create(
+            {"name": "Testbeställning"}
+        )
         cls.form_fault = ref("onecore_helpdesk.form_it_fault")
         cls.addon_impact = ref("onecore_helpdesk.form_impact_addon")
 
@@ -94,10 +96,9 @@ class TestTicketForms(TransactionCase):
         self.assertTrue(by_name["affected_scope"]["required"])
         self.assertTrue(by_name["impact"]["required"])
 
-    def test_other_categories_have_no_seeded_forms_or_addon(self):
-        for category in (self.category_other, self.category_equipment):
-            self.assertFalse(category.form_ids)
-            self.assertFalse(category.addon_form_id)
+    def test_it_other_has_no_seeded_form_or_addon(self):
+        self.assertFalse(self.category_other.form_ids)
+        self.assertFalse(self.category_other.addon_form_id)
 
     # Form kinds ------------------------------------------------------------
 

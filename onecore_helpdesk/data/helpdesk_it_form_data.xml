@@ -79,4 +79,380 @@
             ]"/>
         </record>
     </data>
+    <!-- Equipment forms. Questions cannot carry help text or images, so the
+         guidance sits in each form's intro. -->
+    <data noupdate="1">
+        <record id="form_equipment_accessories" model="helpdesk.ticket.form">
+            <field name="name">Beställning tillbehör</field>
+            <field name="kind">form</field>
+            <field name="sequence">1</field>
+            <field name="category_id" ref="category_equipment_order"/>
+            <field name="description" type="html">
+                <p><strong>Här beställer du tillbehör till din eller teamets hårdvara (dator, telefon m.m.)</strong>, till exempel headset, tangentbord och mus.</p>
+                <p><strong>Leveransvillkor</strong><br/>Leveranstid för hårdvara kan variera beroende på våra leverantörer. Enklare utrustning kan finnas på lager hos oss.</p>
+            </field>
+            <field name="ticket_properties" eval="[
+                {
+                    'name': 'accessories_needed',
+                    'string': 'Vad behöver du?',
+                    'type': 'text',
+                    'required': True,
+                },
+                {
+                    'name': 'accessories_quantity',
+                    'string': 'Hur många behöver du?',
+                    'type': 'integer',
+                    'required': True,
+                },
+            ]"/>
+        </record>
+
+        <record id="form_equipment_computer" model="helpdesk.ticket.form">
+            <field name="name">Beställning dator</field>
+            <field name="kind">form</field>
+            <field name="sequence">2</field>
+            <field name="category_id" ref="category_equipment_order"/>
+            <field name="description" type="html">
+                <p><strong>Här beställer du ny dator.</strong> Standard är en 14 tums bärbar dator. Behöver du en lånedator, välj formuläret Beställning lånedator.</p>
+                <p><u>Utbyten</u><br/>Din dator byts utifrån behov. Vi stämmer av med dig med utgångspunkt från bestämda intervall, men byter inte om datorn fungerar bra. När det är dags kontaktar IT-avdelningen dig inför bytet, och du behöver oftast inte beställa dator själv. I annat fall gör du beställningen här. Om du har problem med din dator gör du en felanmälan i kategorin Felanmälan IT.</p>
+                <p><strong>Leveransvillkor</strong><br/>Leveranstid för hårdvara kan variera beroende på våra leverantörer. Datorer kan ta flera veckor.</p>
+            </field>
+            <field name="ticket_properties" eval="[
+                {
+                    'name': 'computer_bag',
+                    'string': 'Ange här vilken typ av väska du önskar till din bärbara dator.',
+                    'type': 'selection',
+                    'required': True,
+                    'selection': [
+                        ['bag', 'Datorväska'],
+                        ['backpack', 'Ryggsäck'],
+                        ['none', 'Behöver ej väska'],
+                    ],
+                },
+                {
+                    'name': 'computer_other_info',
+                    'string': 'Ange övrig information',
+                    'type': 'char',
+                },
+            ]"/>
+        </record>
+
+        <record id="form_equipment_loan_computer" model="helpdesk.ticket.form">
+            <field name="name">Beställning lånedator</field>
+            <field name="kind">form</field>
+            <field name="sequence">3</field>
+            <field name="category_id" ref="category_equipment_order"/>
+            <field name="description" type="html">
+                <p><strong>Här beställer du en lånedator.</strong> Ange vem som ska använda datorn och, om du vet det, när den ska lämnas tillbaka.</p>
+                <p><strong>Leveransvillkor</strong><br/>Leveranstid för hårdvara kan variera beroende på våra leverantörer.</p>
+            </field>
+            <field name="ticket_properties" eval="[
+                {
+                    'name': 'loan_user_name',
+                    'string': 'Ange namn på personen som ska använda datorn',
+                    'type': 'char',
+                    'required': True,
+                },
+                {
+                    'name': 'loan_return_date',
+                    'string': 'Ange datum när datorn ska lämnas tillbaka',
+                    'type': 'date',
+                },
+                {
+                    'name': 'loan_bag',
+                    'string': 'Behövs väska till datorn?',
+                    'type': 'selection',
+                    'required': True,
+                    'selection': [
+                        ['yes', 'Ja'],
+                        ['no', 'Nej'],
+                    ],
+                },
+            ]"/>
+        </record>
+
+        <record id="form_equipment_phone" model="helpdesk.ticket.form">
+            <field name="name">Beställning iPhone</field>
+            <field name="kind">form</field>
+            <field name="sequence">4</field>
+            <field name="category_id" ref="category_equipment_order"/>
+            <field name="description" type="html">
+                <p><strong>Här beställer du ny mobiltelefon. Standardmodellen är iPhone.</strong> Önskas enbart lånetelefon, ange detta under övriga önskemål.</p>
+                <p>Om du mest jobbar på kontoret utgår vi från iPhone SE som standard. Om du jobbar mycket mobilt finns det även större modeller att välja på. Valet ska ske i samförstånd med närmaste chef.</p>
+                <p>Tillbehör som ingår är trådade hörlurar, en laddare samt ett skalskydd.</p>
+                <p><u>Utbyten</u><br/>Din telefon byts utifrån behov. När det är dags kontaktar IT-avdelningen dig inför bytet, och du behöver vanligtvis inte beställa något själv.</p>
+                <p><strong>Leveransvillkor</strong><br/>Leveranstid för hårdvara kan variera beroende på våra leverantörer.</p>
+            </field>
+            <field name="ticket_properties" eval="[
+                {
+                    'name': 'phone_wishes',
+                    'string': 'Övriga önskemål?',
+                    'type': 'text',
+                },
+            ]"/>
+        </record>
+    </data>
+
+    <!-- Teams forms -->
+    <data noupdate="1">
+        <record id="form_teams_new" model="helpdesk.ticket.form">
+            <field name="name">Beställ nytt Team</field>
+            <field name="kind">form</field>
+            <field name="sequence">1</field>
+            <field name="category_id" ref="category_teams_order"/>
+            <field name="description" type="html">
+                <p><strong>Här beställer du ett nytt Team.</strong></p>
+            </field>
+            <field name="ticket_properties" eval="[
+                {
+                    'name': 'new_team_name',
+                    'string': 'Vad ska Teamet heta?',
+                    'type': 'char',
+                    'required': True,
+                },
+                {
+                    'name': 'new_team_description',
+                    'string': 'Beskrivning av Teamet:',
+                    'type': 'text',
+                    'required': True,
+                },
+                {
+                    'name': 'new_team_owners',
+                    'string': 'Namnge två ägare till Teamet (om möjligt)',
+                    'type': 'text',
+                    'required': True,
+                },
+                {
+                    'name': 'new_team_visibility',
+                    'string': 'Är det ett Offentligt eller Privat Team?',
+                    'type': 'selection',
+                    'required': True,
+                    'selection': [
+                        ['public', 'Offentligt'],
+                        ['private', 'Privat'],
+                    ],
+                },
+            ]"/>
+        </record>
+
+        <record id="form_teams_remove" model="helpdesk.ticket.form">
+            <field name="name">Ta bort befintligt Team</field>
+            <field name="kind">form</field>
+            <field name="sequence">2</field>
+            <field name="category_id" ref="category_teams_order"/>
+            <field name="description" type="html">
+                <p><strong>Här beställer du borttag av ett befintligt Team.</strong></p>
+                <p><strong>Säkerställ att all viktig dokumentation/information lagrats på annan dokumentationsyta innan Teamet tas bort. När Teamet är borttaget kan dokument inte återskapas.</strong></p>
+            </field>
+            <field name="ticket_properties" eval="[
+                {
+                    'name': 'removed_team_name',
+                    'string': 'Vad heter Teamet',
+                    'type': 'char',
+                    'required': True,
+                },
+            ]"/>
+        </record>
+    </data>
+
+    <!-- Property IT forms -->
+    <data noupdate="1">
+        <record id="form_property_vlan85" model="helpdesk.ticket.form">
+            <field name="name">Beställning VLAN85 till fastighet</field>
+            <field name="kind">form</field>
+            <field name="sequence">1</field>
+            <field name="category_id" ref="category_property_it_order"/>
+            <field name="description" type="html">
+                <p><strong>Beskrivning av denna tjänst</strong><br/>Grundförutsättningen för att kunna koppla in system i en fastighet är att vårt fastighetsnät (VLAN85) finns konfigurerat i en av portarna i fastighetens stadsnätsswitch. IT beställer konfigureringen av Fibra efter din beställning.</p>
+                <p>Exempel på utrustning och system:</p>
+                <ul>
+                    <li>passersystem</li>
+                    <li>tvättstugebokning</li>
+                    <li>porttelefoni</li>
+                    <li>larm</li>
+                    <li>övervakningskameror</li>
+                    <li>ljusstyrning</li>
+                    <li>värme- &amp; ventilationsstyrning (DUC)</li>
+                    <li>solceller</li>
+                </ul>
+                <p><strong>Förutsättningar</strong><br/>Innan du kan koppla in utrustning i en fastighet måste denna och ett antal andra förutsättningar finnas. Du måste ha koll på processbeskrivningarna i ledningssystemet.</p>
+                <p><strong>Leveransvillkor</strong><br/>Fibra kan ta upp till två veckor på sig för att leverera.</p>
+            </field>
+            <field name="ticket_properties" eval="[
+                {
+                    'name': 'vlan85_switch_location',
+                    'string': 'Var finns stadsnätsswitchen? Ange fastighetens namn, adress och plats/rum på adressen.',
+                    'type': 'text',
+                    'required': True,
+                },
+                {
+                    'name': 'vlan85_switch_number',
+                    'string': 'Ange numret på stadsnätsswitchen (ex 64:xxxx)',
+                    'type': 'char',
+                },
+                {
+                    'name': 'vlan85_free_port',
+                    'string': 'Finns det en ledig port i switchen?',
+                    'type': 'selection',
+                    'selection': [
+                        ['yes', 'Ja'],
+                        ['no', 'Nej'],
+                    ],
+                },
+                {
+                    'name': 'vlan85_equipment',
+                    'string': 'Vad är det för utrustning som ska installeras?',
+                    'type': 'text',
+                    'required': True,
+                },
+                {
+                    'name': 'vlan85_other_info',
+                    'string': 'Ange ev övrig information',
+                    'type': 'text',
+                },
+            ]"/>
+        </record>
+
+        <record id="form_property_distribution_switch" model="helpdesk.ticket.form">
+            <field name="name">Beställning fördelningsswitch</field>
+            <field name="kind">form</field>
+            <field name="sequence">2</field>
+            <field name="category_id" ref="category_property_it_order"/>
+            <field name="description" type="html">
+                <p><strong>Beskrivning av denna tjänst</strong><br/>Om det redan finns VLAN85 i fastigheten (i en av portarna i stadsnätsswitchen), men porten är upptagen av annan utrustning, kan vi montera en fördelningsswitch. IT köper in och konfigurerar switchen. Sedan beställer IT montering i fastigheten av driftenheten. Därefter kan den nya utrustningen kopplas in. Naturligtvis behövs också IP-adresser: beställ dem med formuläret Beställning av IP-adresser i samma kategori.</p>
+                <p><strong>Förutsättningar</strong><br/>Innan du beställer här måste du ha koll på processbeskrivningarna i ledningssystemet.</p>
+                <p><strong>Leveransvillkor</strong><br/>Vi levererar normalt inom en vecka, men i vissa fall kan stadsnätsleverantören Fibra ha upp till två veckors leveranstid.</p>
+                <p><strong>En switch per beställning.</strong></p>
+            </field>
+            <field name="ticket_properties" eval="[
+                {
+                    'name': 'switch_location',
+                    'string': 'Var ska fördelningsswitchen sitta? Ange fastighetens namn, adress och plats/rum på adressen.',
+                    'type': 'char',
+                    'required': True,
+                },
+                {
+                    'name': 'switch_city_switch_number',
+                    'string': 'Ange om möjligt numret på den stadsnätsswitch som sitter i fastigheten (ex 64:xxxx)',
+                    'type': 'char',
+                },
+                {
+                    'name': 'switch_equipment',
+                    'string': 'Vad är det för utrustning som ska kopplas in i fördelningsswitchen?',
+                    'type': 'text',
+                    'required': True,
+                },
+                {
+                    'name': 'switch_other_info',
+                    'string': 'Ange ev övrig information',
+                    'type': 'text',
+                },
+            ]"/>
+        </record>
+
+        <record id="form_property_telephony" model="helpdesk.ticket.form">
+            <field name="name">Beställning telefoni fastigheter</field>
+            <field name="kind">form</field>
+            <field name="sequence">3</field>
+            <field name="category_id" ref="category_property_it_order"/>
+            <field name="description" type="html">
+                <p><strong>Här beställer du ett nytt fastighetsabonnemang för tele, för porttelefoni, hiss m.m.</strong></p>
+                <p><strong>Förutsättningar</strong><br/>Eftersom vi gått över till IP-telefoni för alla fastighetsabonnemang måste vårt fastighetsnät (VLAN85) redan finnas konfigurerat i fastighetens stadsnätsswitch. Du måste vara bekant med processbeskrivningen i ledningssystemet. Saknas VLAN85, beställ det först med formuläret Beställning VLAN85 till fastighet.</p>
+                <p><strong>Leveransvillkor</strong><br/>Vi levererar normalt inom en vecka, men i vissa fall kan stadsnätsleverantören Fibra ha upp till två veckors leveranstid.</p>
+            </field>
+            <field name="ticket_properties" eval="[
+                {
+                    'name': 'telephony_city_network',
+                    'string': 'Finns stadsnät i fastigheten (VLAN85)?',
+                    'type': 'selection',
+                    'required': True,
+                    'selection': [
+                        ['yes', 'Ja'],
+                        ['no', 'Nej'],
+                        ['unknown', 'Vet ej'],
+                    ],
+                },
+                {
+                    'name': 'telephony_location',
+                    'string': 'Ange var abonnemanget ska finnas: fastighet och adress',
+                    'type': 'text',
+                    'required': True,
+                },
+                {
+                    'name': 'telephony_switch_number',
+                    'string': 'Ange om möjligt numret på den stadsnätsswitch som sitter i fastigheten (ex 64:xxxx)',
+                    'type': 'text',
+                },
+            ]"/>
+        </record>
+
+        <record id="form_property_ip_addresses" model="helpdesk.ticket.form">
+            <field name="name">Beställning av IP-adresser</field>
+            <field name="kind">form</field>
+            <field name="sequence">4</field>
+            <field name="category_id" ref="category_property_it_order"/>
+            <field name="description" type="html">
+                <p><strong>Här beställer du IP-adresser till system i fastigheter.</strong></p>
+                <p>Exempel på utrustning och system:</p>
+                <ul>
+                    <li>passersystem</li>
+                    <li>tvättstugebokning</li>
+                    <li>porttelefoni</li>
+                    <li>larm</li>
+                    <li>övervakningskameror</li>
+                    <li>ljusstyrning</li>
+                    <li>värme- &amp; ventilationsstyrning (DUC)</li>
+                </ul>
+                <p><strong>Förutsättningar</strong><br/>All utrustning tilldelas IP-adress från vår DHCP-server. Utrustningen ska sättas i läge för fast tilldelad adress. För att få en IP-adress krävs att vi får utrustningens MAC-adress.</p>
+                <p>Be IT om Excel-mallen för IP-adresser, fyll i den och bifoga den under Lägg till bilagor nedan.</p>
+                <p><strong>Leveransvillkor</strong><br/>Vi levererar normalt inom en vecka, men i vissa fall kan stadsnätsleverantören Fibra ha upp till två veckors leveranstid.</p>
+            </field>
+            <field name="ticket_properties" eval="[
+                {
+                    'name': 'ip_project_orderer',
+                    'string': 'Vem på Mimer är beställare av projektet (om det inte är du)?',
+                    'type': 'char',
+                },
+            ]"/>
+        </record>
+    </data>
+
+    <!-- Tenant fault form: filled in by an employee on behalf of a tenant or
+         applicant. -->
+    <data noupdate="1">
+        <record id="form_tenant_fault" model="helpdesk.ticket.form">
+            <field name="name">Felanmälan för hyresgäster och sökande</field>
+            <field name="kind">form</field>
+            <field name="sequence">1</field>
+            <field name="category_id" ref="category_tenant_fault"/>
+            <field name="description" type="html">
+                <p><strong>Här felanmäler du IT-problem som en hyresgäst eller sökande har.</strong></p>
+                <p>Ärendet registreras i ditt namn, och IT återkopplar till dig. Skriv i beskrivningen hyresgästens namn och hur IT kan nå hyresgästen om det behövs. Skriv inte personnummer.</p>
+            </field>
+            <field name="ticket_properties" eval="[
+                {
+                    'name': 'tenant_affected_scope',
+                    'string': 'Vilka påverkas?',
+                    'type': 'selection',
+                    'required': True,
+                    'selection': [
+                        ['one', 'En hyresgäst'],
+                        ['several', 'Ett antal hyresgäster'],
+                        ['all', 'Alla hyresgäster'],
+                    ],
+                },
+                {
+                    'name': 'tenant_impact',
+                    'string': 'Hur drabbas de?',
+                    'type': 'selection',
+                    'required': True,
+                    'selection': [
+                        ['can_work', 'Kan arbeta'],
+                        ['partly', 'Kan delvis arbeta'],
+                        ['cannot_work', 'Kan inte arbeta'],
+                    ],
+                },
+            ]"/>
+        </record>
+    </data>
 </odoo>
