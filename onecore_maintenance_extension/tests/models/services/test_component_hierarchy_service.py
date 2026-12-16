@@ -137,7 +137,7 @@ class TestComponentHierarchyService(TransactionCase):
             {'id': self.fake.component_subtype_id(), 'economicLifespan': 120}
         ])
 
-        result = service.get_economic_data_from_subtype('sub-999', subtypes_json)
+        result = service.get_economic_data_from_subtype('sub-0000', subtypes_json)
 
         self.assertEqual(result['depreciation_price'], 0)
         self.assertEqual(result['economic_lifespan'], 0)
