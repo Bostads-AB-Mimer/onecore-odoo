@@ -1,0 +1,27 @@
+name: Planning docs
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  no-planning-docs:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 🛎️ Checkout
+        uses: actions/checkout@v4
+
+      - name: 🚫 Fail if planning docs are present
+        run: |
+          files=$(git ls-files -- docs/superpowers)
+          if [ -n "$files" ]; then
+            echo "::error::docs/superpowers/ must be removed before merging to main, see AGENTS.md"
+            echo "$files"
+            exit 1
+          fi
