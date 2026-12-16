@@ -779,3 +779,16 @@ class TestForwardReturnedRequest(StageTestMixin, TransactionCase):
 
         self.assertEqual(requests.mapped("stage_id"), self.stage_tilldelad)
         self.assertEqual(requests.user_id, self.resource)
+
+    def test_multi_edit_cannot_start_a_request_without_a_resource(self):
+        with_resource = self._started_request()
+        without_resource = create_maintenance_request(
+            self.env, maintenance_team_id=self.contractor_team.id
+        )
+        requests = with_resource | without_resource
+        requests.sudo().write({"priority_expanded": "7"})
+
+        with self.assertRaisesRegex(UserError, "Ingen resurs är tilldelad"):
+            requests.with_user(self.internal_user).write(
+                {"stage_id": self.stage_tilldelad.id}
+            )

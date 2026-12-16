@@ -34,8 +34,8 @@ class MaintenanceStageManager:
         self._validate_priority_set(record, new_stage_id)
 
         # Handle resource assignment workflow
-        # Check both the current user_id and any user_id being set in the same write
-        has_user = record.user_id or (vals and vals.get("user_id"))
+        # Check the user_id being set in this write, else that every record has one
+        has_user = (vals and vals.get("user_id")) or all(r.user_id for r in record)
         if not has_user:
             self._validate_unassigned_resource(new_stage_id)
 
