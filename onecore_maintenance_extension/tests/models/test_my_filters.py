@@ -358,14 +358,27 @@ class TestMyFilters(MyFiltersFixture, TransactionCase):
             self.env["maintenance.request"],
         )
 
-    def test_ordered_by_team_id_counts_members_without_department(self):
-        """A member with no AD unit still ordered what they created."""
+    def test_ordered_by_team_id_counts_members_whose_department_is_pending(self):
+        """A member whose AD unit has not arrived yet (linked to Keycloak)
+        still ordered what they created."""
+        self.blank_user.oauth_uid = "keycloak-sub-blank"
         self.ost_team.member_ids = [(4, self.blank_user.id)]
 
         self.assertMatches(
             self.district_user,
             [("ordered_by_team_id", "=", self.ost_team.id)],
             self.blank,
+        )
+
+    def test_ordered_by_team_id_ignores_members_who_never_get_a_department(self):
+        """No AD unit and no Keycloak link (a service account): no real
+        orderer (has_real_orderer), so nothing counts as ordered by them."""
+        self.ost_team.member_ids = [(4, self.blank_user.id)]
+
+        self.assertMatches(
+            self.district_user,
+            [("ordered_by_team_id", "=", self.ost_team.id)],
+            self.env["maintenance.request"],
         )
 
     def test_ordered_by_team_id_accepts_several_teams(self):

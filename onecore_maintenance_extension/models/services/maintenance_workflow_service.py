@@ -405,16 +405,23 @@ class MaintenanceStageManager:
         teams = (
             self.env["maintenance.team"]
             .sudo()
+            .with_context(active_test=True)
             .search([("member_ids", "in", users.ids)], order="id")
             .with_context(active_test=False)
         )
+        # {user id: [team ids]}, lowest id first.
+        own_team_ids = {}
+        wanted = set(users.ids)
+        for team in teams:
+            for user_id in wanted.intersection(team.member_ids.ids):
+                own_team_ids.setdefault(user_id, []).append(team.id)
         result = {}
         for user in users:
-            own = teams.filtered(lambda team: user in team.member_ids)
+            own = own_team_ids.get(user.id)
             if not own:
                 continue
-            primary = user.primary_maintenance_team_id
-            result[user.id] = primary if primary in own else own[0]
+            primary_id = user.primary_maintenance_team_id.id
+            result[user.id] = teams.browse(primary_id if primary_id in own else own[0])
         return result
 
     def resolve_orderer_team(self, orderer):

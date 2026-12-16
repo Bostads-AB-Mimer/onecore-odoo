@@ -158,8 +158,9 @@ class TestPassOnOrderer(TransactionCase):
         self.assertEqual(self.request.ordering_department, "Driftenheten")
 
     def test_someone_in_no_resource_group_does_not_pass_on(self):
-        """Återsänd hands back to the orderer's first resource group; theirs
-        would go to Kundcenter instead of where the ärende came from."""
+        """Återsänd hands back to the orderer's Huvudgrupp or lowest-id
+        resource group; theirs would go to Kundcenter instead of where the
+        ärende came from."""
         manager = create_internal_user(self.env, ad_office_location="Distriktsledning")
 
         self._move(self.request, manager, self.contractor_team)

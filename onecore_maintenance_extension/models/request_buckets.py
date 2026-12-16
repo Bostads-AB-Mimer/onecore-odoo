@@ -18,9 +18,10 @@ QUEUE_BUCKETS = {
     "new_info": None,
 }
 # "Bevakning av beställningar": what the team's members ordered (each counted
-# on their Huvudgrupp, else their lowest-id group) that sits with someone else. Active is everything not Utförd or Avslutad, so Väntar på
-# handläggning counts (the order is still out, picked up or not), and so does
-# Återsänd: a request returned to a third team is still open with someone else.
+# on their Huvudgrupp, else their lowest-id group) that sits with someone
+# else. Active is everything not Utförd or Avslutad, so Väntar på handläggning
+# counts (the order is still out, picked up or not), and so does Återsänd: a
+# request returned to a third team is still open with someone else.
 ORDERED_BUCKETS = {
     "active": (
         "maintenance.stage_0",

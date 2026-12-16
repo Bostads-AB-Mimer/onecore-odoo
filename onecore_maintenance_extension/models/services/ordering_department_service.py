@@ -36,6 +36,7 @@ import logging
 
 from markupsafe import Markup
 from odoo import fields
+from odoo.fields import Domain
 
 from ..constants import MIMER_NU_ORIGIN
 from .external_contractor_service import ExternalContractorService
@@ -143,8 +144,68 @@ class OrderingDepartmentService:
             return request.ordering_department not in placeholders
         if request.ordering_backfilled_at or self.mediated_by_kundcenter(request):
             return False
-        return bool(self.department_of(owner)) or self.department_may_arrive(
-            owner.active, owner.oauth_uid
+        return self.may_have_department(owner)
+
+    def may_have_department(self, user):
+        """``user`` has a department, or may still get one
+        (department_may_arrive). Nobody else can be the real orderer of a
+        request without a department."""
+        user = user.sudo()
+        return bool(self.department_of(user)) or self.department_may_arrive(
+            user.active, user.oauth_uid
+        )
+
+    def ordered_by_domain(self, users):
+        """Requests ``users`` ordered, for "Bevakning av beställningar".
+
+        The orderer is the owner, or the creator when there is no owner, and
+        is one of ``users``. The department must name a real orderer by the
+        rule of has_real_orderer: a stamped department that is no
+        placeholder, or none yet while the backfill may still fill it in
+        (not given up, not mediated by Kundcenter, and an orderer who
+        may_have_department). So nothing the integration account creates
+        (Mina sidor, Besiktning) counts as ordered by it.
+
+        Unlike has_real_orderer, the orderer is whoever is Beställare now: an
+        owner who took the request over or had it passed on, and an archived
+        user, still count.
+        """
+        users = users.sudo().with_context(active_test=False)
+        if not users:
+            return Domain.FALSE
+        pending = users.filtered(self.may_have_department)
+        kundcenter_ids = self.kundcenter_member_ids()
+        in_kundcenter = pending.filtered(lambda user: user.id in kundcenter_ids)
+        kundcenter_categories = (
+            self.env["maintenance.request.category"]
+            .sudo()
+            .with_context(active_test=False)
+            .search([("kundcenter_orders", "=", True)])
+        )
+        stamped = Domain("ordering_department", "!=", False) & Domain(
+            "ordering_department", "not in", sorted(self.placeholder_departments())
+        )
+        unstamped = Domain("ordering_department", "=", False) & Domain(
+            "ordering_backfilled_at", "=", False
+        )
+        return (
+            (self._ordered_by(users) & stamped)
+            | (self._ordered_by(pending - in_kundcenter) & unstamped)
+            | (
+                self._ordered_by(in_kundcenter)
+                & unstamped
+                & Domain("maintenance_request_category_id", "in", kundcenter_categories.ids)
+            )
+        )
+
+    @staticmethod
+    def _ordered_by(users):
+        """Requests whose owner, or creator when there is no owner, is one
+        of ``users``."""
+        if not users:
+            return Domain.FALSE
+        return Domain("owner_user_id", "in", users.ids) | (
+            Domain("owner_user_id", "=", False) & Domain("create_uid", "in", users.ids)
         )
 
     def mimer_nu_department(self):

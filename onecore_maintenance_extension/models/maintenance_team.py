@@ -98,21 +98,14 @@ class MaintenanceTeam(models.Model):
     @api.model
     def _ordered_domain(self, user_ids):
         """Requests ordered by ``user_ids``: the owner, or the creator when
-        there is no owner. Not the ones stamped with a placeholder
-        department (Mina sidor, Förmedlat av Kundcenter): nobody in a group
-        ordered those. False when there are no users."""
+        there is no owner, and a department that names a real orderer
+        (OrderingDepartmentService.ordered_by_domain). False when there are
+        no users."""
         if not user_ids:
             return False
-        placeholders = sorted(OrderingDepartmentService(self.env).placeholder_departments())
-        return Domain(
-            [
-                "|",
-                ("owner_user_id", "in", list(user_ids)),
-                "&",
-                ("owner_user_id", "=", False),
-                ("create_uid", "in", list(user_ids)),
-            ]
-        ) & Domain("ordering_department", "not in", placeholders)
+        return OrderingDepartmentService(self.env).ordered_by_domain(
+            self.env["res.users"].browse(list(user_ids))
+        )
 
     # ------------------------------------------------------------------
     # Counting, shared by the card numbers and the lists they open
@@ -249,20 +242,27 @@ class MaintenanceTeam(models.Model):
             team_id = orderer_team.get(owner_id or creator_id)
             return team_id if team_id != at_team_id else None
 
+        bucket_totals = defaultdict(lambda: dict(zero))
+        for key, bucket_counts in counts.items():
+            team_id = counted_on(key)
+            if team_id:
+                for bucket, count in bucket_counts.items():
+                    bucket_totals[team_id][bucket] += count
+        overdue_totals = defaultdict(int)
+        supplier_message_totals = defaultdict(int)
+        for source, target in (
+            (overdue, overdue_totals),
+            (supplier_message, supplier_message_totals),
+        ):
+            for key, count in source.items():
+                team_id = counted_on(key)
+                if team_id:
+                    target[team_id] += count
+
         for team in self:
-            totals = dict(zero)
-            for key, bucket_counts in counts.items():
-                if counted_on(key) == team.id:
-                    for bucket, count in bucket_counts.items():
-                        totals[bucket] += count
-            team.ordered_overdue_count = sum(
-                count for key, count in overdue.items() if counted_on(key) == team.id
-            )
-            team.ordered_supplier_message_count = sum(
-                count
-                for key, count in supplier_message.items()
-                if counted_on(key) == team.id
-            )
+            totals = bucket_totals.get(team.id, zero)
+            team.ordered_overdue_count = overdue_totals[team.id]
+            team.ordered_supplier_message_count = supplier_message_totals[team.id]
             team.ordered_active_count = totals["active"]
             team.ordered_performed_count = totals["performed"]
             team.ordered_new_info_count = totals["new_info"]

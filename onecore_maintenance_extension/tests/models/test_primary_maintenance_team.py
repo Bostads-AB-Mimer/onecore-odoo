@@ -64,6 +64,13 @@ class TestPrimaryMaintenanceTeamField(PrimaryTeamFixture, TransactionCase):
             create_internal_user(self.env, primary_maintenance_team_id=self.team_c.id)
         self.assertIn("Huvud C (test)", str(ctx.exception))
 
+    def test_multi_record_write_is_refused_when_one_user_is_not_in_the_group(self):
+        other = create_internal_user(self.env)
+        with self.assertRaises(ValidationError) as ctx:
+            (self.multi | other).write({"primary_maintenance_team_id": self.team_b.id})
+        self.assertIn(other.name, str(ctx.exception))
+        self.assertIn("Huvud B (test)", str(ctx.exception))
+
     def test_own_group_is_saved(self):
         self.multi.primary_maintenance_team_id = self.team_b
         self.multi.invalidate_recordset()
@@ -157,6 +164,42 @@ class TestAtersandGoesToHuvudgrupp(PrimaryTeamFixture, TransactionCase):
             request.preview_atersand_team(self.stage_atersand.id), self.team_b.name
         )
 
+    def test_handlaggare_returns_it_to_the_huvudgrupp(self):
+        handlaggare = create_internal_user(self.env)
+        self.multi.primary_maintenance_team_id = self.team_b
+        request = self._returnable()
+
+        request.with_user(handlaggare).write({"stage_id": self.stage_atersand.id})
+
+        self.assertEqual(request.maintenance_team_id, self.team_b)
+        self.assertEqual(request.stage_id, self.stage_atersand)
+        self.assertFalse(request.user_id)
+
+    def test_contractor_returns_it_to_the_huvudgrupp(self):
+        self.multi.primary_maintenance_team_id = self.team_b
+        request = self._returnable()
+
+        request.with_user(self.contractor).write({"stage_id": self.stage_atersand.id})
+
+        self.assertEqual(request.maintenance_team_id, self.team_b)
+        self.assertFalse(request.user_id)
+
+    def test_preview_as_handlaggare_outside_the_groups_names_the_huvudgrupp(self):
+        handlaggare = create_internal_user(self.env)
+        self.multi.primary_maintenance_team_id = self.team_b
+        request = self._returnable().with_user(handlaggare)
+
+        self.assertEqual(
+            request.preview_atersand_team(self.stage_atersand.id), "Huvud B (test)"
+        )
+
+    def test_preview_as_contractor_names_the_lowest_id_without_huvudgrupp(self):
+        request = self._returnable().with_user(self.contractor)
+
+        self.assertEqual(
+            request.preview_atersand_team(self.stage_atersand.id), "Huvud A (test)"
+        )
+
 
 @tagged("onecore")
 class TestBevakningCountsMembersOrders(PrimaryTeamFixture, TransactionCase):
@@ -217,12 +260,117 @@ class TestBevakningCountsMembersOrders(PrimaryTeamFixture, TransactionCase):
         self._order(colleague)
         self._agree(self.team_c, mine)
 
-    def test_member_without_ad_unit_is_counted(self):
-        member = create_internal_user(self.env)
+    def test_member_whose_ad_unit_is_pending_is_counted(self):
+        # Linked to Keycloak: the unit arrives at the next SSO login.
+        member = create_internal_user(self.env, oauth_uid="kc-bevakning-pending")
         self.team_c.member_ids = [(4, member.id)]
         request = self._order(member)
         self.assertFalse(request.ordering_department)
         self._agree(self.team_c, request)
+
+    def test_unstamped_request_the_backfill_gave_up_on_is_not_counted(self):
+        member = create_internal_user(self.env, oauth_uid="kc-bevakning-gave-up")
+        self.team_c.member_ids = [(4, member.id)]
+        request = self._order(member)
+        request.sudo().write({"ordering_backfilled_at": "2026-01-01 00:00:00"})
+        self._agree(self.team_c, self.nothing)
+
+    def test_inspection_created_by_the_integration_account_is_not_counted(self):
+        """The integration account, if it were in a group, ordered nothing:
+        a Besiktning ärende arrives as createInspectionWorkOrders sends it,
+        with the account as owner and no department."""
+        integration = create_internal_user(self.env, name="Integration Testsson")
+        self.team_c.member_ids = [(4, integration.id)]
+        core_env = self.env(user=integration)
+        rental = core_env["maintenance.rental.property"].create(
+            {
+                "name": "705-022-04-0201",
+                "rental_property_id": "705-022-04-0201",
+                "property_type": "Lägenhet",
+                "address": "Coregatan 4",
+                "code": "0201",
+                "area": "61",
+                "entrance": "A",
+                "floor": "2",
+                "has_elevator": "Nej",
+                "estate_code": "2201",
+                "estate": "COREN 4",
+                "building_code": "220",
+                "building": "COREN",
+            }
+        )
+        category = self.env["maintenance.request.category"].create(
+            {"name": "Besiktning"}
+        )
+        request = core_env["maintenance.request"].create(
+            {
+                "name": f"Besiktning INS-1 – {self.contractor_team.name}",
+                "space_caption": "Lägenhet",
+                "description": "<p>Byt tätningslist</p>",
+                "rental_property_id": str(rental.id),
+                "maintenance_team_id": self.contractor_team.id,
+                "maintenance_request_category_id": category.id,
+                "priority_expanded": "7",
+                "search_type": "rentalObjectId",
+                "search_value": "705-022-04-0201",
+            }
+        )
+        request = self.env["maintenance.request"].browse(request.id)
+        self.assertEqual(request.creation_origin, "internal")
+        self.assertEqual(request.owner_user_id, integration)
+        self.assertFalse(request.ordering_department)
+        self._agree(self.team_c, self.nothing)
+
+        self.env["maintenance.request"]._cron_backfill_ordering_department()
+        self.assertTrue(request.ordering_backfilled_at)
+        self._agree(self.team_c, self.nothing)
+
+    def test_kundcenter_member_counts_unstamped_requests_in_its_own_categories_only(self):
+        kundcenter = self.env.ref("onecore_maintenance_extension.7")
+        member = create_internal_user(self.env, oauth_uid="kc-bevakning-kundcenter")
+        kundcenter.member_ids = [(4, member.id)]
+        key_category = self.env["maintenance.request.category"].create(
+            {"name": "Nyckel (Bevakning test)", "kundcenter_orders": True}
+        )
+        request = self._order(member, maintenance_request_category_id=key_category.id)
+        self.assertFalse(request.ordering_department)
+        self._agree(kundcenter, request)
+
+        # Mediated by Kundcenter (has_real_orderer): not ordered by it.
+        request.sudo().write(
+            {
+                "maintenance_request_category_id": self.env.ref(
+                    "onecore_maintenance_extension.category_1"
+                ).id
+            }
+        )
+        self._agree(kundcenter, self.nothing)
+
+    def test_archived_huvudgrupp_counts_on_the_lowest_id_active_group(self):
+        self.multi.primary_maintenance_team_id = self.team_b
+        request = self._order(self.multi)
+        self._agree(self.team_b, request)
+
+        self.team_b.active = False
+
+        self._agree(self.team_a, request)
+        self.assertEqual(self._count(self.team_b), 0)
+
+    def test_archived_group_id_lists_and_counts_nothing(self):
+        """ordered_by_team_id on an archived group matches no ärende, like its
+        card number: nobody counts on an archived group."""
+        member = create_internal_user(self.env, ad_office_location="Arkiv enhet V")
+        self.team_c.member_ids = [(4, member.id)]
+        request = self._order(member)
+        self._agree(self.team_c, request)
+
+        self.team_c.active = False
+
+        self._agree(self.team_c, self.nothing)
+        Request = self.env["maintenance.request"].with_user(self.viewer)
+        self.assertIn(
+            request, Request.search([("ordered_by_team_id", "!=", self.team_c.id)])
+        )
 
     def test_multi_group_member_counts_on_the_huvudgrupp_only(self):
         self.multi.primary_maintenance_team_id = self.team_b
