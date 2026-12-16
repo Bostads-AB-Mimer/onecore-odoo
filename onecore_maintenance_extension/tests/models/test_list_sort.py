@@ -167,9 +167,11 @@ class TestListSort(TransactionCase):
                 auto_unfold=True,
                 unfold_read_specification={"id": {}},
             )
+            # By name: grouped queries leave the order of equal names open.
+            names = {team.id: team.name for team in teams}
             self.assertEqual(
-                [group["maintenance_team_id"][0] for group in result["groups"]],
-                expected,
+                [group["maintenance_team_id"][1] for group in result["groups"]],
+                [names[team_id] for team_id in expected],
             )
 
     def test_category_sorts_by_name(self):
