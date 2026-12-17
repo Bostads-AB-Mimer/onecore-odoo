@@ -377,8 +377,10 @@ and `views/portal_templates.xml` the two OCA templates:
 - The controller turns the posted inputs into the `properties` dict and
   creates the ticket; the ticket rules (category, form, required answers)
   apply as for everyone.
-  A rejected submit rolls back in a savepoint and shows the page again with
-  the message and the entered values. A posted form that is hidden from
+  A rejected submit rolls back in a savepoint, keeps the message and the
+  entered values (text only, no files) in the session and redirects (303)
+  to `/new/ticket`, which shows them once; reloading the page does not send
+  the form again. Attachments are not kept, the page says so. A posted form that is hidden from
   the portal or belongs to another category is rejected.
 - The portal ticket page shows the form in the sidebar and the answered
   questions as "Svar från formuläret" above the description, via

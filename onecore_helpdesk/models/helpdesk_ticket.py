@@ -193,12 +193,19 @@ class HelpdeskTicket(models.Model):
                 if self._is_missing_required_answer(prop)
             ]
             if missing:
-                raise ValidationError(
-                    _(
-                        "Besvara de obligatoriska frågorna: %(questions)s.",
-                        questions=", ".join(missing),
-                    )
-                )
+                raise ValidationError(self._missing_answers_message(missing))
+
+    @api.model
+    def _missing_answers_message(self, labels):
+        """The refusal for unanswered required questions. Labels lose their
+        trailing periods, colons and spaces; the sentence ends in a period
+        unless the last label ends in a question or exclamation mark."""
+        cleaned = [label.rstrip(".: ") or label for label in labels]
+        message = _(
+            "Besvara de obligatoriska frågorna: %(questions)s",
+            questions=", ".join(cleaned),
+        )
+        return message if message.endswith(("?", "!")) else message + "."
 
     @api.model
     def _is_missing_required_answer(self, prop):

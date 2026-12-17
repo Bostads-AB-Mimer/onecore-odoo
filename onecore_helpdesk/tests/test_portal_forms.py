@@ -1,3 +1,5 @@
+from urllib.parse import urlparse
+
 from lxml import html
 
 from odoo import http
@@ -86,9 +88,22 @@ class TestPortalTicketForms(HttpCaseWithUserPortal):
         }
 
     def assertRejected(self, response, message):
-        self.assertEqual(response.status_code, 200)
-        self.assertIn(message, response.text)
+        """A refusal redirects to a fresh form; the page after it shows the
+        message. Returns that page."""
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(urlparse(response.headers["Location"]).path, "/new/ticket")
+        page = self.url_open("/new/ticket")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(message, page.text)
         self.assertFalse(self._submitted_ticket())
+        return page
+
+    def _alert_text(self, page):
+        tree = html.fromstring(page.content)
+        return " ".join(
+            " ".join(node.text_content().split())
+            for node in tree.xpath("//*[contains(@class, 'alert-danger')]")
+        )
 
     # The page --------------------------------------------------------------
 
@@ -126,6 +141,24 @@ class TestPortalTicketForms(HttpCaseWithUserPortal):
         self.assertIn(str(self.form_fault.id), listed)
         self.assertNotIn(str(self.addon_impact.id), listed)
 
+    def test_page_offers_every_dropdown_with_its_arrow(self):
+        self.env.ref("base.main_company").helpdesk_mgmt_portal_select_team = True
+        self.team.show_in_portal = True
+        response = self.url_open("/new/ticket")
+
+        page = html.fromstring(response.content)
+        selects = page.xpath("//select[not(@multiple)]")
+        self.assertTrue(selects)
+        for select in selects:
+            classes = (select.get("class") or "").split()
+            name = select.get("name") or select.get("id")
+            self.assertIn("form-select", classes, name)
+            self.assertNotIn("form-control", classes, name)
+        for select_id in ("team", "category", "form"):
+            found = page.xpath(f"//select[@id='{select_id}']")
+            self.assertEqual(len(found), 1, select_id)
+            self.assertIn("form-select", found[0].get("class").split(), select_id)
+
     def test_page_keeps_entered_values_after_a_rejected_submit(self):
         response = self._post(
             category=self.category_fault.id,
@@ -133,12 +166,79 @@ class TestPortalTicketForms(HttpCaseWithUserPortal):
             question_port_replicator="4137-12",
             addon_question_affected_scope="department",
         )
-        self.assertEqual(response.status_code, 200)
-        self.assertIn('value="Skrivaren på plan 3"', response.text)
-        self.assertIn("Skrivaren fungerar inte", response.text)
-        self.assertIn('value="4137-12"', response.text)
-        self.assertRegex(response.text, r'value="department"[^>]*selected')
-        self.assertRegex(response.text, rf'value="{self.form_fault.id}"[^>]*selected')
+        page = self.assertRejected(response, "Besvara de obligatoriska frågorna")
+        self.assertIn('value="Skrivaren på plan 3"', page.text)
+        self.assertIn("Skrivaren fungerar inte", page.text)
+        self.assertIn('value="4137-12"', page.text)
+        self.assertRegex(page.text, r'value="department"[^>]*selected')
+        self.assertRegex(page.text, rf'value="{self.form_fault.id}"[^>]*selected')
+
+    def test_a_rejected_submit_redirects_to_a_fresh_form_without_a_ticket(self):
+        response = self._post(
+            category=self.category_fault.id,
+            form=self.form_fault.id,
+            addon_question_affected_scope="me",
+        )
+
+        self.assertEqual(response.status_code, 303)
+        location = urlparse(response.headers["Location"])
+        self.assertEqual(location.path, "/new/ticket")
+        self.assertEqual(location.query, "")
+        self.assertFalse(self._submitted_ticket())
+
+    def test_a_rejected_multi_choice_answer_is_kept_after_the_redirect(self):
+        response = self._post(
+            category=self.category_equipment.id,
+            form=self.form_typed.id,
+            question_accessories=["mouse", "dock"],
+        )
+
+        page = self.assertRejected(response, "Besvara de obligatoriska frågorna")
+        tree = html.fromstring(page.content)
+        options = "//select[@name='question_accessories']/option"
+        mouse = tree.xpath(f"{options}[@value='mouse']")
+        dock = tree.xpath(f"{options}[@value='dock']")
+        self.assertEqual(len(mouse), 1)
+        self.assertEqual(len(dock), 1)
+        self.assertIsNotNone(mouse[0].get("selected"))
+        self.assertIsNotNone(dock[0].get("selected"))
+
+    def test_the_refusal_shows_once_and_the_next_load_is_clean(self):
+        response = self._post(category=self.category_fault.id, form=self.form_fault.id)
+        first = self.assertRejected(response, "Besvara de obligatoriska frågorna")
+        self.assertIn("alert-danger", first.text)
+
+        second = self.url_open("/new/ticket")
+
+        self.assertEqual(second.status_code, 200)
+        self.assertNotIn("alert-danger", second.text)
+        self.assertNotIn("Besvara de obligatoriska frågorna", second.text)
+        self.assertNotIn('value="Skrivaren på plan 3"', second.text)
+        self.assertFalse(self._submitted_ticket())
+
+    def test_the_refusal_message_ends_in_a_single_period(self):
+        form = self.env["helpdesk.ticket.form"].create(
+            {
+                "name": "Beställning med punkt i frågan",
+                "category_id": self.category_equipment.id,
+                "ticket_properties": [
+                    {
+                        "name": "bag",
+                        "string": "Ange typ av väska.",
+                        "type": "char",
+                        "required": True,
+                    }
+                ],
+            }
+        )
+
+        response = self._post(category=self.category_equipment.id, form=form.id)
+
+        page = self.assertRejected(response, "Besvara de obligatoriska frågorna")
+        self.assertEqual(
+            self._alert_text(page).strip(),
+            "Besvara de obligatoriska frågorna: Ange typ av väska.",
+        )
 
     # Submitting ------------------------------------------------------------
 
@@ -178,8 +278,8 @@ class TestPortalTicketForms(HttpCaseWithUserPortal):
             form=self.form_fault.id,
             addon_question_affected_scope="me",
         )
-        self.assertRejected(response, "Besvara de obligatoriska frågorna")
-        self.assertIn("Hur drabbas du/ni?", response.text)
+        page = self.assertRejected(response, "Besvara de obligatoriska frågorna")
+        self.assertIn("Hur drabbas du/ni?", page.text)
 
     def test_submit_with_a_form_of_another_category_is_rejected(self):
         response = self._post(category=self.category_other.id, form=self.form_fault.id)

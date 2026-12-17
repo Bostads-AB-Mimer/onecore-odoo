@@ -1,3 +1,6 @@
+import html
+from urllib.parse import urlparse
+
 from odoo import http
 from odoo.tests import TransactionCase, tagged
 
@@ -312,6 +315,15 @@ def _label(form_xmlid, name, raw):
     return raw
 
 
+def _missing_text(label):
+    """The refusal text for one missing required question: the label without
+    trailing periods, colons or spaces, closed by a period unless it ends in
+    a question or exclamation mark."""
+    label = label.rstrip(".: ")
+    ending = "" if label.endswith(("?", "!")) else "."
+    return f"Besvara de obligatoriska frågorna: {label}{ending}"
+
+
 @tagged("onecore", "post_install", "-at_install")
 class TestSeededItForms(TransactionCase):
     """The IT forms seeded for equipment, Teams, property IT and tenant faults."""
@@ -485,8 +497,11 @@ class TestSeededItFormsInPortal(HttpCaseWithUserPortal):
         }
 
     def assertRejected(self, response, message, subject="Beställning från portalen"):
-        self.assertEqual(response.status_code, 200)
-        self.assertIn(message, response.text)
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(urlparse(response.headers["Location"]).path, "/new/ticket")
+        page = self.url_open("/new/ticket")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(message, html.unescape(page.text))
         self.assertFalse(self._ticket(subject))
 
     def _assert_submitted_and_shown(self, xmlid):
@@ -525,7 +540,7 @@ class TestSeededItFormsInPortal(HttpCaseWithUserPortal):
                     response = self._post_form(xmlid, answers, subject=subject)
                     self.assertRejected(
                         response,
-                        f"Besvara de obligatoriska frågorna: {label}.",
+                        _missing_text(label),
                         subject,
                     )
 

@@ -463,10 +463,59 @@ class TestTicketForms(TransactionCase):
         self.assertEqual(ticket.category_id, self.category_other)
         self.assertFalse(ticket.addon_form_id)
 
+    def _required_form(self, category, *labels):
+        """A form whose questions are all required, with the given labels."""
+        return self.Form.create(
+            {
+                "name": "Krav",
+                "category_id": category.id,
+                "ticket_properties": [
+                    {"name": f"q{i}", "string": label, "type": "char", "required": True}
+                    for i, label in enumerate(labels)
+                ],
+            }
+        )
+
+    def _missing_message(self, *labels):
+        form = self._required_form(self.category_equipment, *labels)
+        with self.assertRaises(ValidationError) as caught:
+            self._ticket(
+                user=self._employee(),
+                category_id=self.category_equipment.id,
+                form_id=form.id,
+            )
+        return str(caught.exception.args[0])
+
+    def test_missing_answer_message_ends_in_a_single_period(self):
+        message = self._missing_message("Ange här vilken väska du vill ha till din bärbara dator.")
+        self.assertEqual(
+            message,
+            "Besvara de obligatoriska frågorna: "
+            "Ange här vilken väska du vill ha till din bärbara dator.",
+        )
+
+    def test_missing_answer_message_drops_trailing_colon_and_adds_the_period(self):
+        message = self._missing_message("Beskrivning av Teamet:")
+        self.assertEqual(message, "Besvara de obligatoriska frågorna: Beskrivning av Teamet.")
+
+    def test_missing_answer_message_joins_labels_and_closes_once(self):
+        message = self._missing_message("Ange väska.", "Övrigt:")
+        self.assertEqual(
+            message, "Besvara de obligatoriska frågorna: Ange väska, Övrigt."
+        )
+
+    def test_missing_answer_message_adds_no_period_after_a_question_mark(self):
+        message = self._missing_message("Vad behöver du?")
+        self.assertEqual(message, "Besvara de obligatoriska frågorna: Vad behöver du?")
+
+    def test_missing_answer_message_adds_no_period_after_an_exclamation_mark(self):
+        message = self._missing_message("Fyll i numret!")
+        self.assertEqual(message, "Besvara de obligatoriska frågorna: Fyll i numret!")
+
     def test_creating_without_the_category_addon_still_asks_its_questions(self):
         # create stores the category's add-on whatever the client sends
         with self.assertRaisesRegex(
-            ValidationError, r"Besvara de obligatoriska frågorna: Vilka påverkas\?"
+            ValidationError, r"Besvara de obligatoriska frågorna: Vilka påverkas\?, Hur drabbas du/ni\?$"
         ):
             self._ticket(
                 user=self._employee(),

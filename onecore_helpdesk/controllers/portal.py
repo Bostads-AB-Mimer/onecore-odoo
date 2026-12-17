@@ -31,6 +31,9 @@ PORTAL_QUESTION_TYPES = (
 QUESTION_PREFIX = "question_"
 ADDON_QUESTION_PREFIX = "addon_question_"
 
+# Session key holding a refused submit until the form page shows it.
+REJECTED_TICKET_SESSION_KEY = "onecore_helpdesk_rejected_ticket"
+
 
 class OnecoreHelpdeskTicketController(HelpdeskTicketController):
     """Portal ticket intake with the category's forms and their questions.
@@ -41,8 +44,8 @@ class OnecoreHelpdeskTicketController(HelpdeskTicketController):
     routes the ticket to the team that owns the category. The ticket rules
     of helpdesk.ticket (category required, form required when the category
     has forms, required answers) apply to the portal like to everyone else;
-    a rejected submit shows the page again with the message and the entered
-    values.
+    a rejected submit redirects to the page, which shows the message and the
+    entered values once.
     """
 
     # The category rule is uniform (see helpdesk.ticket), so the portal
@@ -87,40 +90,49 @@ class OnecoreHelpdeskTicketController(HelpdeskTicketController):
                 "addon_question_prefix": ADDON_QUESTION_PREFIX,
                 "category_addons": self._get_category_addons(values["categories"]),
                 "portal_question_types": PORTAL_QUESTION_TYPES,
-                # filled when the page is shown again after a rejected submit
                 "error": False,
                 "submitted": {},
                 "submitted_lists": {},
+                "attachments_dropped": False,
             }
         )
+        # a refused submit shows once, on the page it redirected to
+        rejected = request.session.pop(REJECTED_TICKET_SESSION_KEY, None)
+        if rejected:
+            values.update(rejected)
         return values
 
     def submit_ticket(self, **kw):
         try:
-            # the rules raise after the insert; roll it back and keep the
-            # request alive to show the page again
+            # the rules raise after the insert; roll it back and send the
+            # requester back to a fresh form that shows the refusal
             with request.env.cr.savepoint():
                 return super().submit_ticket(**kw)
         except ValidationError as error:
-            return self._render_rejected_ticket(error.args[0], **kw)
+            self._stash_rejected_ticket(error.args[0], **kw)
+            return request.redirect("/new/ticket", code=303)
 
-    def _render_rejected_ticket(self, message, **kw):
-        values = self._get_create_new_ticket_values(**kw)
+    def _stash_rejected_ticket(self, message, **kw):
+        """Keep the refusal and the entered values in the session for the
+        next page load. Only text is kept: no CSRF token, no files."""
         posted = request.httprequest.form
-        values.update(
-            {
-                "error": message,
-                "submitted": kw,
-                "submitted_lists": {
-                    key: posted.getlist(key) for key in posted if key in kw
-                },
-                # a browser cannot refill a file input, so say so
-                "attachments_dropped": any(
-                    f.filename for f in request.httprequest.files.getlist("attachment")
-                ),
-            }
-        )
-        return request.render("helpdesk_mgmt.portal_create_ticket", values)
+        request.session[REJECTED_TICKET_SESSION_KEY] = {
+            "error": str(message),
+            "submitted": {
+                key: value
+                for key, value in kw.items()
+                if key != "csrf_token" and isinstance(value, str)
+            },
+            "submitted_lists": {
+                key: posted.getlist(key)
+                for key in posted
+                if key in kw and key != "csrf_token"
+            },
+            # a browser cannot refill a file input, so say so
+            "attachments_dropped": any(
+                f.filename for f in request.httprequest.files.getlist("attachment")
+            ),
+        }
 
     def _prepare_submit_ticket_vals(self, **kw):
         vals = super()._prepare_submit_ticket_vals(**kw)
