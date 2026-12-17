@@ -80,9 +80,11 @@ class TestSignalMessage(TransactionCase):
         )
         return message
 
-    def _change_master_key(self):
-        """Huvudnyckel changed by a user at T1; the change note is dated a
-        second later, after the stamp. Returns the change note."""
+    def _change_master_key(
+        self, create_date=T1, date=T1 + SECOND, changed_at=T1 + SECOND
+    ):
+        """Huvudnyckel changed by a user at T1; by default the change note is
+        dated a second later, after the stamp. Returns the change note."""
         self._backdate_all()
         before = self._notifications()
         self.request.with_user(self.user).write({"master_key": True})
@@ -90,12 +92,12 @@ class TestSignalMessage(TransactionCase):
         self.assertTrue(change_notes, "writing master_key posted no change note")
         for message in change_notes:
             self._sql(
-                "mail_message", message.id, create_date=T1, date=T1 + SECOND
+                "mail_message", message.id, create_date=create_date, date=date
             )
         self._sql(
             "maintenance_request",
             self.request.id,
-            master_key_changed_at=T1 + SECOND,
+            master_key_changed_at=changed_at,
             master_key_ack_at=None,
         )
         return change_notes[0]
@@ -116,6 +118,20 @@ class TestSignalMessage(TransactionCase):
 
     def test_master_key_change_note(self):
         change_note = self._change_master_key()
+        self._note("Senare", T2)
+        self.assertTrue(self.request.has_unread_master_key_change)
+        self.assertEqual(self._locate(), change_note.id)
+
+    def test_master_key_change_note_within_the_stamped_second(self):
+        """The save starts and stamps within one second: create_date keeps
+        microseconds (10:05:00.4) while date and master_key_changed_at are
+        cut to the second (10:05:00), so create_date is later than the
+        stamp."""
+        change_note = self._change_master_key(
+            create_date=T1 + timedelta(microseconds=400000),
+            date=T1,
+            changed_at=T1,
+        )
         self._note("Senare", T2)
         self.assertTrue(self.request.has_unread_master_key_change)
         self.assertEqual(self._locate(), change_note.id)
