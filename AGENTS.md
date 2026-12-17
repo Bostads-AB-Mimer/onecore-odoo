@@ -45,13 +45,13 @@ Odoo 19 addons that Bostads AB Mimer uses for ärenden (maintenance requests). O
 
 | xml-id | Name | done | Notes |
 |---|---|---|---|
-| `maintenance.stage_0` | Väntar på handläggning | False | Unassigned. Setting `user_id` moves it on; clearing it moves an ärende back. |
+| `maintenance.stage_0` | Väntar på handläggning | False | Unassigned. Setting `user_id` moves it on; clearing it moves an ärende back. A returned ärende moved to another resource group lands here (see Återsänd). |
 | `maintenance.stage_1` | Resurs tilldelad | False | |
 | `maintenance.stage_3` | Påbörjad | False | |
 | `maintenance.stage_4` | Väntar på beställda varor | False | |
 | `maintenance.stage_5` | Utförd | **False** | Performed, not closed. Can be skipped. |
 | `maintenance.stage_6` | Avslutad | True | The only done stage. OneCore closes ärenden here. |
-| `onecore_maintenance_extension.stage_atersand` | Återsänd | False | Clears `user_id` and hands the ärende back to the orderer's team. A returning contractor outside that team loses access at commit and is sent back to the previous screen. |
+| `onecore_maintenance_extension.stage_atersand` | Återsänd | False | Clears `user_id` and hands the ärende back to the orderer's team. A returning contractor outside that team loses access at commit and is sent back to the previous screen. The handback stays in Återsänd. When a user (not a contractor or the superuser) moves a non-makulerat ärende in Återsänd to another resource group without choosing another status, it goes to Väntar på handläggning, or to Resurs tilldelad when it has a Resurs and a Prioritet; with a Resurs and no Prioritet the write is refused (`MaintenanceStageManager.forward_returned`). |
 
 - Identify stages by xml-id, never by name: names differ between languages and databases. Resolve a stage the same way in every path of a feature, through one helper. A missing xml-id makes computes treat the stage as absent and actions refuse with a `UserError`. The existing name lookups are legacy: move their owner to xml-ids rather than copying them.
 - "Open" (`stage_id.done = False`) includes Utförd; "active" means not done and not Utförd. Use the search fields on `SearchFieldsMixin` (`is_active_status`, `is_performed`, `is_overdue`) instead of copying status domains, say which one a filter, favorite or count uses, and when you change what a status means, align every place that uses it.

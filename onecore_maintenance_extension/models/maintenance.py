@@ -2716,6 +2716,9 @@ class OneCoreMaintenanceRequest(
                 lambda r: r.maintenance_team_id != team_before[r.id]
             )
             OrderingDepartmentService(self.env).pass_on(moved)
+            # A returned request that a user moves on leaves Återsänd, unless
+            # this write moved it out of Återsänd.
+            stage_manager.forward_returned(moved)
             # At commit, contractors outside the new group stop following.
             external_contractor_service.schedule_unfollow_outside_team(moved)
 
