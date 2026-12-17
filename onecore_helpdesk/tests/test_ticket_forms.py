@@ -1119,7 +1119,7 @@ class TestTicketForms(TransactionCase):
         )
         tickets_before = self.Ticket.search_count([])
 
-        with self.assertRaisesRegex(AccessError, "(?i)e-post"):
+        with self.assertRaisesRegex(AccessError, "skapas från e-post"):
             self._process_mail(
                 self.MADE_UP_TO,
                 msg_id,
@@ -1323,3 +1323,20 @@ class TestTicketForms(TransactionCase):
         self.assertEqual(posted, ticket)
         message = self.env["mail.message"].search([("message_id", "=", msg_id)])
         self.assertEqual((message.model, message.res_id), ("helpdesk.ticket", ticket.id))
+
+    def test_reply_route_with_a_thread_id_that_is_not_a_number_is_refused(self):
+        # Odoo turns a missing or string id into a create route and fails on a
+        # list before routing, so the check is called with the route directly
+        ticket = self._ticket_awaiting_reply()
+        employee = create_user(
+            self.env, "Frida Följare", "frida.foljare@test.mimer.nu", EMPLOYEE
+        )
+        ticket.message_subscribe(partner_ids=employee.partner_id.ids)
+        self.assertTrue(ticket.with_user(employee).has_access("read"))
+        MailThread = self.env["mail.thread"].with_user(employee)
+
+        for thread_id in ([ticket.id], str(ticket.id)):
+            with self.subTest(thread_id=thread_id):
+                route = ("helpdesk.ticket", thread_id, {}, employee.id, None)
+                with self.assertRaisesRegex(AccessError, self.REPLY_REFUSED):
+                    MailThread._check_ticket_mail_routes([route])

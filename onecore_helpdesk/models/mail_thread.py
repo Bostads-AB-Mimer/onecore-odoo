@@ -65,6 +65,7 @@ class MailThread(models.AbstractModel):
         checked."""
         if self.env.su:
             return
+        Ticket = self.env["helpdesk.ticket"]
         for route in routes or []:
             if route[0] != "helpdesk.ticket":
                 continue
@@ -78,12 +79,13 @@ class MailThread(models.AbstractModel):
             if route[1] and not (
                 isinstance(route[1], int)
                 and not isinstance(route[1], bool)
-                and self.env["helpdesk.ticket"].browse(route[1]).has_access("read")
+                and Ticket.browse(route[1]).has_access(Ticket._mail_post_access)
             ):
                 raise AccessError(
                     _(
                         "E-post kan bara läggas på ett ärende du har tillgång till. "
-                        "Svara på ärendet i portalen eller från din e-post i stället."
+                        "Svara från e-postmeddelandet du fick om ärendet, "
+                        "eller kontakta IT."
                     )
                 )
 
