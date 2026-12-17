@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+
+    <t t-name="onecore_web_extension.LoanProductPerformedDialog">
+        <Dialog size="'md'" title="'Låneprodukt utlämnad'">
+            <p t-if="props.details">
+                Det finns en låneprodukt (<t t-esc="props.details"/>) i ärendet.
+                Har kunden lämnat tillbaka låneprodukten?
+            </p>
+            <p t-else="">
+                Det finns en låneprodukt i ärendet. Har kunden lämnat tillbaka
+                låneprodukten?
+            </p>
+            <p t-if="props.contractor">
+                Du kan inte ändra tillbaka statusen efter Utförd.
+            </p>
+            <t t-set-slot="footer">
+                <button class="btn btn-primary" t-on-click="onReturned">Återlämnad</button>
+                <button class="btn btn-secondary" t-on-click="onNotYet">Inte ännu</button>
+                <button class="btn btn-secondary" t-on-click="onAbort">Ångra</button>
+            </t>
+        </Dialog>
+    </t>
+
+</templates>

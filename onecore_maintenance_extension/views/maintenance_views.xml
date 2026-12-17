@@ -1035,7 +1035,8 @@
                                             name="has_loan_product"
                                             string="Låneprodukt"
                                             widget="boolean_toggle"
-                                            readonly="user_is_external_contractor" />
+                                            readonly="user_is_external_contractor"
+                                            force_save="1" />
 
                                         <field
                                             name="loan_product_details"
@@ -1059,6 +1060,10 @@
                                             name="restricted_external" invisible="1" />
                                         <field
                                             name="user_is_external_contractor" invisible="1" />
+                                        <field
+                                            name="performed_stage_id" invisible="1" />
+                                        <field
+                                            name="closed_stage_id" invisible="1" />
                                         <field
                                             name="priority_required_by_team" invisible="1" />
                                         <field
@@ -1189,6 +1194,8 @@
                     <field name="has_unread_master_key_change" />
                     <field name="has_loan_product" />
                     <field name="loan_product_details" />
+                    <field name="performed_stage_id" />
+                    <field name="closed_stage_id" />
                 </xpath>
 
                 <xpath expr="//t[@t-name='card']" position="replace">

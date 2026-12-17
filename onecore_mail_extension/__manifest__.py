@@ -7,7 +7,8 @@
     "sequence": 100,
     "category": "Productivity/Discuss",
     "description": "Extends the mail module with ONECore features.",
-    "depends": ["base", "mail"],
+    # onecore_web_extension: the loan product dialog for "Avsluta ärendet".
+    "depends": ["base", "mail", "onecore_web_extension"],
     "summary": "Extends the mail module with ONECore features.",
     "data": [
         "data/mail_subtypes.xml",
