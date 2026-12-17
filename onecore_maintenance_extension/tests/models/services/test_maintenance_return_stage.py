@@ -691,13 +691,6 @@ class TestForwardReturnedRequest(StageTestMixin, TransactionCase):
                 self.stage_tilldelad,
                 self.resource,
             ),
-            (
-                "resource without priority",
-                False,
-                {"user_id": self.resource.id},
-                self.stage_vantar,
-                self.resource,
-            ),
         ):
             with self.subTest(case=case):
                 request = self._returned_request()
@@ -788,7 +781,69 @@ class TestForwardReturnedRequest(StageTestMixin, TransactionCase):
         requests = with_resource | without_resource
         requests.sudo().write({"priority_expanded": "7"})
 
-        with self.assertRaisesRegex(UserError, "Ingen resurs är tilldelad"):
+        with self.assertRaisesRegex(
+            UserError,
+            rf"Ingen resurs är tilldelad på od-{without_resource.id}\.",
+        ) as caught:
             requests.with_user(self.internal_user).write(
                 {"stage_id": self.stage_tilldelad.id}
             )
+        self.assertNotIn(f"od-{with_resource.id}", str(caught.exception))
+
+    def test_multi_edit_names_the_requests_without_a_priority(self):
+        with_priority = self._started_request()
+        without_priority = self._started_request()
+        with_priority.sudo().write({"priority_expanded": "7"})
+        without_priority.sudo().write({"priority_expanded": False})
+        requests = with_priority | without_priority
+
+        with self.assertRaisesRegex(
+            UserError,
+            rf"Prioritet måste anges på od-{without_priority.id} innan",
+        ) as caught:
+            requests.with_user(self.internal_user).write(
+                {"stage_id": self.stage_tilldelad.id}
+            )
+        self.assertNotIn(f"od-{with_priority.id}", str(caught.exception))
+
+    def test_group_change_with_a_resource_but_no_priority_is_refused(self):
+        request = self._returned_request()
+        request.sudo().write({"priority_expanded": False})
+
+        with self.assertRaisesRegex(
+            UserError,
+            rf"^Sätt prioritet på od-{request.id} innan det skickas vidare "
+            r"med en resurs\.$",
+        ):
+            with self.env.cr.savepoint():
+                request.with_user(self.internal_user).write(
+                    {
+                        "maintenance_team_id": self.new_team.id,
+                        "user_id": self.resource.id,
+                    }
+                )
+
+        request.invalidate_recordset()
+        self.assertEqual(request.stage_id, self.stage_atersand)
+        self.assertEqual(request.maintenance_team_id, self.orderer_team)
+        self.assertFalse(request.user_id)
+
+    def test_forwarding_does_not_post_a_returned_date_note(self):
+        # create_maintenance_request() leaves creating_records on the context,
+        # which makes write() skip the field-change notes
+        request = self._returned_request().with_context(creating_records=False)
+        before = set(request.message_ids.ids)
+
+        request.with_user(self.internal_user).write(
+            {"maintenance_team_id": self.new_team.id}
+        )
+
+        request.invalidate_recordset(["message_ids"])
+        new_bodies = " ".join(
+            str(body)
+            for body in request.message_ids.filtered(
+                lambda m: m.id not in before
+            ).mapped("body")
+        )
+        self.assertIn("Team:", new_bodies)
+        self.assertNotIn("Återsänt datum", new_bodies)
