@@ -12,9 +12,9 @@
 
     Area box: active_id is the kvv area; the requests are its kvartersvärd's,
     grouped on stage. The Att göra lists take them as Resurs
-    (steward_assigned_area_id) or as Beställare of a returned one
+    (steward_assigned_area_id) or as orderer of a returned one
     (steward_ordered_area_id). The Beställningar lists take what they ordered
-    that sits with someone else (steward_ordered_elsewhere_area_id); Utförda
+    (orderer as on Bevakning: Beställare, else the creator) that sits with someone else (steward_ordered_elsewhere_area_id); Utförda
     takes everything they ordered that is Utförd (steward_ordered_area_id).
     -->
     <record id="action_district_active" model="ir.actions.act_window">
