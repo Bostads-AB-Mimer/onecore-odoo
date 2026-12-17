@@ -557,6 +557,16 @@ class TestManagementAreaService(ManagementAreaTestMixin, TransactionCase):
         self.assertFalse(self.service.find_team_for_cost_center("99999"))
         self.assertFalse(self.service.find_team_for_cost_center(False))
 
+    def test_find_team_takes_the_oldest_of_two_on_the_same_cost_center(self):
+        # The older group comes last by name.
+        older, _newer = [
+            self.env["maintenance.team"].create(
+                {"name": name, "cost_center_code": "61177"}
+            )
+            for name in ("Ö Distrikt (test)", "A Distrikt (test)")
+        ]
+        self.assertEqual(self.service.find_team_for_cost_center("61177"), older)
+
     def test_find_team_ignores_archived_teams(self):
         archived = self.env["maintenance.team"].create(
             {"name": "Gammalt distrikt", "cost_center_code": "61199", "active": False}

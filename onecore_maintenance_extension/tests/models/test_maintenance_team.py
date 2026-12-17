@@ -3,7 +3,7 @@ from datetime import timedelta
 from lxml import etree
 
 from odoo import fields
-from odoo.tests.common import TransactionCase
+from odoo.tests.common import Form, TransactionCase
 from odoo.tests import tagged
 from odoo.tools.safe_eval import safe_eval
 
@@ -50,6 +50,25 @@ class TestMaintenanceTeam(TransactionCase):
         )
         self.team._compute_queue_request_counts()
         self.assertEqual(self.team.first_column_request_count, 2)
+
+
+@tagged("onecore")
+class TestDefaultMaintenanceTeam(TransactionCase):
+    def test_new_request_starts_on_the_oldest_group_of_the_company(self):
+        user = create_internal_user(self.env)
+        user_env = self.env(user=user)
+        oldest = self.env["maintenance.team"].search(
+            [("company_id", "=", user.company_id.id)], order="id", limit=1
+        )
+        # Comes first by name.
+        create_maintenance_team(self.env, name="0 Först (test)")
+
+        with self.subTest("form"):
+            form = Form(user_env["maintenance.request"])
+            self.assertEqual(form.maintenance_team_id, oldest)
+        with self.subTest("create without a group"):
+            request = create_maintenance_request(user_env)
+            self.assertEqual(request.maintenance_team_id, oldest)
 
 
 QUEUE_FIELDS = {
