@@ -123,11 +123,11 @@ class TestListSort(TransactionCase):
             self._values(requests, "maintenance_team_id desc", team_name),
             expected[::-1],
         )
-        # The resource group cards keep their own order.
+        # The resource group cards are in name order too.
         team_ids = [team.id for team in teams]
         self.assertEqual(
             self.user_env["maintenance.team"].search([("id", "in", team_ids)]).ids,
-            sorted(team_ids),
+            team_ids[::-1],
         )
         # Status keeps the order of the stages.
         assigned = self._request(user_id=self.user.id)
@@ -139,6 +139,38 @@ class TestListSort(TransactionCase):
                 self.env.ref("maintenance.stage_1"),
             ],
         )
+
+    def test_resource_group_lists_are_in_swedish_name_order(self):
+        # "Zeta" comes twice: equal names keep the older group first.
+        teams = self._teams(
+            [
+                f"{name} (sortering)"
+                for name in ("Östra", "Ängen", "Åsen", "Zeta", "alfa", "Zeta")
+            ]
+        )
+        ostra, angen, asen, zeta, alfa, newer_zeta = [team.id for team in teams]
+        expected = [alfa, zeta, newer_zeta, asen, angen, ostra]
+        ids = [team.id for team in teams]
+        requests = [self._request(maintenance_team_id=team_id) for team_id in ids]
+        Team = self.user_env["maintenance.team"]
+
+        with self.subTest("name_search"):
+            found = Team.name_search("(sortering)")
+            self.assertEqual([team_id for team_id, _name in found], expected)
+        with self.subTest("web_search_read"):
+            result = Team.web_search_read([("id", "in", ids)], {"id": {}})
+            self.assertEqual([row["id"] for row in result["records"]], expected)
+        with self.subTest("web_read_group"):
+            result = self.user_env["maintenance.request"].web_read_group(
+                [("id", "in", [r.id for r in requests])],
+                ["maintenance_team_id"],
+                auto_unfold=True,
+                unfold_read_specification={"id": {}},
+            )
+            self.assertEqual(
+                [group["maintenance_team_id"][0] for group in result["groups"]],
+                expected,
+            )
 
     def test_category_sorts_by_name(self):
         categories = [

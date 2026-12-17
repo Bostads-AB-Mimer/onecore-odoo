@@ -277,6 +277,18 @@ class TestLoanProductPerformed(LoanProductCase):
         self.assertIn("&lt;b&gt;x&lt;/b&gt;", body)
         self.assertNotIn("<b>x</b>", body)
 
+    def test_list_edit_to_utford_logs_one_note_each(self):
+        second = self._new_request(loan=True, details="Avfuktare")
+        batch = (self.request | second).with_user(self.internal_user)
+        batch.write({"stage_id": self.stage_performed.id})
+        for request, details in ((self.request, DETAILS), (second, "Avfuktare")):
+            request = self._fresh(request)
+            self.assertEqual(request.stage_id, self.stage_performed)
+            self.assertTrue(request.has_loan_product)
+            notes = self._not_returned_notes(request)
+            self.assertEqual(len(notes), 1)
+            self.assertIn(f"Låneprodukt inte återlämnad vid Utförd: {details}", notes.body)
+
 
 @tagged("onecore")
 class TestLoanProductAcceptClose(CloseRequestCase):

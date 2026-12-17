@@ -424,9 +424,10 @@ class TestCategoryDefaultPriorityForm(CategoryDefaultPriorityFixture, Transactio
         with self.assertRaises(UserError) as caught:
             form.save()
 
-        self.assertEqual(
+        self.assertRegex(
             str(caught.exception),
-            "Prioritet måste anges innan ärendet flyttas till 'Resurs tilldelad'.",
+            r"^Prioritet måste anges på od-\d+ innan ärendet flyttas till "
+            r"'Resurs tilldelad'\.$",
         )
 
     def test_priority_picked_after_the_clearing_moves_on_at_save(self):

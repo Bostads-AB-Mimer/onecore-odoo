@@ -119,6 +119,16 @@ class OneCoreMaintenanceRequest(
         string="UUID", default=lambda self: str(uuid.uuid4()), readonly=True, copy=False
     )
 
+    def _default_team_oldest_first(self):
+        # The stock default takes the first group in _order, which is by name.
+        Team = self.env["maintenance.team"]
+        team = Team.search(
+            [("company_id", "=", self.env.company.id)], order="id", limit=1
+        )
+        return (team or Team.search([], order="id", limit=1)).id
+
+    maintenance_team_id = fields.Many2one(default=_default_team_oldest_first)
+
     # ============================================================================
     # REQUEST CONFIGURATION
     # ============================================================================
@@ -129,6 +139,7 @@ class OneCoreMaintenanceRequest(
         required=True,
         store=True,
     )
+
     start_date = fields.Date("Startdatum", store=True)
     performed_date = fields.Datetime("Utfört datum", store=True, readonly=True)
     closed_date = fields.Datetime("Avslutat datum", store=True, readonly=True)
@@ -636,7 +647,12 @@ class OneCoreMaintenanceRequest(
                 SWEDISH_COLLATION,
             )
             for name in NAME_SORTED_MANY2ONES[fname]
-        ]
+        ] + (
+            # Groups with the same name keep a stable order.
+            [self._field_to_sql(alias, fname, query)]
+            if fname == "maintenance_team_id"
+            else []
+        )
 
     def _priority_order_sql(self, alias, query) -> SQL:
         # priority_days is 0 both for Akut and for no priority at all, so
@@ -2730,6 +2746,9 @@ class OneCoreMaintenanceRequest(
                 lambda r: r.maintenance_team_id != team_before[r.id]
             )
             OrderingDepartmentService(self.env).pass_on(moved)
+            # A returned request that a user moves on leaves Återsänd, unless
+            # this write moved it out of Återsänd.
+            stage_manager.forward_returned(moved)
             # At commit, contractors outside the new group stop following.
             external_contractor_service.schedule_unfollow_outside_team(moved)
 
