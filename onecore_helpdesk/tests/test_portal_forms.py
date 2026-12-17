@@ -142,6 +142,8 @@ class TestPortalTicketForms(HttpCaseWithUserPortal):
         self.assertNotIn(str(self.addon_impact.id), listed)
 
     def test_page_offers_every_dropdown_with_its_arrow(self):
+        self.env.ref("base.main_company").helpdesk_mgmt_portal_select_team = True
+        self.team.show_in_portal = True
         response = self.url_open("/new/ticket")
 
         page = html.fromstring(response.content)
@@ -153,8 +155,9 @@ class TestPortalTicketForms(HttpCaseWithUserPortal):
             self.assertIn("form-select", classes, name)
             self.assertNotIn("form-control", classes, name)
         for select_id in ("team", "category", "form"):
-            for select in page.xpath(f"//select[@id='{select_id}']"):
-                self.assertIn("form-select", select.get("class").split(), select_id)
+            found = page.xpath(f"//select[@id='{select_id}']")
+            self.assertEqual(len(found), 1, select_id)
+            self.assertIn("form-select", found[0].get("class").split(), select_id)
 
     def test_page_keeps_entered_values_after_a_rejected_submit(self):
         response = self._post(
@@ -187,7 +190,7 @@ class TestPortalTicketForms(HttpCaseWithUserPortal):
         response = self._post(
             category=self.category_equipment.id,
             form=self.form_typed.id,
-            question_accessories=["mouse"],
+            question_accessories=["mouse", "dock"],
         )
 
         page = self.assertRejected(response, "Besvara de obligatoriska frågorna")
@@ -198,7 +201,7 @@ class TestPortalTicketForms(HttpCaseWithUserPortal):
         self.assertEqual(len(mouse), 1)
         self.assertEqual(len(dock), 1)
         self.assertIsNotNone(mouse[0].get("selected"))
-        self.assertIsNone(dock[0].get("selected"))
+        self.assertIsNotNone(dock[0].get("selected"))
 
     def test_the_refusal_shows_once_and_the_next_load_is_clean(self):
         response = self._post(category=self.category_fault.id, form=self.form_fault.id)
@@ -214,16 +217,28 @@ class TestPortalTicketForms(HttpCaseWithUserPortal):
         self.assertFalse(self._submitted_ticket())
 
     def test_the_refusal_message_ends_in_a_single_period(self):
-        response = self._post(
-            category=self.category_equipment.id,
-            form=self.form_typed.id,
-            question_accessories=["mouse"],
+        form = self.env["helpdesk.ticket.form"].create(
+            {
+                "name": "Beställning med punkt i frågan",
+                "category_id": self.category_equipment.id,
+                "ticket_properties": [
+                    {
+                        "name": "bag",
+                        "string": "Ange typ av väska.",
+                        "type": "char",
+                        "required": True,
+                    }
+                ],
+            }
         )
 
+        response = self._post(category=self.category_equipment.id, form=form.id)
+
         page = self.assertRejected(response, "Besvara de obligatoriska frågorna")
-        alert = self._alert_text(page)
-        self.assertIn("Besvara de obligatoriska frågorna: Antal.", alert)
-        self.assertNotIn("..", alert)
+        self.assertEqual(
+            self._alert_text(page).strip(),
+            "Besvara de obligatoriska frågorna: Ange typ av väska.",
+        )
 
     # Submitting ------------------------------------------------------------
 
