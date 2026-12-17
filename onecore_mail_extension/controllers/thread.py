@@ -45,37 +45,36 @@ class OneCoreThreadController(ThreadController):
     def onecore_mail_thread_messages(
         self, thread_model, thread_id, fetch_params=None, onecore_log_category=None
     ):
-        # The händelselogg filter (MIM-1956) needs the category to reach
-        # _message_fetch, but there is no clean OWL hook that adds a key INSIDE
-        # fetch_params, and Thread.rpcParams cannot be used — it is also spread
-        # into /mail/message/update_content, where an unknown kwarg raises. So
-        # the category travels top-level to this route, which otherwise mirrors
-        # base /mail/thread/messages (mail/controllers/thread.py) exactly: same
-        # access check, same set_message_done, same Store serialization. Keep it
-        # in step with base on Odoo upgrades.
+        # Base /mail/thread/messages (mail/controllers/thread.py) plus the log
+        # filter, with base's access check and Store serialization. The filter
+        # travels top-level because no OWL hook adds a key inside fetch_params,
+        # and Thread.rpcParams is also spread into /mail/message/update_content,
+        # where an unknown kwarg raises. With a filter on, the route also marks
+        # read the page Alla would have loaded. Keep it in step with base on
+        # Odoo upgrades.
         thread = self._get_thread_with_access(thread_model, thread_id, mode="read")
         MailMessage = request.env["mail.message"]
+        # onecore_log_category comes straight from the browser, so it is
+        # validated here rather than letting _onecore_log_filter_domain's
+        # ValueError become a 500 plus a traceback. Unknown values are dropped
+        # -> unfiltered log.
+        log_filter = MailMessage._onecore_sanitize_log_category(onecore_log_category)
         res = MailMessage._message_fetch(
             domain=None,
             thread=thread,
-            # onecore_log_category comes straight from the browser, so it is
-            # validated against the field's selection here rather than letting
-            # _onecore_log_category_domain's ValueError become a 500 plus a
-            # traceback. Unknown values are dropped -> unfiltered log.
-            onecore_log_category=MailMessage._onecore_sanitize_log_category(
-                onecore_log_category
-            ),
+            onecore_log_category=log_filter,
             **(fetch_params or {}),
         )
         messages = res.pop("messages")
         if not request.env.user._is_public():
-            # Marks only the FETCHED subset as read, so under an active filter
-            # the needs-action counter drops by the messages of that category
-            # only. Base /mail/thread/messages has the same property with
-            # pagination (it only ever marks the current 30), so this is a
-            # difference in degree, not in kind — noted so nobody debugs a
-            # stubborn unread counter cold.
-            messages.set_message_done()
+            to_mark = messages
+            if log_filter:
+                # Opening the log also reads what the filter hides: mark the
+                # page the unfiltered log would have loaded.
+                to_mark |= MailMessage._message_fetch(
+                    domain=None, thread=thread, **(fetch_params or {})
+                )["messages"]
+            to_mark.set_message_done()
         return {
             **res,
             "data": Store().add(messages).get_result(),

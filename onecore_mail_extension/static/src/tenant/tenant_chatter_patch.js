@@ -6,6 +6,7 @@ import { ConfirmationDialog } from "@web/core/confirmation_dialog/confirmation_d
 import { patch } from "@web/core/utils/patch";
 import { rpc } from "@web/core/network/rpc";
 import { _t } from "@web/core/l10n/translation";
+import { ONECORE_DEFAULT_LOG_FILTER } from "./log_filters";
 import { confirmLoanProductReturnedAtClose } from "@onecore_web_extension/js/loan_product_dialog";
 
 patch(Chatter, {
@@ -20,9 +21,24 @@ patch(Chatter.prototype, {
   setup() {
     super.setup();
     this.dialogService = this.env.services.dialog;
-    // MIM-1956 — guards the pill row against a second click landing while a
+    // Guards the pill row and Visa against a second click landing while a
     // filter-triggered fetch is already in flight (see onClickLogFilter).
     this.state.onecoreLogFilterBusy = false;
+    // A jump (inbox, ?highlight_message_id=, a link in a note) to a message the
+    // active filter hides switches the log to Alla first; the highlight then
+    // loads the message around itself.
+    const messageHighlight = this.messageHighlight;
+    if (messageHighlight) {
+      const highlightMessage = messageHighlight.highlightMessage;
+      messageHighlight.highlightMessage = async (message, thread) => {
+        if (thread?.onecoreHidesMessage?.(message)) {
+          if (!(await this._onecoreShowAll(thread))) {
+            return;
+          }
+        }
+        return highlightMessage.call(messageHighlight, message, thread);
+      };
+    }
     // MIM-2036 — same guard for the close-request buttons, so a double click
     // cannot send the accept twice.
     this.state.onecoreCloseRequestBusy = false;
@@ -44,43 +60,27 @@ patch(Chatter.prototype, {
       .sort((a, b) => b.id - a.id);
   },
 
-  // Every record opens on "Alla" (MIM-1956). The Thread record is a store
-  // singleton that outlives this component, so a stale category would
-  // otherwise survive navigation between ärenden.
+  // Every saved ärende opens on the default log filter; other records and
+  // unsaved ärenden show the whole log. The Thread record is a store singleton
+  // that outlives this component, so the choice made last time would otherwise
+  // survive navigation between ärenden.
   //
   // changeThread — not load — is the hook for that reset. Base calls load()
   // after EVERY post and after the full composer closes as well
   // (mail/static/src/chatter/web_portal/chatter.js: onPostCallback,
-  // onCloseFullComposerCallback), so resetting in load() threw the user's
-  // filter away mid-session: logging an intern notering under Kommunikation
-  // snapped the pills back to "Alla" while the log still held only the
-  // previous category's page. changeThread runs exactly on chatter mount and
-  // on a record switch, which is what "opens on Alla" means.
+  // onCloseFullComposerCallback), so resetting in load() would throw the user's
+  // filter away mid-session. changeThread runs exactly on chatter mount and on
+  // a record switch. No fetch here — base load() follows.
   changeThread(threadModel, threadId) {
     super.changeThread(threadModel, threadId);
     const thread = this.state.thread;
-    if (thread?.onecoreLogCategory) {
-      // Drop the filtered window together with the filter. Without it the
-      // reopened log renders the previous category's page under an active
-      // "Alla" pill. No refetch here — base load() runs right after
-      // changeThread and does it.
-      this._onecoreSetLogCategory(thread, undefined);
+    const filterId =
+      threadModel === "maintenance.request" && threadId
+        ? ONECORE_DEFAULT_LOG_FILTER
+        : undefined;
+    if (thread && (thread.onecoreLogCategory ?? undefined) !== filterId) {
+      thread.onecoreSetLogFilter(filterId);
     }
-  },
-
-  // The one place that switches händelselogg category (MIM-1956). Setting the
-  // category alone is not enough: the loaded window belongs to the OLD
-  // category, so fetchNewMessages would ask for messages after an id from it.
-  // Three callers — onClickLogFilter, changeThread and onClickSearch — so this
-  // lives in one method rather than three copies of the same five lines.
-  // Deliberately does NOT fetch: changeThread must not, since base load()
-  // follows immediately.
-  _onecoreSetLogCategory(thread, categoryId) {
-    thread.onecoreLogCategory = categoryId;
-    thread.messages = [];
-    thread.isLoaded = false;
-    thread.loadOlder = false;
-    thread.loadNewer = false;
   },
 
   // Base fetchNewMessages/fetchMessages silently no-op while
@@ -88,7 +88,7 @@ patch(Chatter.prototype, {
   // set by fetches this module starts. Base's fetchThreadData fires
   // fetchNewMessages() unawaited on every chatter mount, and onPostCallback,
   // MAIL:RELOAD-THREAD and _acknowledgeSignals all land the thread in
-  // "loading" too. Clearing thread.messages (_onecoreSetLogCategory) while one
+  // "loading" too. Clearing thread.messages (onecoreSetLogFilter) while one
   // of those is in flight, then having our own fetchNewMessages no-op against
   // it, leaves an emptied list for the in-flight unfiltered fetch to splice
   // its results into — an active pill over an unfiltered page (review on
@@ -97,6 +97,19 @@ patch(Chatter.prototype, {
     while (thread.status === "loading") {
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
+  },
+
+  // Switches the log to Alla without fetching, once no load is in flight.
+  // False when the chatter has moved to another thread meanwhile.
+  async _onecoreShowAll(thread) {
+    await this._onecoreAwaitThreadReady(thread);
+    if (!this.state.thread?.eq(thread)) {
+      return false;
+    }
+    if (thread.onecoreLogCategory) {
+      thread.onecoreSetLogFilter(undefined);
+    }
+    return true;
   },
 
   async load(thread, requestList) {
@@ -119,11 +132,12 @@ patch(Chatter.prototype, {
     this.store.insert(result.data);
   },
 
-  // MIM-1956 — händelselogg filter. Single-select, reset to "Alla" on every
-  // record open: the filter is component state only, deliberately not
-  // persisted, so nobody comes back tomorrow to a log that looks truncated.
+  // Händelselogg filter. Single-select, reset to the default on
+  // every record open: the choice is deliberately not persisted, so every
+  // ärende opens the same way.
   get onecoreLogFilters() {
     return [
+      { id: ONECORE_DEFAULT_LOG_FILTER, label: _t("Noteringar & kommunikation") },
       { id: undefined, label: _t("Alla") },
       { id: "event", label: _t("Händelser") },
       { id: "internal_note", label: _t("Interna noteringar") },
@@ -139,20 +153,20 @@ patch(Chatter.prototype, {
     );
   },
 
-  isActiveLogFilter(categoryId) {
-    return (this.state.thread?.onecoreLogCategory ?? undefined) === categoryId;
+  isActiveLogFilter(filterId) {
+    return (this.state.thread?.onecoreLogCategory ?? undefined) === filterId;
   },
 
-  async onClickLogFilter(categoryId) {
+  async onClickLogFilter(filterId) {
     const thread = this.state.thread;
     if (
       !thread ||
-      this.isActiveLogFilter(categoryId) ||
+      this.isActiveLogFilter(filterId) ||
       this.state.onecoreLogFilterBusy
     ) {
       return;
     }
-    // Busy-guard against rapid pill-switching (MIM-1956 review): base
+    // Busy-guard against rapid pill-switching: base
     // fetchNewMessages silently no-ops while thread.status === "loading", so
     // a second click landing mid-fetch would set onecoreLogCategory to the
     // new pill without ever sending its RPC — leaving the active pill and
@@ -164,39 +178,35 @@ patch(Chatter.prototype, {
       // A load started elsewhere (chatter mount, post, save, ack) may already
       // be in flight — see _onecoreAwaitThreadReady. Let it settle before
       // tearing down thread.messages, then re-check: it may have made this
-      // click stale (record switched, or the category already changed).
+      // click stale (record switched, or the filter already changed).
       await this._onecoreAwaitThreadReady(thread);
-      if (!this.state.thread?.eq(thread) || this.isActiveLogFilter(categoryId)) {
+      if (!this.state.thread?.eq(thread) || this.isActiveLogFilter(filterId)) {
         return;
       }
-      this._onecoreSetLogCategory(thread, categoryId);
+      thread.onecoreSetLogFilter(filterId);
       await thread.fetchNewMessages();
     } finally {
       this.state.onecoreLogFilterBusy = false;
     }
   },
 
-  // Opening search clears the filter (MIM-1956). Search is NOT composed with
+  // Opening search switches the log to Alla. Search is NOT composed with
   // the pills: store.searchMessagesInThread builds its RPC from
   // thread.getFetchRoute() + thread.getFetchParams() (core/common/
   // store_service.js), both of which our Thread patches hook, so an active
   // category would silently scope the search to it — while showLogFilter()
   // hides the pills, leaving the user no way to see why their term is not
-  // found. Composing the two is a deliberate follow-up, not this ticket.
-  // Consequence: closing search returns the pills to "Alla".
+  // found. Closing search leaves the log on Alla, not on the default filter.
   async onClickSearch() {
     super.onClickSearch();
     const thread = this.state.thread;
     if (this.state.isSearchOpen && thread?.onecoreLogCategory) {
-      // Same race as onClickLogFilter (MIM-1956 review): don't clear
-      // thread.messages ahead of a load already in flight elsewhere, or our
-      // own fetchNewMessages below no-ops against it and leaves the log
-      // empty with no recovery.
-      await this._onecoreAwaitThreadReady(thread);
-      if (!this.state.thread?.eq(thread) || !thread.onecoreLogCategory) {
+      // Same race as onClickLogFilter: don't clear thread.messages ahead of a
+      // load already in flight elsewhere, or our own fetchNewMessages below
+      // no-ops against it and leaves the log empty with no recovery.
+      if (!(await this._onecoreShowAll(thread))) {
         return;
       }
-      this._onecoreSetLogCategory(thread, undefined);
       await thread.fetchNewMessages();
     }
   },
@@ -261,6 +271,7 @@ patch(Chatter.prototype, {
         name: _t("Huvudnyckeländring"),
         buttonLabel: _t("Markera huvudnyckeländring som läst"),
         method: "action_acknowledge_master_key_change",
+        hiddenInLog: true,
       });
     }
     if (data.has_unread_new_customer_info) {
@@ -268,6 +279,7 @@ patch(Chatter.prototype, {
         name: _t("Ny kund"),
         buttonLabel: _t("Markera ny kund som läst"),
         method: "action_acknowledge_new_customer_info",
+        hiddenInLog: true,
       });
     }
     if (data.has_unread_customer_message) {
@@ -297,6 +309,52 @@ patch(Chatter.prototype, {
   ackButtonLabel() {
     const signals = this._unreadAckSignals();
     return signals.length === 1 ? signals[0].buttonLabel : _t("Markera som läst");
+  },
+
+  // Visa: for unread signals whose message the default filter hides.
+  showSignalInLog() {
+    return (
+      this.props.record?.resModel === "maintenance.request" &&
+      this._unreadAckSignals().some((s) => s.hiddenInLog)
+    );
+  },
+
+  // Switches the log to Alla and highlights the message behind the unread
+  // signal; with none found, Alla opens without a highlight. A failed lookup
+  // leaves the filter as it was.
+  async onClickShowSignal() {
+    const record = this.props.record;
+    const thread = this.state.thread;
+    if (!record?.resId || !thread || this.state.onecoreLogFilterBusy) {
+      return;
+    }
+    this.state.onecoreLogFilterBusy = true;
+    try {
+      const messageId = await this.env.services.orm.call(
+        "maintenance.request",
+        "locate_unread_signal_message",
+        [[record.resId]],
+      );
+      if (!(await this._onecoreShowAll(thread))) {
+        return;
+      }
+      if (messageId && this.messageHighlight) {
+        // Loads the log around the message, then highlights it.
+        await this.messageHighlight.highlightMessage(
+          this.store["mail.message"].insert({
+            id: messageId,
+            res_id: thread.id,
+            model: thread.model,
+            thread,
+          }),
+          thread,
+        );
+      } else {
+        await thread.fetchNewMessages();
+      }
+    } finally {
+      this.state.onecoreLogFilterBusy = false;
+    }
   },
 
   async _acknowledgeSignals(signals) {

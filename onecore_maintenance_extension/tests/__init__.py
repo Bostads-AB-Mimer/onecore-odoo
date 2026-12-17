@@ -73,6 +73,7 @@ from .migrations import test_migration_19_0_1_0_14
 from .migrations import test_migration_19_0_1_0_15
 from .migrations import test_migration_19_0_1_0_16
 from .migrations import test_migration_19_0_1_0_17
+from .migrations import test_migration_19_0_1_0_18
 from .models import test_category_default_priority
 from .models import test_onecore_create_ids
 from .security import test_attachment_delete
@@ -87,4 +88,6 @@ from .models import test_home_action_view
 from .models import test_customer_info_mark
 from .models import test_search_failure
 from .models import test_primary_maintenance_team
+from . import test_call_note
+from . import test_signal_message
 from .models import test_loan_product

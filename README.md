@@ -57,11 +57,24 @@ I have yet to find a way to rollback migrations so for now I guess we need to cr
 
 ## Message categories in händelseloggen
 
-The chatter filter (Alla / Händelser / Interna noteringar / Kommunikation)
-derives its categories from `message_type` and the message subtype — nothing is
-stored. **Kommunikation is the catch-all**, so a new `message_type` that is
-neither `comment` nor `notification` will show up there by default, in the
-filter handläggare read as the tenant conversation.
+The chatter filter has five choices: Noteringar & kommunikation / Alla /
+Händelser / Interna noteringar / Kommunikation. A saved ärende opens on
+Noteringar & kommunikation, which shows internal notes and communication; status
+changes and field changes are under Alla and Händelser. The categories are
+derived from `message_type` and the message subtype — nothing is stored.
+A `comment` with an internal subtype (Logga notering, the call note "Ringde
+hyresgästen på …") is an internal note. A `notification` is an event, except a
+finished activity (subtype `mail.mt_activities`, listed in
+`NOTE_NOTIFICATION_SUBTYPE_XMLIDS`), which is an internal note.
+
+The default view hides the change notes behind the Huvudnyckeländring and Ny
+kund signals, so the acknowledge strip shows a **Visa** button for them. It
+switches the log to Alla and highlights the message
+`maintenance.request.locate_unread_signal_message` finds; marking as read is
+unchanged.
+**Kommunikation is the catch-all**, so a new `message_type` that is neither
+`comment` nor `notification` will show up there by default, in the filter
+handläggare read as the tenant conversation.
 
 Before adding a `message_type`, read the comment on the `message_type` field in
 `onecore_mail_extension/models/mail_message.py` and classify the new type in
