@@ -25,7 +25,7 @@
             <div class="col-md-7 col-sm-8">
                 <t t-if="qtype == 'selection'">
                     <select
-                        class="form-control"
+                        class="form-select"
                         t-att-id="input_name"
                         t-att-name="input_name"
                         t-att-required="required"
@@ -45,7 +45,7 @@
                 </t>
                 <t t-elif="qtype == 'tags'">
                     <select
-                        class="form-control"
+                        class="form-select"
                         multiple="multiple"
                         t-att-id="input_name"
                         t-att-name="input_name"
@@ -120,6 +120,12 @@
         <xpath expr="//select[@id='category']//option[@t-attf-value]" position="attributes">
             <attribute name="t-att-selected">str(cat.id) == str(submitted.get('category') or '')</attribute>
         </xpath>
+        <xpath expr="//select[@id='team']" position="attributes">
+            <attribute name="class" remove="form-control" add="form-select" separator=" " />
+        </xpath>
+        <xpath expr="//select[@id='category']" position="attributes">
+            <attribute name="class" remove="form-control" add="form-select" separator=" " />
+        </xpath>
         <xpath expr="//input[@name='subject']" position="attributes">
             <attribute name="t-att-value">submitted.get('subject')</attribute>
         </xpath>
@@ -131,7 +137,7 @@
             <div class="form-group mb-3" id="onecore_form_group" t-if="forms">
                 <label class="col-md-3 col-sm-4 control-label" for="form">Formulär</label>
                 <div class="col-md-7 col-sm-8">
-                    <select class="form-control" id="form" name="form">
+                    <select class="form-select" id="form" name="form">
                         <option value="" />
                         <t t-foreach="forms" t-as="form">
                             <option
