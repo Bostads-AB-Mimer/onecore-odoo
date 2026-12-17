@@ -77,10 +77,12 @@ class TestLogFilterRoute(HttpCase):
                 self.assertTrue(notification.is_read)
 
 
-# Drives the rendered chatter, since the default filter, the pill row and the
-# switch on a jump live in OWL patches. Each step optionally clicks a pill and
-# then waits until the log shows what is expected. Odoo skips browser tests
-# where no Chrome is found.
+# Drives the rendered chatter, since the default filter, the pill row, the
+# switch on a jump and the Visa button live in OWL patches. Each step
+# optionally clicks a pill or a chatter button by its text, then waits until
+# the log shows what is expected. A highlight clears after 2 s, so the check
+# polls every 100 ms and remembers every message it saw highlighted. Odoo
+# skips browser tests where no Chrome is found.
 LOG_CHECK = r"""
 (async () => {
   const steps = %(steps)s;
@@ -91,10 +93,19 @@ LOG_CHECK = r"""
     "Interna noteringar",
     "Kommunikation",
   ];
+  const POLL_MS = 100;
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const pills = () => [...document.querySelectorAll(".o-mimer-LogFilter-pill")];
   const label = (pill) => pill.innerText.trim();
-  const problemsOf = (step) => {
+  const chatterButton = (text) =>
+    [...document.querySelectorAll(".o-mail-Chatter button")].find(
+      (button) => button.innerText.trim() === text,
+    );
+  const highlighted = () =>
+    [
+      ...document.querySelectorAll(".o-mail-Chatter .o-mail-Message.o-highlighted"),
+    ].map((m) => m.innerText);
+  const problemsOf = (step, seenHighlighted) => {
     const problems = [];
     const labels = pills().map(label);
     if (JSON.stringify(labels) !== JSON.stringify(PILLS)) {
@@ -120,6 +131,25 @@ LOG_CHECK = r"""
         problems.push(`"${body}" rendered`);
       }
     }
+    for (const text of step.buttons || []) {
+      if (!chatterButton(text)) {
+        problems.push(`no "${text}" button`);
+      }
+    }
+    for (const text of step.noButtons || []) {
+      if (chatterButton(text)) {
+        problems.push(`"${text}" button shown`);
+      }
+    }
+    if (
+      step.highlighted &&
+      !seenHighlighted.some((text) => text.includes(step.highlighted))
+    ) {
+      problems.push(`"${step.highlighted}" never highlighted`);
+    }
+    if (step.noHighlight && seenHighlighted.length) {
+      problems.push(`highlighted ${JSON.stringify(seenHighlighted)}`);
+    }
     if (step.emptyText) {
       const log = document.querySelector(".o-mail-Chatter .o-mail-Thread");
       if (!log?.innerText.includes(step.emptyText)) {
@@ -129,17 +159,37 @@ LOG_CHECK = r"""
     return problems;
   };
   for (const step of steps) {
+    const seenHighlighted = [];
+    const watch = () => seenHighlighted.push(...highlighted());
     if (step.click) {
       pills().find((p) => label(p) === step.click).click();
     }
-    for (let i = 0; i < 60 && problemsOf(step).length; i++) {
-      await sleep(250);
+    if (step.button) {
+      let button;
+      for (let i = 0; i < 150 && !(button = chatterButton(step.button)); i++) {
+        await sleep(POLL_MS);
+      }
+      if (!button) {
+        console.error(`button "${step.button}" not found`);
+        return;
+      }
+      button.click();
+    }
+    for (let i = 0; i < 150 && problemsOf(step, seenHighlighted).length; i++) {
+      watch();
+      await sleep(POLL_MS);
     }
     // Let late fetches land before judging what must not be there.
-    await sleep(1000);
-    const problems = problemsOf(step);
+    for (let i = 0; i < 10; i++) {
+      watch();
+      await sleep(POLL_MS);
+    }
+    watch();
+    const problems = problemsOf(step, seenHighlighted);
     if (problems.length) {
-      console.error(`${step.click || "on open"}: ${problems.join("; ")}`);
+      console.error(
+        `${step.click || step.button || "on open"}: ${problems.join("; ")}`,
+      );
       return;
     }
   }
@@ -239,4 +289,90 @@ class TestLogFilterChatter(HttpCase):
         self._check(
             [{"pressed": "Alla", "shown": ["Handelse X"]}],
             query=f"?highlight_message_id={self.event.id}",
+        )
+
+    # Visa next to the read button: switches the log to Alla and highlights
+    # the message behind the unread signal.
+
+    def _backdate_messages(self):
+        """Everything logged so far belongs to an earlier request, an hour
+        ago."""
+        self.env.flush_all()
+        self.env.cr.execute(
+            """UPDATE mail_message
+               SET create_date = now() at time zone 'UTC' - interval '1 hour',
+                   date = now() at time zone 'UTC' - interval '1 hour'
+               WHERE model = 'maintenance.request' AND res_id = %s""",
+            (self.request.id,),
+        )
+        self.env.invalidate_all()
+
+    def test_visa_shows_the_master_key_change_note(self):
+        self._backdate_messages()
+        # A fresh browse: create() hands back records in a context that turns
+        # off change notes.
+        self.env["maintenance.request"].browse(self.request.id).with_user(
+            self.admin
+        ).write({"master_key": True})
+        self._check(
+            [
+                {
+                    "pressed": "Noteringar & kommunikation",
+                    "hidden": ["Huvudnyckel"],
+                    "buttons": ["Markera huvudnyckeländring som läst", "Visa"],
+                },
+                {
+                    "button": "Visa",
+                    "pressed": "Alla",
+                    "shown": ["Huvudnyckel", "Handelse X"],
+                    "highlighted": "Huvudnyckel",
+                },
+            ]
+        )
+
+    def test_visa_without_a_note_opens_alla(self):
+        self._backdate_messages()
+        self.env.cr.execute(
+            """UPDATE maintenance_request
+               SET master_key_changed_at = now() at time zone 'UTC'
+                       - interval '30 minutes',
+                   master_key_ack_at = NULL
+               WHERE id = %s""",
+            (self.request.id,),
+        )
+        self.env.invalidate_all()
+        self._check(
+            [
+                {
+                    "pressed": "Noteringar & kommunikation",
+                    "hidden": ["Handelse X"],
+                    "buttons": ["Visa"],
+                },
+                {
+                    "button": "Visa",
+                    "pressed": "Alla",
+                    "shown": ["Handelse X"],
+                    "noHighlight": True,
+                },
+            ]
+        )
+
+    def test_no_visa_for_ny_kundinfo(self):
+        """Guard: Ny kundinfo is not hidden in the default view, so it gets no
+        Visa button."""
+        self.env.flush_all()
+        self.env.cr.execute(
+            "UPDATE maintenance_request SET customer_info_marked = TRUE "
+            "WHERE id = %s",
+            (self.request.id,),
+        )
+        self.env.invalidate_all()
+        self._check(
+            [
+                {
+                    "pressed": "Noteringar & kommunikation",
+                    "buttons": ["Markera ny kundinfo som läst"],
+                    "noButtons": ["Visa"],
+                }
+            ]
         )

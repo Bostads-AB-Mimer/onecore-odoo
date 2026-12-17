@@ -25,6 +25,13 @@
                 t-on-click="onClickAcknowledge">
             <t t-esc="ackButtonLabel()"/>
         </button>
+        <!-- Visa: switches the log to Alla and highlights the message behind
+             an unread signal the default filter hides. -->
+        <button class="btn btn-outline-warning ms-1 align-self-center text-nowrap"
+                t-if="showSignalInLog()"
+                t-att-disabled="state.onecoreLogFilterBusy"
+                t-on-click="onClickShowSignal"
+                title="Visa i loggen">Visa</button>
     </xpath>
 
     <!-- MIM-2036 — "Hyresgäst vill avsluta". A decision rather than an

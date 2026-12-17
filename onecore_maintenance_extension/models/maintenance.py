@@ -1257,6 +1257,43 @@ class OneCoreMaintenanceRequest(
         self.invalidate_recordset(["has_unread_new_customer_info"])
         return True
 
+    def locate_unread_signal_message(self):
+        """The id of the log message behind an unread Huvudnyckeländring or
+        Ny kund signal, or False when none is found.
+
+        Huvudnyckeländring: the first notification whose transaction started
+        no later than master_key_changed_at and which is dated no earlier, i.e.
+        the change note of the write that set the stamp. Ny kund: the first
+        notification made in the transaction that created the tenant, i.e. the
+        attach note. With both signals unread, the newer message wins. Searches
+        as the caller, so record rules decide what is found.
+        """
+        self.ensure_one()
+        self.check_access("read")
+        notification_domain = [
+            ("model", "=", self._name),
+            ("res_id", "=", self.id),
+            ("message_type", "=", "notification"),
+        ]
+        MailMessage = self.env["mail.message"]
+        hits = MailMessage
+        if self.has_unread_master_key_change:
+            changed_at = self.master_key_changed_at
+            hits |= MailMessage.search(
+                notification_domain
+                + [("create_date", "<=", changed_at), ("date", ">=", changed_at)],
+                order="id",
+                limit=1,
+            )
+        if self.has_unread_new_customer_info and self.tenant_id:
+            hits |= MailMessage.search(
+                notification_domain
+                + [("create_date", "=", self.tenant_id.create_date)],
+                order="id",
+                limit=1,
+            )
+        return max(hits.ids) if hits else False
+
     # ============================================================================
     # MAKULERA / ÅTERÖPPNA (CancellationService)
     # ============================================================================
@@ -2896,7 +2933,7 @@ class OneCoreMaintenanceRequest(
 
         self.message_post(
             body=f"Ringde hyresgästen på {self.phone_number}",
-            message_type="notification",
+            message_type="comment",
             subtype_xmlid="mail.mt_note",
         )
 

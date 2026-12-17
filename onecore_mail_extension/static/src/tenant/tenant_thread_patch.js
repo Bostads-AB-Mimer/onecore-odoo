@@ -9,7 +9,7 @@ import {
   ONECORE_LOG_FILTER_CATEGORIES,
 } from "./log_filters";
 
-// MIM-1956 — the händelselogg filter. `thread.onecoreLogCategory` is set by the
+// The händelselogg filter. `thread.onecoreLogCategory` is set by the
 // chatter (see tenant_chatter_patch.js) on ärenden only and is undefined
 // everywhere else, so every patch below delegates straight to super() when it
 // is unset. Discuss and all other chatters therefore take untouched code paths.
@@ -47,18 +47,19 @@ patch(Thread.prototype, {
     this.loadNewer = false;
   },
 
-  // A jump (inbox, ?highlight_message_id=) to a message the filtered log does
-  // not hold switches to Alla, where it can be shown.
-  async loadAround(messageId) {
-    if (
-      messageId !== undefined &&
-      this.onecoreLogCategory &&
-      this.status !== "loading" &&
-      !this.messages.some(({ id }) => id === messageId)
-    ) {
-      this.onecoreSetLogFilter(undefined);
+  // Whether the active filter keeps this message out of the log. A message
+  // whose category is not known yet (not loaded, e.g. a jump target from the
+  // URL) counts as hidden, so a jump to it switches to Alla.
+  onecoreHidesMessage(message) {
+    if (!this.onecoreLogCategory) {
+      return false;
     }
-    return super.loadAround(messageId);
+    const categories =
+      ONECORE_LOG_FILTER_CATEGORIES[this.onecoreLogCategory] ?? [];
+    return (
+      message?.onecore_log_category === undefined ||
+      !categories.includes(message.onecore_log_category)
+    );
   },
 });
 

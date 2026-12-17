@@ -1,4 +1,5 @@
 import logging
+from unittest.mock import patch
 
 from odoo import fields
 from odoo.fields import Domain
@@ -35,6 +36,7 @@ class TestOneCoreLogCategory(TransactionCase):
         cls.thread = cls.env["res.partner"].create({"name": "MIM-1956 Test"})
         cls.note_subtype = cls.env.ref("mail.mt_note")
         cls.comment_subtype = cls.env.ref("mail.mt_comment")
+        cls.activities_subtype = cls.env.ref("mail.mt_activities")
 
     def _message(self, message_type, subtype=None):
         """Create a chatter message with the given type, safely.
@@ -90,6 +92,66 @@ class TestOneCoreLogCategory(TransactionCase):
     def test_notification_is_event(self):
         message = self._message("notification", self.note_subtype)
         self.assertEqual(message.onecore_log_category, LOG_CATEGORY_EVENT)
+
+    def _categories_by_domain(self, message):
+        MailMessage = self.env["mail.message"]
+        return [
+            category
+            for category in (
+                LOG_CATEGORY_EVENT,
+                LOG_CATEGORY_INTERNAL_NOTE,
+                LOG_CATEGORY_COMMUNICATION,
+            )
+            if MailMessage.search_count(
+                MailMessage._onecore_log_category_domain(category)
+                & Domain([("id", "=", message.id)])
+            )
+        ]
+
+    def test_finished_activity_is_internal_note(self):
+        message = self._message("notification", self.activities_subtype)
+        self.assertEqual(message.onecore_log_category, LOG_CATEGORY_INTERNAL_NOTE)
+        self.assertEqual(
+            self._categories_by_domain(message), [LOG_CATEGORY_INTERNAL_NOTE]
+        )
+
+    def test_finished_activity_shows_under_notes_and_communication(self):
+        activity = self.thread.activity_schedule("mail.mail_activity_data_todo")
+        message_id = activity.action_feedback(feedback="Klart")
+        self.assertTrue(message_id)
+        fetched = self.env["mail.message"]._message_fetch(
+            domain=None,
+            thread=self.thread,
+            onecore_log_category=NOTES_AND_COMMUNICATION,
+        )["messages"]
+        self.assertIn(message_id, fetched.ids)
+
+    def test_system_notifications_stay_events(self):
+        """Status, field changes, Tid rapporterad, attach and cancellation
+        notes are notifications with mail.mt_note; some notifications have no
+        subtype at all."""
+        for subtype in (self.note_subtype, None):
+            with self.subTest(subtype=subtype and subtype.name):
+                message = self._message("notification", subtype)
+                self.assertEqual(message.onecore_log_category, LOG_CATEGORY_EVENT)
+                self.assertEqual(
+                    self._categories_by_domain(message), [LOG_CATEGORY_EVENT]
+                )
+
+    def test_finished_activity_is_event_without_its_subtype(self):
+        """A database without the mail.mt_activities xml-id has no note
+        notification subtypes, so a notification stays an event."""
+        MailMessage = self.env["mail.message"]
+        with patch.object(
+            type(MailMessage),
+            "_onecore_note_notification_subtype_ids",
+            lambda self: [],
+            create=True,
+        ):
+            message = self._message("notification", self.activities_subtype)
+            message.invalidate_recordset(["onecore_log_category"])
+            self.assertEqual(message.onecore_log_category, LOG_CATEGORY_EVENT)
+            self.assertEqual(self._categories_by_domain(message), [LOG_CATEGORY_EVENT])
 
     def test_log_note_is_internal_note(self):
         message = self._message("comment", self.note_subtype)
@@ -200,6 +262,10 @@ class TestOneCoreLogCategory(TransactionCase):
             # subtype_id.internal condition decides the outcome on its own, so
             # this is what pins the domain's NULL-safety.
             + self._message("comment")
+            # A finished activity, and a notification with no subtype: the
+            # subtype decides a notification's category.
+            + self._message("notification", self.activities_subtype)
+            + self._message("notification")
         )
         MailMessage = self.env["mail.message"]
         for category in (
@@ -230,6 +296,8 @@ class TestOneCoreLogCategory(TransactionCase):
         messages += self._message("comment", self.note_subtype)  # intern notering
         messages += self._message("from_tenant")  # no subtype
         messages += self._message("comment")  # comment, no subtype at all
+        messages += self._message("notification", self.activities_subtype)
+        messages += self._message("notification")  # notification, no subtype
 
         MailMessage = self.env["mail.message"]
         seen = []

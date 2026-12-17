@@ -132,6 +132,7 @@ Odoo 19 addons that Bostads AB Mimer uses for ärenden (maintenance requests). O
 
 - `message_post` with a note notifies every follower here. Notes nobody should be notified about (integration, cron, resubmits) use `_message_log`.
 - On `mail.message`, `res_id` means something only together with `model`, and `create` runs for every tracking message: gate extra work on `message_type`.
+- Log what a person did (a call, a note) as comment + mail.mt_note; notification is for system events, which the log's default view hides.
 - A new `message_type` follows the README's "Message categories" section (the tests fail until the type is classified), and goes into OneCore's `MESSAGE_DOMAIN` if tenants should see it. A type that starts with `tenant_` is sent to the tenant.
 - A tenant-facing feature is done when it shows on Mina sidor, not just in the chatter.
 

@@ -9,7 +9,7 @@ from ...onecore_api import core_api
 _logger = logging.getLogger(__name__)
 
 # ============================================================================
-# HÄNDELSELOGG CATEGORIES (MIM-1956)
+# HÄNDELSELOGG CATEGORIES
 # ============================================================================
 # Categories for the chatter log filter. Derived, never stored, so the rules
 # apply retroactively to every existing message and cannot go stale.
@@ -29,6 +29,11 @@ LOG_FILTER_CATEGORIES: dict[str, tuple[str, ...]] = {
         LOG_CATEGORY_COMMUNICATION,
     ),
 }
+
+# Subtypes of notifications that record something a person did, so they count
+# as internal notes instead of events. mail.mt_activities is the subtype Odoo
+# posts when an activity is marked as done.
+NOTE_NOTIFICATION_SUBTYPE_XMLIDS: tuple[str, ...] = ("mail.mt_activities",)
 
 # ============================================================================
 # SENDER SHOWN TO THE TENANT (MIM-2040)
@@ -615,7 +620,7 @@ class OneCoreMailMessage(models.Model):
         return messages
 
     # ========================================================================
-    # HÄNDELSELOGG CATEGORY (MIM-1956)
+    # HÄNDELSELOGG CATEGORY
     # ========================================================================
 
     onecore_log_category = fields.Selection(
@@ -630,7 +635,21 @@ class OneCoreMailMessage(models.Model):
     )
 
     @api.model
-    def _onecore_log_category_for(self, message_type, subtype_internal):
+    def _onecore_note_notification_subtype_ids(self):
+        """Ids of NOTE_NOTIFICATION_SUBTYPE_XMLIDS; a missing xml-id is dropped."""
+        ids = []
+        for xmlid in NOTE_NOTIFICATION_SUBTYPE_XMLIDS:
+            res_id = self.env["ir.model.data"]._xmlid_to_res_id(
+                xmlid, raise_if_not_found=False
+            )
+            if res_id:
+                ids.append(res_id)
+        return ids
+
+    @api.model
+    def _onecore_log_category_for(
+        self, message_type, subtype_id, subtype_internal, note_notification_subtype_ids
+    ):
         """The single rule table behind the händelselogg filter.
 
         First match wins. Both consumers — the computed field and
@@ -643,25 +662,38 @@ class OneCoreMailMessage(models.Model):
         fails the build until such a type is classified deliberately.
         """
         if message_type == "notification":
+            if subtype_id and subtype_id in note_notification_subtype_ids:
+                return LOG_CATEGORY_INTERNAL_NOTE
             return LOG_CATEGORY_EVENT
         if message_type == "comment" and subtype_internal:
             return LOG_CATEGORY_INTERNAL_NOTE
         return LOG_CATEGORY_COMMUNICATION
 
-    @api.depends("message_type", "subtype_id.internal")
+    @api.depends("message_type", "subtype_id", "subtype_id.internal")
     def _compute_onecore_log_category(self):
+        note_notification_subtype_ids = self._onecore_note_notification_subtype_ids()
         for message in self:
             message.onecore_log_category = self._onecore_log_category_for(
-                message.message_type, message.subtype_id.internal
+                message.message_type,
+                message.subtype_id.id,
+                message.subtype_id.internal,
+                note_notification_subtype_ids,
             )
 
     @api.model
     def _onecore_log_category_domain(self, category):
         """The search-domain twin of _onecore_log_category_for."""
-        event = Domain("message_type", "=", "notification")
-        internal_note = Domain("message_type", "=", "comment") & Domain(
-            "subtype_id.internal", "=", True
+        note_notification_subtype_ids = self._onecore_note_notification_subtype_ids()
+        notification = Domain("message_type", "=", "notification")
+        # 'not in' on the nullable subtype_id also matches a missing subtype
+        # (odoo/orm/fields.py, condition_to_sql).
+        event = notification & Domain(
+            "subtype_id", "not in", note_notification_subtype_ids
         )
+        internal_note = (
+            Domain("message_type", "=", "comment")
+            & Domain("subtype_id.internal", "=", True)
+        ) | (notification & Domain("subtype_id", "in", note_notification_subtype_ids))
         if category == LOG_CATEGORY_EVENT:
             return event
         if category == LOG_CATEGORY_INTERNAL_NOTE:
@@ -681,8 +713,7 @@ class OneCoreMailMessage(models.Model):
             # nullable, so can_be_null holds and NULL subtypes match.
             # Pinned by test_compute_and_domain_agree and
             # test_categories_partition_all_messages, which both include a
-            # subtype-less "comment" — the only case where the relational
-            # branch decides the outcome on its own.
+            # subtype-less "comment" and "notification".
             return ~event & ~internal_note
         # Programmer error in server code. Values coming from the browser go
         # through _onecore_sanitize_log_category first, so a bogus request
@@ -701,7 +732,7 @@ class OneCoreMailMessage(models.Model):
 
     @api.model
     def _onecore_sanitize_log_category(self, category):
-        """Reduces a client-supplied filter to a known value, or None.
+        """Reduces a client-supplied log filter to a known value, or None.
 
         onecore_log_category arrives from the browser as a top-level parameter
         to /onecore/mail/thread/messages, so a stale or hand-crafted value must
@@ -715,15 +746,13 @@ class OneCoreMailMessage(models.Model):
             return None
         # Type first: a list or dict is unhashable and would raise TypeError.
         if not isinstance(category, str) or category not in LOG_FILTER_CATEGORIES:
-            _logger.warning(
-                "Okänd loggkategori i händelseloggens filter, ignoreras: %r", category
-            )
+            _logger.warning("Okänt loggfilter, ignoreras: %r", category)
             return None
         return category
 
     @api.model
     def _message_fetch(self, domain, *, onecore_log_category=None, **kwargs):
-        """Adds the händelselogg category filter to the chatter fetch.
+        """Adds the log filter to the chatter fetch.
 
         Applied as a plain search domain with no sudo(), so mail.message ACLs
         and record rules still decide what an external contractor sees.
@@ -736,7 +765,7 @@ class OneCoreMailMessage(models.Model):
 
 
 # ============================================================================
-# HÄNDELSELOGG CATEGORY EXPECTATIONS (MIM-1956)
+# HÄNDELSELOGG CATEGORY EXPECTATIONS
 # ============================================================================
 # Every message_type the chatter can show, mapped to the category it MUST fall
 # into. `user_notification` is excluded because base _message_fetch filters it
@@ -753,11 +782,13 @@ class OneCoreMailMessage(models.Model):
 EXPECTED_CATEGORIES = {
     # Base Odoo types (addons/mail/models/mail_message.py:119)
     "email": LOG_CATEGORY_COMMUNICATION,
-    # `comment` is the one type whose category depends on the subtype: with an
-    # internal subtype (mail.mt_note = "Logga notering") it is an intern
-    # notering, with a public one (mail.mt_comment) it is kommunikation. The
-    # value below is its public reading; the internal one is covered by
-    # test_log_note_is_internal_note.
+    # `comment` and `notification` are the types whose category depends on the
+    # subtype. A comment with an internal subtype (mail.mt_note = "Logga
+    # notering") is an intern notering, with a public one (mail.mt_comment) it
+    # is kommunikation; the value below is its public reading, the internal one
+    # is covered by test_log_note_is_internal_note. A notification is an event,
+    # except with a subtype in NOTE_NOTIFICATION_SUBTYPE_XMLIDS (a finished
+    # activity), covered by test_finished_activity_is_internal_note.
     "comment": LOG_CATEGORY_COMMUNICATION,
     "email_outgoing": LOG_CATEGORY_COMMUNICATION,
     "notification": LOG_CATEGORY_EVENT,
