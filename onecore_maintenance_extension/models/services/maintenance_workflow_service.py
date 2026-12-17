@@ -23,6 +23,9 @@ class MaintenanceStageManager:
 
     ATERSAND_STAGE_XML_ID = "onecore_maintenance_extension.stage_atersand"
     CLOSED_STAGE_XML_ID = "maintenance.stage_6"
+    PERFORMED_STAGE_XML_ID = "maintenance.stage_5"
+    WAITING_STAGE_XML_ID = "maintenance.stage_0"
+    RESOURCE_ASSIGNED_STAGE_XML_ID = "maintenance.stage_1"
 
     def __init__(self, env):
         self.env = env
@@ -32,10 +35,14 @@ class MaintenanceStageManager:
         self._validate_priority_set(record, new_stage_id)
 
         # Handle resource assignment workflow
-        # Check both the current user_id and any user_id being set in the same write
-        has_user = record.user_id or (vals and vals.get("user_id"))
-        if not has_user:
-            self._validate_unassigned_resource(new_stage_id)
+        # Check the user_id being set in this write, else that every record has one
+        without_user = (
+            record.browse()
+            if vals and vals.get("user_id")
+            else record.filtered(lambda r: not r.user_id)
+        )
+        if without_user:
+            self._validate_unassigned_resource(new_stage_id, without_user)
 
         # Set/clear performed_date/closed_date based on stage transitions
         updates = {}
@@ -103,14 +110,20 @@ class MaintenanceStageManager:
 
         return {}
 
-    def _validate_unassigned_resource(self, new_stage_id):
-        """Validate stage change when no resource is assigned."""
+    @staticmethod
+    def _request_codes(records):
+        """The work-order codes of records, as "od-1, od-2"."""
+        return ", ".join(f"od-{record.id}" for record in records)
+
+    def _validate_unassigned_resource(self, new_stage_id, requests):
+        """Validate stage change of requests that have no resource assigned."""
         allowed_stages = self.env["maintenance.stage"].search(
             [("name", "in", ["Väntar på handläggning", "Avslutad", "Återsänd"])]
         )
         if new_stage_id not in allowed_stages.ids:
             raise exceptions.UserError(
-                "Ingen resurs är tilldelad. Vänligen välj en resurs."
+                _("Ingen resurs är tilldelad på %s. Vänligen välj en resurs.")
+                % self._request_codes(requests)
             )
 
     def _priority_missing(self, record, new_stage_id):
@@ -118,15 +131,21 @@ class MaintenanceStageManager:
         new_stage = self.env["maintenance.stage"].browse(new_stage_id)
         if new_stage.name in self.PRIORITY_EXEMPT_STAGES:
             return False
-        return not record.priority_expanded
+        return not record or not all(record.mapped("priority_expanded"))
 
     def _validate_priority_set(self, record, new_stage_id):
         """Validate priority_expanded is set before moving to a handling stage."""
         if self._priority_missing(record, new_stage_id):
             new_stage = self.env["maintenance.stage"].browse(new_stage_id)
+            missing = record.filtered(
+                lambda r: self._priority_missing(r, new_stage_id)
+            )
             raise exceptions.UserError(
-                _("Prioritet måste anges innan ärendet flyttas till '%s'.")
-                % new_stage.name
+                _("Prioritet måste anges på %(requests)s innan ärendet flyttas till '%(stage)s'.")
+                % {
+                    "requests": self._request_codes(missing or record),
+                    "stage": new_stage.name,
+                }
             )
 
     def handle_priority_removed(self, record):
@@ -162,19 +181,121 @@ class MaintenanceStageManager:
             self._atersand_stage = stage or self._get_stage_by_name("Återsänd")
         return self._atersand_stage
 
+    def _stage_by_xml_id(self, xml_id):
+        """The stage behind xml_id, or an empty recordset when it is missing.
+        Memoized per manager instance."""
+        if not hasattr(self, "_stages_by_xml_id"):
+            self._stages_by_xml_id = {}
+        if xml_id not in self._stages_by_xml_id:
+            self._stages_by_xml_id[xml_id] = (
+                self.env.ref(xml_id, raise_if_not_found=False)
+                or self.env["maintenance.stage"]
+            )
+        return self._stages_by_xml_id[xml_id]
+
     def get_closed_stage(self):
         """The "Avslutad" stage by xml-id, or an empty recordset when the
-        xml-id is missing. Memoized per manager instance."""
-        if not hasattr(self, "_closed_stage"):
-            self._closed_stage = self.env.ref(
-                self.CLOSED_STAGE_XML_ID, raise_if_not_found=False
-            ) or self.env["maintenance.stage"]
-        return self._closed_stage
+        xml-id is missing."""
+        return self._stage_by_xml_id(self.CLOSED_STAGE_XML_ID)
+
+    def get_performed_stage(self):
+        """The "Utförd" stage by xml-id, or an empty recordset when the
+        xml-id is missing."""
+        return self._stage_by_xml_id(self.PERFORMED_STAGE_XML_ID)
+
+    def validate_loan_product_returned(self, records, vals):
+        """Refuse a write that moves an ärende with a loan product still out
+        into Avslutad."""
+        message = self.loan_product_close_error(records, vals)
+        if message:
+            raise exceptions.UserError(message)
+
+    def loan_product_close_error(self, records, vals):
+        """The message ``validate_loan_product_returned`` would refuse the
+        write of ``vals`` on ``records`` with, or None when it is allowed."""
+        if self.env.su or "stage_id" not in vals:
+            return None
+        closed_stage = self.get_closed_stage()
+        if not closed_stage or vals["stage_id"] != closed_stage.id:
+            return None
+        refused = sorted(
+            record.id
+            for record in records
+            if record.stage_id != closed_stage
+            and (
+                vals["has_loan_product"]
+                if "has_loan_product" in vals
+                else record.has_loan_product
+            )
+        )
+        if not refused:
+            return None
+        codes = ", ".join(f"od-{record_id}" for record_id in refused)
+        if len(refused) == 1:
+            return _(
+                "%(codes)s har en låneprodukt som inte är återlämnad. Markera "
+                "låneprodukten som återlämnad i ärendet innan det avslutas.",
+                codes=codes,
+            )
+        return _(
+            "%(codes)s har låneprodukter som inte är återlämnade. Markera "
+            "låneprodukten som återlämnad i varje ärende innan de avslutas.",
+            codes=codes,
+        )
 
     def is_atersand_stage(self, stage_id):
         """Check whether stage_id is the "Återsänd" stage."""
         atersand = self._get_atersand_stage()
         return bool(atersand) and stage_id == atersand.id
+
+    def forward_returned(self, requests):
+        """Move on the requests in "Återsänd" among those a user has just moved
+        to another resource group: to "Resurs tilldelad" with a resource and
+        the priority that stage needs, otherwise to "Väntar på handläggning".
+        Makulerade requests and moves by the superuser or a contractor are
+        left alone. A returned request with a resource but no priority is
+        refused, like any other write that gives a waiting request a resource
+        without one."""
+        if (
+            self.env.is_superuser()
+            or ExternalContractorService(self.env).is_external_contractor()
+        ):
+            return
+        returned = requests.filtered(
+            lambda r: self.is_atersand_stage(r.stage_id.id)
+            and not r.archive
+            and r.maintenance_team_id
+        )
+        if not returned:
+            return
+
+        waiting = self._stage_by_xml_id(self.WAITING_STAGE_XML_ID)
+        assigned = self._stage_by_xml_id(self.RESOURCE_ASSIGNED_STAGE_XML_ID)
+        to_assigned = returned.filtered("user_id")
+        without_priority = (
+            to_assigned.filtered(lambda r: self._priority_missing(r, assigned.id))
+            if assigned
+            else to_assigned.browse()
+        )
+        if without_priority:
+            raise exceptions.UserError(
+                _("Sätt prioritet på %s innan det skickas vidare med en resurs.")
+                % self._request_codes(without_priority)
+            )
+        for xml_id, stage, records in (
+            (self.RESOURCE_ASSIGNED_STAGE_XML_ID, assigned, to_assigned),
+            (self.WAITING_STAGE_XML_ID, waiting, returned - to_assigned),
+        ):
+            if not records:
+                continue
+            if not stage:
+                _logger.warning(
+                    "Stage %s is missing; returned requests %s stay in Återsänd",
+                    xml_id,
+                    records.ids,
+                )
+                continue
+            records.write({"stage_id": stage.id})
 
     def kundcenter_team(self):
         """The Kundcenter team, or an empty recordset when missing or archived.
@@ -514,6 +635,11 @@ class FieldChangeTracker:
         # tracking message instead (maintenance.request._message_track), so a
         # stage change gives one message showing "Status: gammal → ny"
         "stage_id",
+        # Stage ids the browser's loan product question compares with
+        "performed_stage_id",
+        "closed_stage_id",
+        # Cleared when an ärende leaves Återsänd; the status line shows the move
+        "returned_date",
         # Location address/estate: stored computes and their form-side
         # related copies, never a user change of their own
         "address",

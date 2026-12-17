@@ -7,6 +7,7 @@ import { patch } from "@web/core/utils/patch";
 import { rpc } from "@web/core/network/rpc";
 import { _t } from "@web/core/l10n/translation";
 import { ONECORE_DEFAULT_LOG_FILTER } from "./log_filters";
+import { confirmLoanProductReturnedAtClose } from "@onecore_web_extension/js/loan_product_dialog";
 
 patch(Chatter, {
   components: { ...Chatter.components, Message },
@@ -447,10 +448,23 @@ patch(Chatter.prototype, {
 
   onClickAcceptCloseRequest() {
     return this._runCloseRequestAction(async (record) => {
+      // A loan product out must be returned before the ärende is closed.
+      const kwargs = {};
+      if (record.data.has_loan_product) {
+        const confirmed = await confirmLoanProductReturnedAtClose(
+          this.dialogService,
+          record.data.loan_product_details || "",
+        );
+        if (!confirmed) {
+          return;
+        }
+        kwargs.loan_product_returned = true;
+      }
       await this.env.services.orm.call(
         "maintenance.request",
         "action_accept_close_request",
         [[record.resId]],
+        kwargs,
       );
       await this._refreshAfterCloseRequest();
     });

@@ -90,3 +90,4 @@ from .models import test_search_failure
 from .models import test_primary_maintenance_team
 from . import test_call_note
 from . import test_signal_message
+from .models import test_loan_product

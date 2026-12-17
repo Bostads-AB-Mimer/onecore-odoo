@@ -7,13 +7,14 @@ stamped "Beställande avdelning"), the user_id clearing without a stage bounce,
 and the external contractor return flow.
 """
 from odoo.tests.common import TransactionCase
-from odoo.tests import tagged
+from odoo.tests import Form, tagged
 from odoo.exceptions import AccessError, UserError
 
 from ...utils.test_utils import (
     create_external_contractor_user,
     create_internal_user,
     create_maintenance_request,
+    create_maintenance_team,
 )
 
 
@@ -260,6 +261,9 @@ class TestMaintenanceReturnStage(StageTestMixin, TransactionCase):
             {"stage_id": self.stage_atersand.id}
         )
         self.assertEqual(request.stage_id, self.stage_atersand)
+        # The request was in another group than the user's: the return ends in
+        # the orderer's group and stays returned.
+        self.assertEqual(request.maintenance_team_id, self.orderer_team)
 
     def test_contractor_still_blocked_from_utford_and_to_avslutad(self):
         """Existing contractor stage restrictions are unaffected"""
@@ -579,3 +583,267 @@ class TestMaintenanceReturnStage(StageTestMixin, TransactionCase):
 
         request.with_user(self.internal_user).write({"stage_id": hand_made.id})
         self.assertEqual(request.maintenance_team_id, self.contractor_team)
+
+
+@tagged("onecore")
+class TestForwardReturnedRequest(StageTestMixin, TransactionCase):
+    """A returned request that a user moves to another resource group leaves
+    "Återsänd"."""
+
+    def setUp(self):
+        super().setUp()
+        self._setup_common_stages()
+        self.stage_tilldelad = self.env.ref("maintenance.stage_1")
+
+        self.internal_user = create_internal_user(self.env)
+        self.resource = create_internal_user(self.env)
+        self.external_user = create_external_contractor_user(self.env)
+
+        self.contractor_team = create_maintenance_team(
+            self.env, member_ids=[(4, self.external_user.id)]
+        )
+        self.orderer_team = create_maintenance_team(
+            self.env, member_ids=[(4, self.internal_user.id)]
+        )
+        self.new_team = create_maintenance_team(
+            self.env, member_ids=[(4, self.resource.id)]
+        )
+
+    def _started_request(self):
+        """Request on the contractor's team, ordered by internal_user."""
+        return create_maintenance_request(
+            self.env,
+            maintenance_team_id=self.contractor_team.id,
+            owner_user_id=self.internal_user.id,
+            stage_id=self.stage_paborjad.id,
+            user_id=self.external_user.id,
+        )
+
+    def _returned_request(self):
+        """Request the contractor has returned to the orderer's team."""
+        request = self._started_request()
+        request.with_user(self.external_user).write(
+            {"stage_id": self.stage_atersand.id}
+        )
+        return request
+
+    def _status_messages(self, request):
+        # Tracking messages are posted in a precommit hook
+        self.env.flush_all()
+        self.env.cr.flush()
+        request.invalidate_recordset(["message_ids"])
+        status_subtype = self.env.ref("maintenance.mt_req_status")
+        return request.message_ids.filtered(lambda m: m.subtype_id == status_subtype)
+
+    def test_changing_group_in_the_form_moves_the_request_to_waiting(self):
+        request = self._returned_request()
+        before = self._status_messages(request)
+
+        with Form(request.with_user(self.internal_user)) as form:
+            form.maintenance_team_id = self.new_team
+
+        self.assertEqual(request.stage_id, self.stage_vantar)
+        self.assertEqual(request.maintenance_team_id, self.new_team)
+        self.assertFalse(request.returned_date)
+        new_messages = self._status_messages(request) - before
+        self.assertEqual(len(new_messages), 1)
+        body = str(new_messages.body)
+        self.assertIn("Återsänd", body)
+        self.assertIn("→", body)
+        self.assertIn("Väntar på handläggning", body)
+
+    def test_multi_edit_moves_only_the_returned_requests_on(self):
+        first = self._returned_request()
+        second = self._returned_request()
+        started = self._started_request()
+        cancelled = self._returned_request()
+        cancelled.sudo().write({"archive": True})
+        requests = first | second | started | cancelled
+
+        requests.with_user(self.internal_user).write(
+            {"maintenance_team_id": self.new_team.id}
+        )
+
+        self.assertEqual(requests.maintenance_team_id, self.new_team)
+        for case, request, stage in (
+            ("first returned", first, self.stage_vantar),
+            ("second returned", second, self.stage_vantar),
+            ("started", started, self.stage_paborjad),
+            ("cancelled", cancelled, self.stage_atersand),
+        ):
+            with self.subTest(case=case):
+                self.assertEqual(request.stage_id, stage)
+
+    def test_group_change_picks_the_stage_from_resource_and_priority(self):
+        nobody = self.env["res.users"]
+        for case, priority, extra_vals, stage, user in (
+            (
+                "unchanged status resent",
+                "7",
+                {"stage_id": self.stage_atersand.id},
+                self.stage_vantar,
+                nobody,
+            ),
+            (
+                "resource and priority",
+                "7",
+                {"user_id": self.resource.id},
+                self.stage_tilldelad,
+                self.resource,
+            ),
+        ):
+            with self.subTest(case=case):
+                request = self._returned_request()
+                request.sudo().write({"priority_expanded": priority})
+
+                request.with_user(self.internal_user).write(
+                    {"maintenance_team_id": self.new_team.id, **extra_vals}
+                )
+
+                self.assertEqual(request.stage_id, stage)
+                self.assertEqual(request.user_id, user)
+                self.assertFalse(request.returned_date)
+
+    def test_writes_that_leave_the_status_alone(self):
+        # A contractor moving a request has to be a member on both sides.
+        self.orderer_team.member_ids = [(4, self.external_user.id)]
+        self.new_team.member_ids = [(4, self.external_user.id)]
+        for case, create_request, user, vals, stage in (
+            (
+                "group change on a started request",
+                self._started_request,
+                self.internal_user,
+                {"maintenance_team_id": self.new_team.id},
+                self.stage_paborjad,
+            ),
+            (
+                "same group written again",
+                self._returned_request,
+                self.internal_user,
+                {"maintenance_team_id": self.orderer_team.id},
+                self.stage_atersand,
+            ),
+            (
+                "contractor changes the group",
+                self._returned_request,
+                self.external_user,
+                {"maintenance_team_id": self.new_team.id},
+                self.stage_atersand,
+            ),
+            (
+                "status chosen in the same write",
+                self._returned_request,
+                self.internal_user,
+                {
+                    "maintenance_team_id": self.new_team.id,
+                    "user_id": self.resource.id,
+                    "stage_id": self.stage_paborjad.id,
+                },
+                self.stage_paborjad,
+            ),
+        ):
+            with self.subTest(case=case):
+                request = create_request()
+
+                request.with_user(user).write(vals)
+
+                self.assertEqual(request.stage_id, stage)
+                self.assertEqual(
+                    request.maintenance_team_id.id, vals["maintenance_team_id"]
+                )
+
+        with self.subTest(case="the system moves the group"):
+            request = self._returned_request()
+
+            request.with_user(self.internal_user).sudo().write(
+                {"maintenance_team_id": self.new_team.id}
+            )
+
+            self.assertEqual(request.stage_id, self.stage_atersand)
+            self.assertEqual(request.maintenance_team_id, self.new_team)
+
+    def test_multi_edit_with_resource_moves_every_returned_request_on(self):
+        requests = self._returned_request() | self._returned_request()
+        requests.sudo().write({"priority_expanded": "7"})
+
+        requests.with_user(self.internal_user).write(
+            {"maintenance_team_id": self.new_team.id, "user_id": self.resource.id}
+        )
+
+        self.assertEqual(requests.mapped("stage_id"), self.stage_tilldelad)
+        self.assertEqual(requests.user_id, self.resource)
+
+    def test_multi_edit_cannot_start_a_request_without_a_resource(self):
+        with_resource = self._started_request()
+        without_resource = create_maintenance_request(
+            self.env, maintenance_team_id=self.contractor_team.id
+        )
+        requests = with_resource | without_resource
+        requests.sudo().write({"priority_expanded": "7"})
+
+        with self.assertRaisesRegex(
+            UserError,
+            rf"Ingen resurs är tilldelad på od-{without_resource.id}\.",
+        ) as caught:
+            requests.with_user(self.internal_user).write(
+                {"stage_id": self.stage_tilldelad.id}
+            )
+        self.assertNotIn(f"od-{with_resource.id}", str(caught.exception))
+
+    def test_multi_edit_names_the_requests_without_a_priority(self):
+        with_priority = self._started_request()
+        without_priority = self._started_request()
+        with_priority.sudo().write({"priority_expanded": "7"})
+        without_priority.sudo().write({"priority_expanded": False})
+        requests = with_priority | without_priority
+
+        with self.assertRaisesRegex(
+            UserError,
+            rf"Prioritet måste anges på od-{without_priority.id} innan",
+        ) as caught:
+            requests.with_user(self.internal_user).write(
+                {"stage_id": self.stage_tilldelad.id}
+            )
+        self.assertNotIn(f"od-{with_priority.id}", str(caught.exception))
+
+    def test_group_change_with_a_resource_but_no_priority_is_refused(self):
+        request = self._returned_request()
+        request.sudo().write({"priority_expanded": False})
+
+        with self.assertRaisesRegex(
+            UserError,
+            rf"^Sätt prioritet på od-{request.id} innan det skickas vidare "
+            r"med en resurs\.$",
+        ):
+            with self.env.cr.savepoint():
+                request.with_user(self.internal_user).write(
+                    {
+                        "maintenance_team_id": self.new_team.id,
+                        "user_id": self.resource.id,
+                    }
+                )
+
+        request.invalidate_recordset()
+        self.assertEqual(request.stage_id, self.stage_atersand)
+        self.assertEqual(request.maintenance_team_id, self.orderer_team)
+        self.assertFalse(request.user_id)
+
+    def test_forwarding_does_not_post_a_returned_date_note(self):
+        # create_maintenance_request() leaves creating_records on the context,
+        # which makes write() skip the field-change notes
+        request = self._returned_request().with_context(creating_records=False)
+        before = set(request.message_ids.ids)
+
+        request.with_user(self.internal_user).write(
+            {"maintenance_team_id": self.new_team.id}
+        )
+
+        request.invalidate_recordset(["message_ids"])
+        new_bodies = " ".join(
+            str(body)
+            for body in request.message_ids.filtered(
+                lambda m: m.id not in before
+            ).mapped("body")
+        )
+        self.assertIn("Team:", new_bodies)
+        self.assertNotIn("Återsänt datum", new_bodies)
