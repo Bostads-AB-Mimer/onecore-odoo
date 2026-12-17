@@ -3,7 +3,13 @@ from odoo.tools import email_normalize
 
 from odoo.addons.mail.tests.common import MailCase
 
-from .test_mail_gateway import SENDER, process_mail
+from .test_access import EMPLOYEE, TEAM_HANDLER, create_user
+from .test_mail_gateway import (
+    EMAIL_TEMPLATE,
+    SENDER,
+    process_mail,
+    reply_headers,
+)
 
 TEAM_ADDRESS = "it-helpdesk@test.mimer.nu"
 PROPERTY_IT_ADDRESS = "FastighetsIT-helpdesk@test.mimer.nu"
@@ -150,3 +156,159 @@ class TestItMailAddresses(MailCase):
         # them. That is safe only while creating a ticket sends nothing back.
         self.assertEqual(self._mails, [])
         self.assertFalse(self._new_mails)
+
+    # Nobody is assigned from a mail -----------------------------------------
+
+    IT_ADDRESSES = (TEAM_ADDRESS, PROPERTY_IT_ADDRESS, NAVET_ADDRESS)
+
+    def _fetch(self, env, to, msg_id, sender=SENDER, model=None, extra=""):
+        """Hand one mail to the gateway as ``env``'s user and return the
+        ticket, read again from the database."""
+        message = EMAIL_TEMPLATE.format(
+            sender=sender,
+            to=to,
+            msg_id=msg_id,
+            extra_headers=extra,
+            subject="Skrivaren på plan 3",
+            body="Skrivaren fungerar inte.",
+        )
+        ticket_id = env["mail.thread"].message_process(model, message)
+        ticket = self.Ticket.browse(ticket_id)
+        ticket.invalidate_recordset()
+        return ticket
+
+    def _it_handler(self):
+        handler = create_user(
+            self.env, "IT-handläggare", "it.handlaggare@test.mimer.nu", TEAM_HANDLER
+        )
+        self.team.user_ids = [(4, handler.id)]
+        return handler
+
+    def _assert_mail_to_it_addresses_is_unassigned(self, env, prefix, sender=SENDER):
+        for number, address in enumerate(self.IT_ADDRESSES):
+            with self.subTest(address=address):
+                ticket = self._fetch(
+                    env, address, f"<{prefix}-{number}@test.mimer.nu>", sender
+                )
+
+                self.assertEqual(ticket.team_id, self.team)
+                self.assertFalse(ticket.user_id)
+
+    def test_mail_fetched_by_the_cron_is_unassigned(self):
+        env = self.env(context=dict(self.env.context, fetchmail_cron_running=True))
+
+        self._assert_mail_to_it_addresses_is_unassigned(env, "cron")
+
+    def test_mail_fetched_with_fetch_now_is_unassigned(self):
+        handler = self._it_handler()
+        env = self.env(
+            user=handler,
+            su=True,
+            context=dict(self.env.context, fetchmail_cron_running=True),
+        )
+
+        self._assert_mail_to_it_addresses_is_unassigned(env, "fetch-now")
+
+    def test_mail_through_the_mail_script_is_unassigned(self):
+        # the mailgate script logs in and calls message_process, without sudo
+        env = self.env(user=self.env.ref("base.user_admin"))
+
+        self._assert_mail_to_it_addresses_is_unassigned(env, "script")
+
+    def test_mail_script_mail_by_an_employee_outside_it_is_unassigned(self):
+        employee = create_user(
+            self.env, "Eva Employee", "eva.employee@test.mimer.nu", EMPLOYEE
+        )
+        # as in production, where each address has received mail before
+        aliases = self.team.alias_id
+        for xmlid in ("mail_alias_property_it", "mail_alias_navet"):
+            aliases |= self.env.ref(f"onecore_helpdesk.{xmlid}")
+        aliases.alias_status = "valid"
+
+        self._assert_mail_to_it_addresses_is_unassigned(
+            self.env(user=employee), "employee"
+        )
+
+    def test_mail_from_an_it_team_member_is_unassigned(self):
+        handler = self._it_handler()
+        env = self.env(context=dict(self.env.context, fetchmail_cron_running=True))
+
+        ticket = self._fetch(
+            env,
+            TEAM_ADDRESS,
+            "<from-handler@test.mimer.nu>",
+            sender=handler.email_formatted,
+        )
+
+        self.assertEqual(ticket.team_id, self.team)
+        self.assertFalse(ticket.user_id)
+
+    def test_alias_defaults_can_still_assign_a_handler(self):
+        handler = self._it_handler()
+        alias_domain = self.team.alias_id.alias_domain_id
+        self.env["mail.alias"].create(
+            {
+                "alias_name": "it-assigned",
+                "alias_domain_id": alias_domain.id,
+                "alias_model_id": self.env["ir.model"]._get_id("helpdesk.ticket"),
+                "alias_contact": "everyone",
+                "alias_defaults": repr(
+                    {"team_id": self.team.id, "user_id": handler.id}
+                ),
+            }
+        )
+        env = self.env(context=dict(self.env.context, fetchmail_cron_running=True))
+
+        ticket = self._fetch(env, "it-assigned@test.mimer.nu", "<defaults@test.mimer.nu>")
+
+        self.assertEqual(ticket.user_id, handler)
+
+    def test_fetched_mail_to_no_it_address_is_unassigned_and_has_no_team(self):
+        handler = self._it_handler()
+        env = self.env(
+            user=handler,
+            su=True,
+            context=dict(self.env.context, fetchmail_cron_running=True),
+        )
+
+        ticket = self._fetch(
+            env, "someone@test.mimer.nu", "<no-it@test.mimer.nu>", model="helpdesk.ticket"
+        )
+
+        self.assertFalse(ticket.user_id)
+        self.assertFalse(ticket.team_id)
+
+    def test_a_reply_by_mail_keeps_the_assigned_handler(self):
+        handler = self._it_handler()
+        env = self.env(context=dict(self.env.context, fetchmail_cron_running=True))
+        first_id = "<assigned-first@test.mimer.nu>"
+        ticket = self._fetch(env, TEAM_ADDRESS, first_id)
+        ticket.user_id = handler
+
+        self._fetch(
+            env,
+            TEAM_ADDRESS,
+            "<assigned-reply@test.mimer.nu>",
+            extra=reply_headers(first_id),
+        )
+
+        ticket.invalidate_recordset()
+        self.assertEqual(ticket.user_id, handler)
+
+    def test_a_handler_who_creates_a_ticket_in_the_backend_is_assigned(self):
+        handler = self._it_handler()
+
+        # create() without a user_id reaches the same default_get the form
+        # loads its defaults from; Form cannot render the properties view in
+        # tests
+        ticket = self.Ticket.with_user(handler).create(
+            {
+                "name": "Ny dator",
+                "description": "<p>Behöver en ny dator.</p>",
+                "team_id": self.team.id,
+                "category_id": self.env.ref("onecore_helpdesk.category_it_other").id,
+            }
+        )
+        ticket.invalidate_recordset()
+
+        self.assertEqual(ticket.user_id, handler)

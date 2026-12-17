@@ -329,3 +329,16 @@ class TestPortalTicketForms(HttpCaseWithUserPortal):
         response = self.url_open(f"/my/ticket/{ticket.id}")
         self.assertEqual(response.status_code, 200)
         self.assertNotIn("Svar från formuläret", response.text)
+
+    def test_portal_ticket_is_unassigned(self):
+        self._post(
+            category=self.category_fault.id,
+            form=self.form_fault.id,
+            question_program="teams",
+            **self.ADDON,
+        )
+        ticket = self._submitted_ticket()
+        ticket.invalidate_recordset()
+
+        self.assertEqual(ticket.team_id, self.team)
+        self.assertFalse(ticket.user_id)

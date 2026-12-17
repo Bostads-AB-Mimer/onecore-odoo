@@ -430,7 +430,10 @@ class HelpdeskTicket(models.Model):
         call is refused before (MailThread._message_route_process).
 
         An unknown sender gets a contact, the ticket's requester and the
-        message's author, so IT's answers have someone to go to."""
+        message's author, so IT's answers have someone to go to.
+
+        A ticket from mail starts unassigned unless the address's default
+        values name a user."""
         if not msg.get("author_id") and msg.get("email_from"):
             sender = self._partner_find_from_emails_single(
                 [msg["email_from"]], no_create=False
@@ -442,6 +445,7 @@ class HelpdeskTicket(models.Model):
             custom_values or {},
             opened_by_automated_mail=self.env.context.get("automated_mail", False),
         )
+        custom_values.setdefault("user_id", False)
         with form_rules_skipped():
             return super().message_new(msg, custom_values=custom_values)
 
