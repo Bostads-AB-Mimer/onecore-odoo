@@ -298,8 +298,9 @@ class TestItMailAddresses(MailCase):
     def test_a_handler_who_creates_a_ticket_in_the_backend_is_assigned(self):
         handler = self._it_handler()
 
-        # created without a user_id, as the form sends it; Form cannot render
-        # the properties view in tests
+        # create() without a user_id reaches the same default_get the form
+        # loads its defaults from; Form cannot render the properties view in
+        # tests
         ticket = self.Ticket.with_user(handler).create(
             {
                 "name": "Ny dator",
