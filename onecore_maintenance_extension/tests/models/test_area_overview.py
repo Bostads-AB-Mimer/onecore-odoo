@@ -435,6 +435,50 @@ class TestAreaOverviewSearch(AreaOverviewFixture, TransactionCase):
 
         self.assertEqual(self._ordered_elsewhere(operator="!="), own | not_ordered)
 
+    def test_order_without_beställare_is_found_for_its_creator(self):
+        ordered = self._request(self.steward, "stage_3", resource=self.other)
+        ordered.sudo().owner_user_id = False
+
+        self.assertEqual(
+            self._search([("steward_ordered_area_id", "=", self.area.id)]), ordered
+        )
+        self.assertEqual(self._ordered_elsewhere(), ordered)
+
+    def test_stamped_request_handed_to_the_steward_by_hand_is_not_found(self):
+        for department in ("Förmedlat av Kundcenter", "Mina sidor"):
+            with self.subTest(department=department):
+                request = self._request(self.other, "stage_3", resource=self.other)
+                request.sudo().write(
+                    {"owner_user_id": self.steward.id, "ordering_department": department}
+                )
+                self.assertFalse(
+                    self._search([("steward_ordered_area_id", "=", self.area.id)])
+                )
+                self.assertFalse(self._ordered_elsewhere())
+                request.sudo().archive = True
+
+    def test_order_the_backfill_gave_up_on_is_not_found(self):
+        ordered = self._request(self.steward, "stage_3", resource=self.other)
+        ordered.sudo().write(
+            {"ordering_department": False, "ordering_backfilled_at": "2026-01-01 00:00:00"}
+        )
+
+        self.assertFalse(self._search([("steward_ordered_area_id", "=", self.area.id)]))
+        self.assertFalse(self._ordered_elsewhere())
+
+    def test_order_taken_over_by_someone_else_is_not_found_for_its_creator(self):
+        ordered = self._request(self.steward, "stage_3", resource=self.other)
+        ordered.sudo().owner_user_id = self.other
+
+        self.assertFalse(self._search([("steward_ordered_area_id", "=", self.area.id)]))
+        self.assertFalse(self._ordered_elsewhere())
+
+    def test_creator_as_resource_without_beställare_is_not_elsewhere(self):
+        own = self._request(self.steward, "stage_3", resource=self.steward)
+        own.sudo().owner_user_id = False
+
+        self.assertFalse(self._ordered_elsewhere())
+
     # ------------------------------------------------------------------
     # in_district_of_team_id
     # ------------------------------------------------------------------
@@ -1304,6 +1348,70 @@ class TestAreaOverviewLists(AreaOverviewFixture, TransactionCase):
             self._expected(active=1, new_info=1),
         )
         self._assert_every_number_matches_its_list(overview)
+
+    # ------------------------------------------------------------------
+    # Beställningar follow the orderer rule of Bevakning
+    # ------------------------------------------------------------------
+    def _assert_area_box(self, expected):
+        overview = self._overview(self.district_user)
+        self.assertEqual(self._area_entry(overview, self.area)["counts"], expected)
+        self._assert_every_number_matches_its_list(overview)
+
+    def test_order_without_beställare_counts_and_is_listed_for_its_creator(self):
+        ordered = self._request(self.steward, "stage_3", resource=self.other)
+        ordered.sudo().owner_user_id = False
+        self.env.invalidate_all()
+
+        action = self.env.ref(
+            "onecore_maintenance_extension.action_steward_ordered_active"
+        )
+        self.assertEqual(self._list(action.domain, self.area.id) & self.requests, ordered)
+        self._assert_area_box(self._expected(ordered_active=1))
+
+    def test_performed_order_without_beställare_counts_as_performed(self):
+        ordered = self._request(self.steward, "stage_5", resource=self.other)
+        ordered.sudo().owner_user_id = False
+
+        self._assert_area_box(self._expected(performed=1))
+
+    def test_returned_order_without_beställare_is_active(self):
+        returned = self._request(
+            self.steward, "onecore_maintenance_extension.stage_atersand"
+        )
+        returned.sudo().owner_user_id = False
+
+        self._assert_area_box(self._expected(active=1))
+
+    def test_orders_handed_to_the_steward_by_hand_on_stamped_requests_are_not_counted(self):
+        for department in ("Förmedlat av Kundcenter", "Mina sidor"):
+            for stage in ("stage_3", "onecore_maintenance_extension.stage_atersand"):
+                with self.subTest(department=department, stage=stage):
+                    request = self._request(self.other, stage, resource=self.other)
+                    request.sudo().write(
+                        {
+                            "owner_user_id": self.steward.id,
+                            "ordering_department": department,
+                        }
+                    )
+                    self._assert_area_box(self._expected())
+                    request.sudo().archive = True
+
+    def test_order_the_backfill_gave_up_on_is_not_counted(self):
+        ordered = self._request(self.steward, "stage_3", resource=self.other)
+        ordered.sudo().write(
+            {"ordering_department": False, "ordering_backfilled_at": "2026-01-01 00:00:00"}
+        )
+
+        self._assert_area_box(self._expected())
+
+    def test_overdue_order_with_the_steward_as_resource_and_creator_counts_once(self):
+        own = self._request(
+            self.steward, "stage_3", resource=self.steward,
+            due=self.yesterday, new_info=True,
+        )
+        own.sudo().owner_user_id = False
+
+        self._assert_area_box(self._expected(active=1, new_info=1, overdue=1))
 
     def test_portal_user_cannot_open_the_lists(self):
         portal = create_test_user(

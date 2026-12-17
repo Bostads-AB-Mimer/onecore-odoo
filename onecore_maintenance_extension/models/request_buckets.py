@@ -38,8 +38,10 @@ ORDERED_BUCKETS = {
 # they are Resurs on in any active stage (is_active_status, Väntar på
 # handläggning and Återsänd included), "returned" what they ordered that came
 # back; its Aktiva number is assigned on their Resurs side plus returned on
-# their orderer side, each request counted once. Beställningar: what they
-# ordered that sits with someone else (empty Resurs or not theirs, and not
+# their orderer side, each request counted once. "Ordered" follows Bevakning's
+# rule (OrderingDepartmentService.ordered_by_domain): the orderer is the
+# Beställare, else the creator, and only real orderers count. Beställningar:
+# what they ordered that sits with someone else (empty Resurs or not theirs, and not
 # Återsänd), in the stages of ORDERED_BUCKETS; "performed" is its Utförda,
 # everything they ordered that is Utförd.
 STEWARD_BUCKETS = {
