@@ -50,7 +50,7 @@ Odoo 19 addons that Bostads AB Mimer uses for ärenden (maintenance requests). O
 | `maintenance.stage_3` | Påbörjad | False | |
 | `maintenance.stage_4` | Väntar på beställda varor | False | |
 | `maintenance.stage_5` | Utförd | **False** | Performed, not closed. Can be skipped. |
-| `maintenance.stage_6` | Avslutad | True | The only done stage. OneCore closes ärenden here. |
+| `maintenance.stage_6` | Avslutad | True | The only done stage. OneCore closes ärenden here. Refused while `has_loan_product` is set (`MaintenanceStageManager.validate_loan_product_returned`), OneCore's close included; superuser writes and `create()` are not stopped. |
 | `onecore_maintenance_extension.stage_atersand` | Återsänd | False | Clears `user_id` and hands the ärende back to the orderer's team. A returning contractor outside that team loses access at commit and is sent back to the previous screen. |
 
 - Identify stages by xml-id, never by name: names differ between languages and databases. Resolve a stage the same way in every path of a feature, through one helper. A missing xml-id makes computes treat the stage as absent and actions refuse with a `UserError`. The existing name lookups are legacy: move their owner to xml-ids rather than copying them.

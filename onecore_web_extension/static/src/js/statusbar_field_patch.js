@@ -75,7 +75,9 @@ patch(StatusBarField.prototype, {
     const isMaintenanceRequest =
       record.model.config.resModel === "maintenance.request";
     const goingToUtford =
-      isMaintenanceRequest && item.label === "Utförd" && !item.isSelected;
+      isMaintenanceRequest &&
+      !item.isSelected &&
+      item.value === record.data.performed_stage_id?.id;
     const goingToAtersand =
       isMaintenanceRequest && item.label === "Återsänd" && !item.isSelected;
 

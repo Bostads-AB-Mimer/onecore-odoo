@@ -211,14 +211,13 @@ class MaintenanceStageManager:
         codes = ", ".join(f"od-{record_id}" for record_id in refused)
         if len(refused) == 1:
             return _(
-                "%(codes)s har en låneprodukt som inte är återlämnad. Öppna "
-                "ärendet och flytta det till Avslutad där, så frågar Odoo om "
-                "låneprodukten.",
+                "%(codes)s har en låneprodukt som inte är återlämnad. Markera "
+                "låneprodukten som återlämnad i ärendet innan det avslutas.",
                 codes=codes,
             )
         return _(
-            "%(codes)s har låneprodukter som inte är återlämnade. Avsluta dem "
-            "ett och ett i ärendet.",
+            "%(codes)s har låneprodukter som inte är återlämnade. Markera "
+            "låneprodukten som återlämnad i varje ärende innan de avslutas.",
             codes=codes,
         )
 

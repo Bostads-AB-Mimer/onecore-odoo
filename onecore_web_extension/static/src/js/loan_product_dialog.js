@@ -76,13 +76,18 @@ export function askLoanProductAtPerformed(
  */
 export function confirmLoanProductReturnedAtClose(dialogService, details) {
   return new Promise((resolve) => {
-    const bodyMessage = details
-      ? `Det finns en låneprodukt (${details}) i ärendet. Har kunden lämnat tillbaka låneprodukten?`
-      : "Det finns en låneprodukt i ärendet. Har kunden lämnat tillbaka låneprodukten?";
+    const body = details
+      ? _t(
+          "Det finns en låneprodukt (%s) i ärendet. Har kunden lämnat tillbaka låneprodukten?",
+          details
+        )
+      : _t(
+          "Det finns en låneprodukt i ärendet. Har kunden lämnat tillbaka låneprodukten?"
+        );
 
     dialogService.add(ConfirmationDialog, {
       title: _t("Låneprodukt ej återlämnad"),
-      body: _t(bodyMessage),
+      body,
       confirm: () => resolve(true),
       cancel: () => resolve(false),
       confirmLabel: _t("Återlämna och avsluta"),
@@ -95,8 +100,9 @@ export function confirmLoanProductReturnedAtClose(dialogService, details) {
  * Which loan product question a move of `record` to `targetStageId` asks:
  * "performed" for Utförd, "closed" for Avslutad, or null. Only a record with
  * a loan product out that really changes stage gets one. The stage it moves
- * from is the saved one: a kanban drag has already put the target stage in
- * record.data when the save hook runs.
+ * from is the saved one: in Odoo 19 a kanban drag has already put the target
+ * stage in record.data when the save hook runs, while the private
+ * record._values still holds the saved stage.
  *
  * @param {Object} record - a maintenance.request record
  * @param {number} targetStageId

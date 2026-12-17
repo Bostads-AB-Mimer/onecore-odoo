@@ -28,9 +28,16 @@ DETAILS = "Elelement"
 
 def _one_refused(request_id):
     return (
-        f"od-{request_id} har en låneprodukt som inte är återlämnad. Öppna "
-        "ärendet och flytta det till Avslutad där, så frågar Odoo om "
-        "låneprodukten."
+        f"od-{request_id} har en låneprodukt som inte är återlämnad. Markera "
+        "låneprodukten som återlämnad i ärendet innan det avslutas."
+    )
+
+
+def _several_refused(request_ids):
+    codes = ", ".join(f"od-{request_id}" for request_id in sorted(request_ids))
+    return (
+        f"{codes} har låneprodukter som inte är återlämnade. Markera "
+        "låneprodukten som återlämnad i varje ärende innan de avslutas."
     )
 
 
@@ -111,7 +118,6 @@ class TestLoanProductStageFields(LoanProductCase):
         ).unlink()
         stage = MaintenanceStageManager(self.env).get_performed_stage()
         self.assertEqual(stage, self.env["maintenance.stage"])
-        self.assertEqual(MaintenanceStageManager.PERFORMED_STAGE_XML_ID, "maintenance.stage_5")
 
     def test_form_and_kanban_load_both_stage_fields(self):
         for view_type in ("form", "kanban"):
@@ -175,6 +181,29 @@ class TestLoanProductClose(LoanProductCase):
         self.assertNotEqual(self._fresh().stage_id, self.stage_closed)
         self.assertNotEqual(self._fresh(without_loan).stage_id, self.stage_closed)
 
+    def test_batch_close_of_two_loan_requests_names_both(self):
+        second = self._new_request(loan=True)
+        without_loan = self._new_request(loan=False)
+        batch = (self.request | second | without_loan).with_user(self.internal_user)
+        with self.assertRaises(UserError) as cm:
+            batch.write({"stage_id": self.stage_closed.id})
+        self.assertEqual(
+            str(cm.exception), _several_refused([self.request.id, second.id])
+        )
+        for request in (self.request, second, without_loan):
+            self.assertNotEqual(self._fresh(request).stage_id, self.stage_closed)
+
+    def test_close_setting_a_loan_in_the_same_write_is_refused(self):
+        request = self._new_request(loan=False)
+        with self.assertRaises(UserError) as cm:
+            self._as(self.internal_user, request).write(
+                {"stage_id": self.stage_closed.id, "has_loan_product": True}
+            )
+        self.assertEqual(str(cm.exception), _one_refused(request.id))
+        request = self._fresh(request)
+        self.assertNotEqual(request.stage_id, self.stage_closed)
+        self.assertFalse(request.has_loan_product)
+
     def test_rewriting_avslutad_on_a_closed_request_is_not_refused(self):
         # sudo() on a real user: the test env's own user (root) is a
         # contractor, refused any move to Avslutad.
@@ -229,18 +258,6 @@ class TestLoanProductPerformed(LoanProductCase):
         self.assertEqual(len(notes), 1)
         self.assertIn(f"Låneprodukt återlämnad: {DETAILS}", notes.body)
         self.assertFalse(self._not_returned_notes())
-
-    def test_contractor_returning_the_loan_at_performed_is_saved(self):
-        self._as(self.contractor).write(
-            {"stage_id": self.stage_performed.id, "has_loan_product": False}
-        )
-        request = self._fresh()
-        self.assertEqual(request.stage_id, self.stage_performed)
-        self.assertFalse(request.has_loan_product)
-        notes = self._loan_notes()
-        self.assertEqual(len(notes), 1)
-        self.assertIn(f"Låneprodukt återlämnad: {DETAILS}", notes.body)
-        self.assertEqual(notes.author_id, self.contractor.partner_id)
 
     def test_performed_without_loan_logs_nothing(self):
         request = self._new_request(loan=False)

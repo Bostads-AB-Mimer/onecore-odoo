@@ -127,7 +127,7 @@ patch(KanbanRecord.prototype, {
         );
       }
 
-      if (targetStageName === "Utförd") {
+      if (changes.stage_id === record.data.performed_stage_id?.id) {
         // user.hasGroup returns a Promise and MUST be awaited — the previous
         // unawaited call was always truthy, so the confirm fired for all
         // users, not just external contractors.
