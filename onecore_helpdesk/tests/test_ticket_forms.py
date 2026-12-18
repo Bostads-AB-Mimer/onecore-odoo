@@ -4,7 +4,7 @@ from odoo.tests import TransactionCase, tagged
 
 from odoo.addons.onecore_helpdesk.models.helpdesk_ticket import form_rules_skipped
 
-from .test_access import EMPLOYEE, create_ticket, create_user
+from .test_access import EMPLOYEE, TEAM_HANDLER, create_ticket, create_user
 from .test_mail_gateway import EMAIL_TEMPLATE, reply_headers
 
 
@@ -1389,3 +1389,69 @@ class TestTicketForms(TransactionCase):
                 route = ("helpdesk.ticket", thread_id, {}, employee.id, None)
                 with self.assertRaisesRegex(AccessError, self.REPLY_REFUSED):
                     MailThread._check_ticket_mail_routes([route])
+
+    # Answer notes are not the requester answering ----------------------------
+
+    def _requesting_user(self, group_xmlid, login):
+        """A user who can write tickets and is the requester of the ticket."""
+        user = create_user(self.env, login, f"{login}@test.mimer.nu", group_xmlid)
+        self.team.user_ids = [(4, user.id)]
+        return user
+
+    def _requested_fault_ticket(self, requester, stage, **vals):
+        ticket = self._fault_ticket(
+            form_id=self.form_fault.id,
+            properties={"port_replicator": "4137-12"},
+            partner_id=requester.partner_id.id,
+            **vals,
+        )
+        ticket.stage_id = stage
+        return ticket
+
+    def test_requester_switching_form_while_awaiting_keeps_the_status(self):
+        awaiting = self.env.ref("onecore_helpdesk.stage_awaiting_user")
+        requester = self._requesting_user(TEAM_HANDLER, "rakel.handlaggare")
+        ticket = self._requested_fault_ticket(requester, awaiting)
+        printer_form = self._optional_form(self.category_fault)
+
+        ticket.with_user(requester).form_id = printer_form
+
+        self.assertEqual(ticket.stage_id, awaiting)
+        notes = self._notes(ticket)
+        self.assertEqual(len(notes), 1)
+        self.assertIn("4137-12", notes.body)
+
+    def test_requester_changing_category_of_a_solved_ticket_keeps_the_status(self):
+        solved = self.env.ref("onecore_helpdesk.stage_solved")
+        requester = self._requesting_user(TEAM_HANDLER, "rakel.handlaggare")
+        ticket = self._requested_fault_ticket(requester, solved)
+
+        ticket.with_user(requester).category_id = self.category_other
+
+        self.assertEqual(ticket.stage_id, solved)
+        notes = self._notes(ticket)
+        self.assertEqual(len(notes), 2)
+        self.assertIn("4137-12", notes.filtered(lambda n: "Felanmälan IT" in n.body).body)
+
+    def test_requester_repointing_the_addon_keeps_the_status(self):
+        awaiting = self.env.ref("onecore_helpdesk.stage_awaiting_user")
+        requester = self._requesting_user(
+            "helpdesk_mgmt.group_helpdesk_manager", "maja.chef"
+        )
+        ticket = self._requested_fault_ticket(requester, awaiting)
+        other_addon = self.Form.create(
+            {
+                "name": "Plats",
+                "kind": "addon",
+                "ticket_properties": [
+                    {"name": "building", "string": "Byggnad", "type": "char"}
+                ],
+            }
+        )
+
+        self.category_fault.with_user(requester).addon_form_id = other_addon
+
+        self.assertEqual(ticket.stage_id, awaiting)
+        note = self._notes(ticket)
+        self.assertEqual(len(note), 1)
+        self.assertIn("Vilka påverkas?: Bara jag", note.body)

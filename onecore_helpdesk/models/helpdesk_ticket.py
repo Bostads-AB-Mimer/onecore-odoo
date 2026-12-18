@@ -16,6 +16,10 @@ QUESTION_BLOCKS = (
     ("addon_properties", "addon_form_id"),
 )
 
+# Fields only the server sets: the P1 rule, the closed-ticket reply and the
+# mail gateway. Values from callers outside sudo are ignored.
+SERVER_SET_FIELDS = ("p1_alarm_sent", "closed_reply_sent_at", "opened_by_automated_mail")
+
 # Set only while the mail gateway creates a ticket (message_new). A Python
 # context variable, not an Odoo context key: an RPC client sends the context
 # and could set a key, but cannot reach this variable. The gateway reaches
@@ -233,8 +237,20 @@ class HelpdeskTicket(models.Model):
                 vals["category_id"] = self._default_category_id(vals)
             self._fill_question_containers(vals)
         tickets = super().create(vals_list)
+        if not self.env.su:
+            tickets._reset_server_set_fields()
         tickets._check_category_and_form_required()
         return tickets
+
+    def _reset_server_set_fields(self):
+        """Clear the server-set fields a caller outside sudo put on new
+        tickets, through the values, a ``default_*`` context key or a stored
+        user default."""
+        forged = self.sudo().filtered(
+            lambda ticket: any(ticket[name] for name in SERVER_SET_FIELDS)
+        )
+        if forged:
+            forged.write(dict.fromkeys(SERVER_SET_FIELDS, False))
 
     @api.model
     def _fill_question_containers(self, vals):
@@ -311,6 +327,13 @@ class HelpdeskTicket(models.Model):
                         )
 
     def write(self, vals):
+        if not self.env.su:
+            # readonly=True does not stop a write over RPC
+            vals = {
+                name: value
+                for name, value in vals.items()
+                if name not in SERVER_SET_FIELDS
+            }
         if vals.get("form_id") and "category_id" not in vals:
             without_category = self.filtered(lambda t: not t.category_id)
             if without_category:
@@ -499,6 +522,7 @@ class HelpdeskTicket(models.Model):
         if not sender or self.env.context.get("automated_mail"):
             return
         now = fields.Datetime.now()
+        template = self.env.ref("onecore_helpdesk.mail_template_closed_reply")
         for ticket in self:
             members = ticket.sudo().team_id.user_ids
             if sender in members.mapped("email_normalized"):
@@ -514,13 +538,31 @@ class HelpdeskTicket(models.Model):
             team_address = ticket._notify_get_reply_to().get(ticket.id)
             if team_address:
                 values.update(email_from=team_address, reply_to=team_address)
-            self.env.ref("onecore_helpdesk.mail_template_closed_reply").send_mail(
-                ticket.id, email_values=values
-            )
+            template.send_mail(ticket.id, email_values=values)
             ticket.sudo().closed_reply_sent_at = now
             ticket._message_log(
                 body=f"Automatiskt svar skickat till {sender}: ärendet är stängt."
             )
+
+    def _portal_close_stages(self):
+        """The statuses the portal offers for closing this ticket: the active
+        statuses of its team (or the statuses without a team) flagged
+        close_from_portal, none once the ticket is closed. Read in sudo."""
+        self.ensure_one()
+        ticket = self.sudo()
+        Stage = self.env["helpdesk.ticket.stage"].sudo()
+        if ticket.stage_id.closed:
+            return Stage
+        if ticket.team_id:
+            stages = ticket.team_id._get_applicable_stages()
+        else:
+            stages = Stage.search(
+                [
+                    ("company_id", "in", [False, ticket.company_id.id]),
+                    ("team_ids", "=", False),
+                ]
+            )
+        return stages.filtered("close_from_portal")
 
     def message_mail_with_source(self, source_ref, **kwargs):
         """Odoo sends the Löst mail by itself: none goes to a system, and the
@@ -624,10 +666,7 @@ class HelpdeskTicket(models.Model):
             )
         else:
             title = _("Svar från formuläret %(form)s innan det byttes:", form=old_form.name)
-        self.message_post(
-            body=Markup("<p>%s</p><ul>%s</ul>") % (title, items),
-            subtype_xmlid="mail.mt_note",
-        )
+        self._message_log(body=Markup("<p>%s</p><ul>%s</ul>") % (title, items))
         self.description = (self.description or Markup("")) + Markup(
             "<p><strong>%s</strong></p><ul>%s</ul>"
         ) % (title, items)

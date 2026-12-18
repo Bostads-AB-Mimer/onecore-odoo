@@ -3,7 +3,7 @@ from datetime import datetime
 
 import pytz
 
-from odoo import _
+from odoo import _, http
 from odoo.exceptions import ValidationError
 from odoo.http import request
 
@@ -102,6 +102,7 @@ class OnecoreHelpdeskTicketController(HelpdeskTicketController):
             values.update(rejected)
         return values
 
+    @http.route()
     def submit_ticket(self, **kw):
         try:
             # the rules raise after the insert; roll it back and send the
@@ -111,6 +112,24 @@ class OnecoreHelpdeskTicketController(HelpdeskTicketController):
         except ValidationError as error:
             self._stash_rejected_ticket(error.args[0], **kw)
             return request.redirect("/new/ticket", code=303)
+
+    # POST only, so Odoo checks the CSRF token. OCA's route writes in sudo
+    # without checking who asks, so it is not called.
+    @http.route("/ticket/close", type="http", auth="user", methods=["POST"])
+    def support_ticket_close(self, **kw):
+        """Move a ticket the caller can read to a status the portal offers
+        for closing it (``helpdesk.ticket._portal_close_stages``)."""
+        ticket_param = kw.get("ticket_id")
+        stage_param = kw.get("stage_id")
+        ticket_id = int(ticket_param) if str(ticket_param).isdecimal() else 0
+        stage_id = int(stage_param) if str(stage_param).isdecimal() else 0
+        ticket = request.env["helpdesk.ticket"].browse(ticket_id).exists()
+        if not ticket or not ticket.has_access("read"):
+            raise request.not_found()
+        stage = request.env["helpdesk.ticket.stage"].sudo().browse(stage_id)
+        if stage in ticket.sudo()._portal_close_stages():
+            ticket.sudo().stage_id = stage
+        return request.redirect(f"/my/ticket/{ticket.id}")
 
     def _stash_rejected_ticket(self, message, **kw):
         """Keep the refusal and the entered values in the session for the
