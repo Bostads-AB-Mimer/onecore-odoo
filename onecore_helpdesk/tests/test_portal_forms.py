@@ -3,7 +3,7 @@ from urllib.parse import urlparse
 from lxml import html
 
 from odoo import http
-from odoo.tests import tagged
+from odoo.tests import TransactionCase, tagged
 
 from odoo.addons.base.tests.common import DISABLED_MAIL_CONTEXT, HttpCaseWithUserPortal
 
@@ -442,3 +442,19 @@ class TestPortalTicketForms(HttpCaseWithUserPortal):
 
         self.assertEqual(ticket.team_id, self.team)
         self.assertFalse(ticket.user_id)
+
+
+@tagged("onecore", "post_install", "-at_install")
+class TestPortalTicketRoutes(TransactionCase):
+    """The portal controller's overrides inherit helpdesk_mgmt's routes the
+    way Odoo builds them at startup, without warnings."""
+
+    def test_building_the_helpdesk_routes_logs_no_warning(self):
+        with self.assertNoLogs("odoo.http", "WARNING"):
+            rules = list(
+                http._generate_routing_rules(
+                    ["helpdesk_mgmt", "onecore_helpdesk"], nodb_only=False
+                )
+            )
+
+        self.assertIn("/submitted/ticket", [url for url, _endpoint in rules])

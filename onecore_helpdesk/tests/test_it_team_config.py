@@ -1,5 +1,6 @@
 from ast import literal_eval
 
+from odoo import fields
 from odoo.tests import TransactionCase, tagged
 from odoo.tools import convert_file
 
@@ -372,3 +373,85 @@ class TestItTeamConfig(TransactionCase):
             self.env.ref("helpdesk_mgmt.field_helpdesk_ticket__priority")
             + self.env.ref("helpdesk_mgmt.field_helpdesk_ticket__team_id"),
         )
+
+    # Server-set fields: only the server (sudo) writes them
+
+    def _handler_ticket(self, **values):
+        return (
+            self.env["helpdesk.ticket"]
+            .with_user(self.handler)
+            .create(
+                {
+                    "name": "Servern svarar inte",
+                    "description": "Ingen kommer åt filservern.",
+                    "team_id": self.team.id,
+                    **values,
+                }
+            )
+        )
+
+    def test_p1_created_by_a_handler_with_alarm_sent_still_alarms(self):
+        ticket = self._handler_ticket(priority="3", p1_alarm_sent=True)
+
+        self.assertEqual(len(self._p1_mails(ticket)), 1)
+        self.assertTrue(ticket.p1_alarm_sent)
+
+    def test_handler_cannot_rearm_the_p1_alarm(self):
+        ticket = self._ticket(priority="3")
+        self.assertEqual(len(self._p1_mails(ticket)), 1)
+
+        as_handler = ticket.with_user(self.handler)
+        as_handler.write({"p1_alarm_sent": False})
+        as_handler.write({"priority": "2"})
+        as_handler.write({"priority": "3"})
+
+        self.assertEqual(len(self._p1_mails(ticket)), 1)
+        self.assertTrue(ticket.p1_alarm_sent)
+
+    def test_handler_create_ignores_the_server_set_fields(self):
+        ticket = self._handler_ticket(
+            closed_reply_sent_at=fields.Datetime.now(),
+            opened_by_automated_mail=True,
+        )
+
+        self.assertFalse(ticket.closed_reply_sent_at)
+        self.assertFalse(ticket.opened_by_automated_mail)
+
+    def test_handler_create_ignores_a_default_for_a_server_set_field(self):
+        ticket = self.env["helpdesk.ticket"].with_user(self.handler).with_context(
+            default_opened_by_automated_mail=True
+        ).create(
+            {
+                "name": "Servern svarar inte",
+                "description": "Ingen kommer åt filservern.",
+                "team_id": self.team.id,
+            }
+        )
+
+        self.assertFalse(ticket.opened_by_automated_mail)
+
+    def test_handler_write_ignores_the_closed_reply_stamp(self):
+        ticket = self._ticket()
+
+        ticket.with_user(self.handler).write(
+            {"closed_reply_sent_at": fields.Datetime.now()}
+        )
+
+        self.assertFalse(ticket.closed_reply_sent_at)
+
+    def test_sudo_still_sets_the_server_set_fields(self):
+        now = fields.Datetime.now()
+        Ticket = self.env["helpdesk.ticket"].with_user(self.handler).sudo()
+        ticket = Ticket.create(
+            {
+                "name": "Servern svarar inte",
+                "description": "Ingen kommer åt filservern.",
+                "team_id": self.team.id,
+                "opened_by_automated_mail": True,
+            }
+        )
+
+        ticket.write({"closed_reply_sent_at": now})
+
+        self.assertTrue(ticket.opened_by_automated_mail)
+        self.assertEqual(ticket.closed_reply_sent_at, now)

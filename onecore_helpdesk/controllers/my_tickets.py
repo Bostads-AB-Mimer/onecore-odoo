@@ -22,3 +22,9 @@ class OnecoreCustomerPortalHelpdesk(CustomerPortalHelpdesk):
         inputs = super()._ticket_get_searchbar_inputs()
         inputs["all"]["label"] = _("Sök i alla")
         return inputs
+
+    def _ticket_get_page_view_values(self, ticket, access_token, **kwargs):
+        values = super()._ticket_get_page_view_values(ticket, access_token, **kwargs)
+        # the same rule as the /ticket/close route
+        values["closed_stages"] = ticket._portal_close_stages()
+        return values

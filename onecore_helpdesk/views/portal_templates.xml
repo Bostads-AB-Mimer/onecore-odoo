@@ -228,4 +228,18 @@
             </div>
         </xpath>
     </template>
+
+    <!-- The close buttons post with a CSRF token: the route takes POST only -->
+    <template
+        id="portal_helpdesk_ticket_page_close_post"
+        inherit_id="helpdesk_mgmt.portal_helpdesk_ticket_page"
+        name="Portal ticket page: close by POST"
+    >
+        <xpath expr="//div[@name='ticket_close_buttons']//form" position="attributes">
+            <attribute name="method">post</attribute>
+        </xpath>
+        <xpath expr="//div[@name='ticket_close_buttons']//form" position="inside">
+            <input type="hidden" name="csrf_token" t-att-value="request.csrf_token()" />
+        </xpath>
+    </template>
 </odoo>

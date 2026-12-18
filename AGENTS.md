@@ -98,6 +98,8 @@ Odoo 19 addons that Bostads AB Mimer uses for ärenden (maintenance requests). O
 - Odoo's `message_process` is public: a made-up mail that matches no alias reaches the fallback route as the caller, with the caller's values. IT tickets refuse such a route unless the caller runs in sudo (fetched mail, the cron), and without sudo refuse a reply to a ticket the caller can't read.
 - A new model that mirrors `maintenance.request`'s access copies its global multi-company rule as well as the group rules.
 - The server sets attribution fields (who, when) and ignores client values. Option ids from the client must belong to `env.user`.
+- `readonly=True` only hides a field in the form; RPC can still write it. Fields only the server keeps (attribution, sent flags such as `p1_alarm_sent`) are dropped from `write()` values and reset after `super().create()` (which also catches `default_*` keys) unless `env.su`.
+- HTTP routes that change data take POST only, so Odoo checks CSRF. An override of a vendored route checks access as the caller and doesn't call a `super()` that writes in sudo.
 - Identity-provider claims are untrusted: require `email_verified`, check types, and fail closed.
 
 ### Models
@@ -126,6 +128,7 @@ Odoo 19 addons that Bostads AB Mimer uses for ärenden (maintenance requests). O
 ### Chatter and messages
 
 - On ärenden followers get notes and activities by default (subtype override in `onecore_maintenance_extension`), so `message_post` with a note notifies every follower there. Other models, IT tickets included, use Odoo's default. Notes nobody should be notified about (integration, cron, resubmits) use `_message_log`.
+- On IT tickets a `message_post` by the requester moves the ticket out of Väntar på användare or Löst to Återkopplad, so system notes there use `_message_log`.
 - On IT tickets, non-internal messages reach users without a Helpdesk group by email, whatever their notification setting. Notes and tracking follow the setting.
 - A mail to IT from an unknown sender creates a contact for them.
 - The tenant composer and pins are ärende-only (`maintenance.request` gates in `onecore_mail_extension`).
