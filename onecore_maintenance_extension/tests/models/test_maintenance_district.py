@@ -350,7 +350,7 @@ class TestMaintenanceDistrict(ManagementAreaTestMixin, TransactionCase):
 
 @tagged("onecore")
 class TestDistrictTeamOnNewRequest(ManagementAreaTestMixin, TransactionCase):
-    """MIM-2428: on a new ärende the picked flat's district group shows in
+    """On a new ärende the picked flat's district group shows in
     Resursgrupp, also when the form starts on the default group."""
 
     def setUp(self):
