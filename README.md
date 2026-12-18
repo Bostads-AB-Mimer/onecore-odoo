@@ -13,7 +13,7 @@
 
 ## Vendored OCA modules
 
-`helpdesk_mgmt`, `helpdesk_ticket_partner_response`, `helpdesk_ticket_close_inactive` and `helpdesk_type` are copied unchanged from [OCA/helpdesk](https://github.com/OCA/helpdesk/tree/19.0), branch `19.0`, commit `68c7efd786f5f483ce94bd5fee07e464db35fbca` (2026-10-13). License AGPL-3. Mimer-specific changes go in `onecore_helpdesk`, never in these folders.
+`helpdesk_mgmt`, `helpdesk_ticket_partner_response` and `helpdesk_ticket_close_inactive` are copied unchanged from [OCA/helpdesk](https://github.com/OCA/helpdesk/tree/19.0), branch `19.0`, commit `68c7efd786f5f483ce94bd5fee07e464db35fbca` (2026-10-13). License AGPL-3. Mimer-specific changes go in `onecore_helpdesk`, never in these folders.
 
 To update: copy the module folders from a newer commit of the same branch, update the commit above, and upgrade the modules in Odoo.
 
