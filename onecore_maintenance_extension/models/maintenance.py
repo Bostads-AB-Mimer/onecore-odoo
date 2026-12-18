@@ -2051,6 +2051,12 @@ class OneCoreMaintenanceRequest(
         store=False, string="Prioritet från kategori"
     )
 
+    # Form only: the group the unsaved ärende started on, so that the district
+    # prefill can tell it apart from a group someone picked.
+    prefilled_team_id = fields.Many2one(
+        "maintenance.team", store=False, string="Förifylld resursgrupp"
+    )
+
     @api.onchange("maintenance_request_category_id")
     def _onchange_category_default_priority(self):
         # Saved ärenden never follow a category change.
@@ -2142,6 +2148,12 @@ class OneCoreMaintenanceRequest(
         ) or url_context.get("default_space_caption")
         if space_caption:
             defaults["space_caption"] = space_caption
+
+        # The starting group counts as prefilled unless the caller chose one.
+        if "prefilled_team_id" in fields_list and not self.env.context.get(
+            "default_maintenance_team_id"
+        ):
+            defaults["prefilled_team_id"] = defaults.get("maintenance_team_id") or False
 
         return defaults
 

@@ -993,6 +993,7 @@
                                             name="maintenance_team_id" nolabel="1"
                                             options="{'no_create': True, 'no_open': True}"
                                             readonly="user_is_external_contractor" />
+                                        <field name="prefilled_team_id" invisible="1" />
                                         <!-- "Beställande enhet" is
                                              deliberately not shown here. It is a
                                              follow-up facet (search view, list
