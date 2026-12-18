@@ -54,18 +54,21 @@ class MailThread(models.AbstractModel):
         )
 
     @api.model
-    def _check_ticket_mail_routes(self, routes):
+    def _check_ticket_mail_routes(self, routes, message_dict):
         """Refuse the IT ticket routes of a made-up mail.
 
         ``message_process`` is public, so a logged-in user can hand it a
         made-up mail. Without sudo, a route that would create an IT ticket
         (the fallback route, as the caller with the caller's values) is
         refused, and so is a route to an existing IT ticket the caller cannot
-        read. The fetchmail cron and "Fetch now" run in sudo and are not
-        checked."""
+        read. Every IT ticket route is also refused when the author found from
+        the mail's From is not the caller, a From that matches no contact
+        included; Settings admins (the mail script) are not held to that. The
+        fetchmail cron and "Fetch now" run in sudo and are not checked."""
         if self.env.su:
             return
         Ticket = self.env["helpdesk.ticket"]
+        check_author = not self.env.is_system()
         for route in routes or []:
             if route[0] != "helpdesk.ticket":
                 continue
@@ -88,13 +91,43 @@ class MailThread(models.AbstractModel):
                         "eller kontakta IT."
                     )
                 )
+            if check_author and (
+                self._ticket_mail_author(route, message_dict)
+                != self.env.user.partner_id.id
+            ):
+                raise AccessError(
+                    _(
+                        "E-post till ett ärende måste komma från din egen adress. "
+                        "Skicka den från ditt eget e-postkonto."
+                    )
+                )
+
+    @api.model
+    def _ticket_mail_author(self, route, message_dict):
+        """The id of the partner that is the author of the mail on ``route``.
+
+        Odoo finds the author from the mail's From before routing only for
+        alias routes; for the other routes it is found here the same way,
+        preferring the ticket's followers, and kept for the posted message."""
+        author_id = message_dict.get("author_id")
+        email_from = message_dict.get("email_from")
+        if not author_id and email_from:
+            ticket = self.env[route[0]].browse(route[1]) if route[1] else None
+            link_doc = ticket or self.env["mail.thread"]
+            authors = link_doc._partner_find_from_emails_single(
+                [email_from], no_create=True
+            )
+            if authors:
+                author_id = message_dict["author_id"] = authors[0].id
+        return author_id
 
     @api.model
     def _message_route_process(self, message, message_dict, routes):
         """Tell the ticket whether the incoming mail is automated: only here are
-        its headers at hand. IT ticket routes of a made-up mail are refused
-        first (``_check_ticket_mail_routes``)."""
-        self._check_ticket_mail_routes(routes)
+        its headers at hand. IT ticket routes of a made-up mail, or of a mail
+        whose From is not the caller, are refused first
+        (``_check_ticket_mail_routes``)."""
+        self._check_ticket_mail_routes(routes, message_dict)
         automated = self._is_automated_mail(message_dict.get("email_from"), message)
         return super(
             MailThread, self.with_context(automated_mail=automated)
