@@ -36,6 +36,24 @@ def form_rules_skipped():
         _form_rules_skipped.reset(token)
 
 
+# Set only while the mail gateway routes an automated incoming mail (an
+# out-of-office reply, a list mail). A Python context variable, not an Odoo
+# context key, so an RPC client cannot set it.
+_incoming_mail_automated = contextvars.ContextVar(
+    "onecore_helpdesk_incoming_mail_automated", default=False
+)
+
+
+@contextlib.contextmanager
+def incoming_mail_automated(flag):
+    """Mark the incoming mail routed in the block as automated (or not)."""
+    token = _incoming_mail_automated.set(bool(flag))
+    try:
+        yield
+    finally:
+        _incoming_mail_automated.reset(token)
+
+
 class HelpdeskTicket(models.Model):
     _inherit = "helpdesk.ticket"
 
@@ -456,10 +474,49 @@ class HelpdeskTicket(models.Model):
         with form_rules_skipped():
             return super().message_new(msg, custom_values=custom_values)
 
+    @api.model
+    def _is_it_partner(self, partner):
+        """Whether the partner has an active user in the Helpdesk group."""
+        return bool(
+            partner
+            and partner.sudo().user_ids.filtered_domain(
+                [
+                    ("active", "=", True),
+                    ("all_group_ids", "in", self._helpdesk_group_id()),
+                ]
+            )
+        )
+
+    @api.model
+    def _helpdesk_group_id(self):
+        return self.env["ir.model.data"]._xmlid_to_res_id(
+            "helpdesk_mgmt.group_helpdesk_user_own"
+        )
+
+    def _answer_mailed_to_it(self, message, msg_vals=False):
+        """Whether a message is an answer from outside IT that also reaches
+        the IT handlers following the ticket by email: not the message that
+        opens the ticket, not on a closed ticket, not from an IT user and not
+        in reply to an automatic mail."""
+        self.ensure_one()
+        if _incoming_mail_automated.get() or self.stage_id.closed:
+            return False
+        subtype_id = (
+            msg_vals["subtype_id"]
+            if msg_vals and "subtype_id" in msg_vals
+            else message.sudo().subtype_id.id
+        )
+        if subtype_id == self._creation_subtype().id:
+            return False
+        author_id = (msg_vals and msg_vals.get("author_id")) or message.author_id.id
+        return not self._is_it_partner(self.env["res.partner"].browse(author_id))
+
     def _notify_get_recipients(self, message, msg_vals=False, **kwargs):
         """Everyone outside IT (no Helpdesk group) gets a ticket's messages by
-        email, also users notified in Odoo's inbox: they don't watch it.
-        Internal messages (notes, tracking) keep each user's setting."""
+        email, also users notified in Odoo's inbox: they don't watch it. IT
+        handlers get an answer from outside IT by email too (see
+        ``_answer_mailed_to_it``). Internal messages (notes, tracking) and
+        IT's own messages keep each user's setting."""
         recipients = super()._notify_get_recipients(
             message, msg_vals=msg_vals, **kwargs
         )
@@ -470,14 +527,13 @@ class HelpdeskTicket(models.Model):
         )
         if self.env["mail.message.subtype"].sudo().browse(subtype_id).internal:
             return recipients
-        helpdesk_group_id = self.env["ir.model.data"]._xmlid_to_res_id(
-            "helpdesk_mgmt.group_helpdesk_user_own"
-        )
+        helpdesk_group_id = self._helpdesk_group_id()
+        mail_it = self._answer_mailed_to_it(message, msg_vals)
         return [
             dict(recipient, notif="email")
             if recipient["notif"] == "inbox"
             and recipient["email_normalized"]
-            and helpdesk_group_id not in recipient["groups"]
+            and (mail_it or helpdesk_group_id not in recipient["groups"])
             else recipient
             for recipient in recipients
         ]
