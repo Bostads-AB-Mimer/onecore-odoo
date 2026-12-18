@@ -1,3 +1,4 @@
+from odoo.exceptions import AccessError
 from odoo.tests import new_test_user, tagged
 from odoo.tools import email_normalize
 
@@ -226,8 +227,36 @@ class TestItMailAddresses(MailCase):
         aliases.alias_status = "valid"
 
         self._assert_mail_to_it_addresses_is_unassigned(
-            self.env(user=employee), "employee"
+            self.env(user=employee), "employee", sender=employee.email_formatted
         )
+
+    def test_mail_script_mail_by_an_employee_from_another_address_is_refused(self):
+        employee = create_user(
+            self.env, "Eva Employee", "eva.employee@test.mimer.nu", EMPLOYEE
+        )
+        # the sender has a contact, so the address names a real person
+        anna = self.env["res.partner"].create(
+            {"name": "Anna Andersson", "email": "anna.andersson@mimer.nu"}
+        )
+        # as in production, where each address has received mail before
+        aliases = self.team.alias_id
+        for xmlid in ("mail_alias_property_it", "mail_alias_navet"):
+            aliases |= self.env.ref(f"onecore_helpdesk.{xmlid}")
+        aliases.alias_status = "valid"
+        tickets_before = self.Ticket.search_count([])
+
+        for number, address in enumerate(self.IT_ADDRESSES):
+            with self.subTest(address=address):
+                with self.assertRaisesRegex(AccessError, "din egen adress"):
+                    self._fetch(
+                        self.env(user=employee),
+                        address,
+                        f"<employee-as-anna-{number}@test.mimer.nu>",
+                        sender=anna.email_formatted,
+                    )
+
+        self.assertEqual(self.Ticket.search_count([]), tickets_before)
+        self.assertFalse(self.Ticket.search([("partner_id", "=", anna.id)]))
 
     def test_mail_from_an_it_team_member_is_unassigned(self):
         handler = self._it_handler()

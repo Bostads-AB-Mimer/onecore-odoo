@@ -138,7 +138,10 @@ pattern OCA uses for teams.
   `helpdesk.ticket` is refused (`AccessError`) unless the caller runs in
   sudo, as fetched mail and the cron do. Without sudo, a reply to an
   existing ticket (by thread id, reply headers or an IT address) is refused
-  too unless the caller can read that ticket. Mail to an IT address gets that
+  too unless the caller can read that ticket, and any mail to a ticket
+  whose From is not the caller (a From that matches no contact included)
+  is refused unless the caller is a Settings admin, as the mail script is.
+  Mail to an IT address gets that
   address's team and category whoever hands it in. `write` checks only when
   the category, form or answers are in the payload, so stage moves and other
   edits on an old ticket without answers still save; the client-side check
@@ -429,7 +432,8 @@ it into each form, it is a form record of its own that categories point at:
   pick a form nor answer questions. Only mail reception does, through
   `form_rules_skipped()`, which a client cannot set; a made-up mail to no
   IT address is refused unless the gateway runs in sudo, and so is a reply
-  to a ticket the caller can't read. The team's default
+  to a ticket the caller can't read or a mail whose From is not the
+  caller, except from a Settings admin (the mail script). The team's default
   category is still applied in `create`.
 - Tried and rejected on the way: questions on the category record itself
   (not reachable from the Formulär list, and a second place to maintain

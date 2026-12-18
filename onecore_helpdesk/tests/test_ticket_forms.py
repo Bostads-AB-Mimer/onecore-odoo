@@ -4,7 +4,7 @@ from odoo.tests import TransactionCase, tagged
 
 from odoo.addons.onecore_helpdesk.models.helpdesk_ticket import form_rules_skipped
 
-from .test_access import EMPLOYEE, create_ticket, create_user
+from .test_access import EMPLOYEE, TEAM_HANDLER, create_ticket, create_user
 from .test_mail_gateway import EMAIL_TEMPLATE, reply_headers
 
 
@@ -1214,11 +1214,13 @@ class TestTicketForms(TransactionCase):
                 "team_id": self.team.id,
                 "category_id": self.category_fault.id,
             },
+            sender=employee.email_formatted,
         )
 
         self.assertEqual(ticket.team_id, self.team)
         self.assertEqual(ticket.category_id, self.category_other)
         self.assertFalse(ticket.form_id)
+        self.assertEqual(ticket.partner_id, employee.partner_id)
 
     def test_fetched_mail_to_no_it_address_creates_a_ticket_without_category(self):
         fetchers = {
@@ -1353,6 +1355,151 @@ class TestTicketForms(TransactionCase):
         self.assertEqual(posted, ticket)
         message = self.env["mail.message"].search([("message_id", "=", msg_id)])
         self.assertEqual((message.model, message.res_id), ("helpdesk.ticket", ticket.id))
+        self.assertEqual(message.author_id, employee.partner_id)
+
+    # Mail from another address than the caller's ---------------------------
+
+    AUTHOR_REFUSED = "din egen adress"
+
+    def _follower(self, ticket):
+        """An employee who follows the ticket and so may read it."""
+        employee = create_user(
+            self.env, "Frida Följare", "frida.foljare@test.mimer.nu", EMPLOYEE
+        )
+        ticket.message_subscribe(partner_ids=employee.partner_id.ids)
+        self.assertTrue(ticket.with_user(employee).has_access("read"))
+        return employee
+
+    def _assert_reply_from_another_address_is_refused(
+        self, ticket, user, msg_id, **mail
+    ):
+        messages_before = len(ticket.message_ids)
+
+        # a subtest, so that a missing refusal also shows what got through
+        with self.subTest("refused"):
+            with self.assertRaisesRegex(AccessError, self.AUTHOR_REFUSED):
+                self._process_mail(
+                    self.MADE_UP_TO,
+                    msg_id,
+                    subject="Re: Skrivaren på plan 3",
+                    env=self.env(user=user),
+                    **mail,
+                )
+
+        ticket.invalidate_recordset()
+        self.assertEqual(
+            ticket.stage_id,
+            self.env.ref("onecore_helpdesk.stage_awaiting_user"),
+            ticket.stage_id.name,
+        )
+        self.assertFalse(
+            self.env["mail.message"].search_count([("message_id", "=", msg_id)])
+        )
+        self.assertEqual(len(ticket.message_ids), messages_before)
+
+    def test_follower_reply_with_thread_id_from_the_requester_address_is_refused(self):
+        ticket = self._ticket_awaiting_reply()
+        follower = self._follower(ticket)
+
+        # From is the requester's contact, as _process_mail sends by default
+        self._assert_reply_from_another_address_is_refused(
+            ticket,
+            follower,
+            "<follower-as-requester@test.mimer.nu>",
+            model="helpdesk.ticket",
+            thread_id=ticket.id,
+        )
+
+    def test_follower_reply_with_reply_headers_from_a_handler_address_is_refused(self):
+        ticket = self._ticket_awaiting_reply()
+        follower = self._follower(ticket)
+        handler = create_user(
+            self.env, "IT-handläggare", "it.handlaggare@test.mimer.nu", TEAM_HANDLER
+        )
+
+        self._assert_reply_from_another_address_is_refused(
+            ticket,
+            follower,
+            "<follower-as-handler@test.mimer.nu>",
+            sender=handler.email_formatted,
+            extra_headers=self._first_message_headers(ticket),
+        )
+
+        self.assertFalse(
+            ticket.message_ids.filtered(lambda m: m.author_id == handler.partner_id)
+        )
+
+    def test_follower_reply_from_an_address_with_no_contact_is_refused(self):
+        ticket = self._ticket_awaiting_reply()
+        follower = self._follower(ticket)
+
+        self._assert_reply_from_another_address_is_refused(
+            ticket,
+            follower,
+            "<follower-as-nobody@test.mimer.nu>",
+            model="helpdesk.ticket",
+            sender="Okänd Avsändare <okand.avsandare@example.com>",
+            thread_id=ticket.id,
+        )
+
+    def test_requester_reply_from_own_address_is_posted_and_marks_the_reply(self):
+        requester = create_user(
+            self.env, "Anna Andersson", "anna.andersson@mimer.nu", EMPLOYEE
+        )
+        ticket = create_ticket(
+            self.env, "Skrivaren på plan 3", requester.partner_id, self.team
+        )
+        ticket.stage_id = self.env.ref("onecore_helpdesk.stage_awaiting_user")
+        self.assertTrue(ticket.with_user(requester).has_access("read"))
+        msg_id = "<requester-own-reply@test.mimer.nu>"
+
+        posted = self._process_mail(
+            self.MADE_UP_TO,
+            msg_id,
+            subject="Re: Skrivaren på plan 3",
+            env=self.env(user=requester),
+            sender=requester.email_formatted,
+            extra_headers=self._first_message_headers(ticket),
+        )
+
+        self.assertEqual(posted, ticket)
+        message = self.env["mail.message"].search([("message_id", "=", msg_id)])
+        self.assertEqual((message.model, message.res_id), ("helpdesk.ticket", ticket.id))
+        self.assertEqual(message.author_id, requester.partner_id)
+        ticket.invalidate_recordset()
+        self.assertEqual(
+            ticket.stage_id, self.env.ref("onecore_helpdesk.stage_user_replied")
+        )
+
+    def test_reply_fetched_with_fetch_now_by_a_handler_is_posted(self):
+        ticket = self._ticket_awaiting_reply()
+        handler = create_user(
+            self.env, "IT-handläggare", "it.handlaggare@test.mimer.nu", TEAM_HANDLER
+        )
+        # "Fetch now" on the incoming mail server: the clicking user, in sudo
+        env = self.env(
+            user=handler,
+            su=True,
+            context=dict(self.env.context, fetchmail_cron_running=True),
+        )
+        msg_id = "<fetch-now-reply@test.mimer.nu>"
+
+        posted = self._process_mail(
+            self.MADE_UP_TO,
+            msg_id,
+            subject="Re: Skrivaren på plan 3",
+            env=env,
+            extra_headers=self._first_message_headers(ticket),
+        )
+
+        self.assertEqual(posted, ticket)
+        message = self.env["mail.message"].search([("message_id", "=", msg_id)])
+        self.assertEqual((message.model, message.res_id), ("helpdesk.ticket", ticket.id))
+        self.assertEqual(message.author_id, ticket.partner_id)
+        ticket.invalidate_recordset()
+        self.assertEqual(
+            ticket.stage_id, self.env.ref("onecore_helpdesk.stage_user_replied")
+        )
 
     def test_mail_script_reply_to_a_ticket_is_posted(self):
         ticket = self._ticket_awaiting_reply()
@@ -1388,4 +1535,6 @@ class TestTicketForms(TransactionCase):
             with self.subTest(thread_id=thread_id):
                 route = ("helpdesk.ticket", thread_id, {}, employee.id, None)
                 with self.assertRaisesRegex(AccessError, self.REPLY_REFUSED):
-                    MailThread._check_ticket_mail_routes([route])
+                    MailThread._check_ticket_mail_routes(
+                        [route], {"author_id": employee.partner_id.id}
+                    )
