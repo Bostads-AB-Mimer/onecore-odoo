@@ -7,9 +7,11 @@ record.
 """
 from unittest.mock import patch
 
+import requests
+
 from lxml import etree
 from odoo.exceptions import UserError
-from odoo.tests import tagged
+from odoo.tests import Form, tagged
 from odoo.tests.common import TransactionCase
 
 from ...models.services.management_area_service import ASSIGN_DISTRICT_TEAM_PARAM
@@ -344,3 +346,148 @@ class TestMaintenanceDistrict(ManagementAreaTestMixin, TransactionCase):
         self.assertEqual((backfill.interval_number, backfill.interval_type), (1, "hours"))
         self.assertIn("_cron_sync_kvv_areas", sync.code)
         self.assertEqual((sync.interval_number, sync.interval_type), (1, "days"))
+
+
+@tagged("onecore")
+class TestDistrictTeamOnNewRequest(ManagementAreaTestMixin, TransactionCase):
+    """MIM-2428: on a new ärende the picked flat's district group shows in
+    Resursgrupp, also when the form starts on the default group."""
+
+    def setUp(self):
+        super().setUp()
+        self.user = create_internal_user(self.env)
+        self.user_env = self.env(user=self.user)
+        self.mitt = self.env.ref("onecore_maintenance_extension.5")
+        self.vast = self.env.ref("onecore_maintenance_extension.2")
+        self.mitt.cost_center_code = "61110"
+        self.vast.cost_center_code = "61140"
+        self.start = self.env["maintenance.team"].search(
+            [("company_id", "=", self.user.company_id.id)], order="id", limit=1
+        )
+        # A group that is not the form's starting group (Vitvaru is the oldest
+        # one, so the starting group in the seed data).
+        self.vitvaror = self.env.ref("onecore_maintenance_extension.1")
+        if self.vitvaror == self.start:
+            self.vitvaror = self.env.ref("onecore_maintenance_extension.6")
+        self._configure_onecore()
+        self.mitt_flat = create_rental_property_option(
+            self.user_env, rental_id="705-022-04-0301", estate_code="3301"
+        )
+        self.vast_flat = create_rental_property_option(
+            self.user_env, rental_id="705-022-04-0201", estate_code="2201"
+        )
+        self.other_flat = create_rental_property_option(
+            self.user_env, rental_id="705-022-04-0401", estate_code="4401"
+        )
+        self.answers = {
+            "705-022-04-0301": kvv_payload(
+                kvv_code="61111", cc_code="61110", cc_name="Distrikt Mitt"
+            ),
+            "705-022-04-0201": kvv_payload(),
+            "705-022-04-0401": None,
+            "705-022-04-0501": kvv_payload(
+                kvv_code="61199", cc_code="61199", cc_name="Distrikt Okänt"
+            ),
+        }
+
+    def _form(self, **context):
+        self.assertNotIn(self.start, self.mitt | self.vast)
+        form = Form(self.user_env["maintenance.request"].with_context(**context))
+        form.name = "Distriktgrupp"
+        form.maintenance_request_category_id = self.env.ref(
+            "onecore_maintenance_extension.category_1"
+        )
+        form.space_caption = "Lägenhet"
+        return form
+
+    def _pick(self, form, option):
+        def answer(rental_id=None, **kwargs):
+            return self.answers[rental_id]
+
+        with patch(CORE_API_PATH) as MockApi:
+            MockApi.return_value.fetch_kvv_area_for_location.side_effect = answer
+            form.rental_property_option_id = option
+
+    def test_picking_a_district_flat_shows_its_group_and_keeps_it_on_save(self):
+        form = self._form()
+        self._pick(form, self.mitt_flat)
+        self.assertEqual(form.maintenance_team_id, self.mitt)
+        self.assertEqual(form.maintenance_team_id.cost_center_code, "61110")
+        request = form.save()
+        self.assertEqual(request.maintenance_team_id, self.mitt)
+
+    def test_picking_a_second_district_flat_follows_it(self):
+        form = self._form()
+        self._pick(form, self.mitt_flat)
+        self._pick(form, self.vast_flat)
+        self.assertEqual(form.maintenance_team_id, self.vast)
+
+    def test_card_group_stays_when_the_district_changes(self):
+        form = self._form(default_maintenance_team_id=self.vast.id)
+        self._pick(form, self.vast_flat)
+        self.assertEqual(form.maintenance_team_id, self.vast)
+        self._pick(form, self.mitt_flat)
+        self.assertEqual(form.maintenance_team_id, self.vast)
+
+    def test_guard_card_group_stays_on_a_district_pick(self):
+        form = self._form(default_maintenance_team_id=self.vitvaror.id)
+        self._pick(form, self.mitt_flat)
+        self.assertEqual(form.maintenance_team_id, self.vitvaror)
+
+    def test_guard_card_with_the_starting_group_stays_on_a_district_pick(self):
+        form = self._form(default_maintenance_team_id=self.start.id)
+        self._pick(form, self.mitt_flat)
+        self.assertEqual(form.maintenance_team_id, self.start)
+
+    def test_guard_group_set_by_hand_stays_on_a_district_pick(self):
+        form = self._form()
+        form.maintenance_team_id = self.vitvaror
+        self._pick(form, self.mitt_flat)
+        self.assertEqual(form.maintenance_team_id, self.vitvaror)
+
+    def test_guard_no_district_from_onecore_keeps_the_starting_group(self):
+        form = self._form()
+        self._pick(form, self.other_flat)
+        self.assertEqual(form.maintenance_team_id, self.start)
+
+    def test_guard_onecore_error_keeps_the_starting_group(self):
+        form = self._form()
+        with patch(CORE_API_PATH) as MockApi:
+            MockApi.return_value.fetch_kvv_area_for_location.side_effect = (
+                requests.ConnectionError("down")
+            )
+            form.rental_property_option_id = self.mitt_flat
+        self.assertEqual(form.maintenance_team_id, self.start)
+
+    def test_guard_district_without_an_active_group_keeps_the_starting_group(self):
+        flat = create_rental_property_option(
+            self.user_env, rental_id="705-022-04-0501", estate_code="5501"
+        )
+        form = self._form()
+        self._pick(form, flat)
+        self.assertEqual(form.maintenance_team_id, self.start)
+
+    def test_flat_without_district_after_a_district_flat_resets_the_group(self):
+        form = self._form()
+        self._pick(form, self.mitt_flat)
+        self.assertEqual(form.maintenance_team_id, self.mitt)
+        self._pick(form, self.other_flat)
+        self.assertEqual(form.maintenance_team_id, self.start)
+        self.assertFalse(form.cost_center_display)
+
+    def test_district_without_a_group_after_a_district_flat_resets_the_group(self):
+        flat = create_rental_property_option(
+            self.user_env, rental_id="705-022-04-0501", estate_code="5501"
+        )
+        form = self._form()
+        self._pick(form, self.mitt_flat)
+        self.assertEqual(form.maintenance_team_id, self.mitt)
+        self._pick(form, flat)
+        self.assertEqual(form.maintenance_team_id, self.start)
+        self.assertEqual(form.cost_center_display, "61199 - Distrikt Okänt")
+
+    def test_guard_card_group_stays_when_the_next_flat_has_no_district(self):
+        form = self._form(default_maintenance_team_id=self.vitvaror.id)
+        self._pick(form, self.mitt_flat)
+        self._pick(form, self.other_flat)
+        self.assertEqual(form.maintenance_team_id, self.vitvaror)
