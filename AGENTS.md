@@ -13,7 +13,7 @@ Odoo 19 addons that Bostads AB Mimer uses for ärenden (maintenance requests). O
 | `onecore_ui` | The `mobile` view type used on phones. |
 | `onecore_auth` | Keycloak login: creates or re-links users at first login. Not `auto_install`. |
 | `onecore_helpdesk` | IT tickets (`helpdesk.ticket`), separate from ärenden: the IT team, stages, categories, the IT mail addresses (the team alias `it-helpdesk` plus the `fastighetsit-helpdesk` and `navet.topdesk` aliases), the channel Navet, ticket forms, the portal intake and the portal pages. Employees reach their tickets through the "Helpdesk" app (`/my/tickets`); handlers work in "Helpdesk admin". OCA's priority keys 3–0 are shown as P1–P4 (3 = "P1 (akut)"). A P1 ticket mails the members of its team once per ticket, as soon as it has a team (`p1_alarm_sent`). The mails Odoo sends by itself (Löst, the answer on a closed ticket) skip automated senders (`_is_automated_mail`) and carry `Auto-Submitted`. Not `auto_install`. |
-| `helpdesk_mgmt`, `helpdesk_ticket_partner_response`, `helpdesk_ticket_close_inactive`, `helpdesk_type` | Vendored unchanged from OCA (commit in the README). Changes go in `onecore_helpdesk`, never in these folders. |
+| `helpdesk_mgmt`, `helpdesk_ticket_partner_response`, `helpdesk_ticket_close_inactive` | Vendored unchanged from OCA (commit in the README). Changes go in `onecore_helpdesk`, never in these folders. |
 | `onecore_api/` | Plain Python package with `CoreApi`, the HTTP client for core. Not an addon. |
 
 - The other addons are `auto_install`, so they get installed together and a missing dependency goes unnoticed. Declare a dependency for every model, field and template your code or migration uses.
