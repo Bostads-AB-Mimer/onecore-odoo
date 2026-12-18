@@ -318,6 +318,280 @@ class TestItMailRoundTrip(MailCase):
         self.assertEqual(notification.mapped("notification_type"), ["inbox"])
         self.assertFalse(self._mails_to(self._mails, "anstalld.b@test.mimer.nu"))
 
+    # the requester's answer reaches IT handlers on "I Odoo" by email
+
+    FIRST_MESSAGE_ID = "<first@test.mimer.nu>"
+
+    def _following_inbox_handler(self, ticket):
+        """The team's handler, notified in Odoo's inbox, following ``ticket``."""
+        self.handler.notification_type = "inbox"
+        ticket.message_subscribe(partner_ids=self.handler.partner_id.ids)
+        return self.handler
+
+    def _answered_by_mail(self, ticket, sender=SENDER, extra="", msg_id=None):
+        """The sender mails an answer to the ticket's first mail: the posted
+        message and the mails that left Odoo because of it."""
+        msg_id = msg_id or "<answer@test.mimer.nu>"
+        with self.mock_mail_gateway():
+            ticket_id = process_mail(
+                self.env,
+                self.team_address,
+                "Re: Skrivaren på plan 3",
+                msg_id,
+                sender=sender,
+                body="Det fungerar fortfarande inte.",
+                extra=reply_headers(self.FIRST_MESSAGE_ID) + extra,
+            )
+        self.assertEqual(ticket_id, ticket.id)
+        message = ticket.message_ids.filtered(lambda m: m.message_id == msg_id)
+        self.assertEqual(len(message), 1)
+        return message, self._mails
+
+    def _handler_notification(self, message):
+        return message.notification_ids.filtered(
+            lambda n: n.res_partner_id == self.handler.partner_id
+        )
+
+    def _assert_handler_mailed_once(self, message, mails):
+        self.assertEqual(
+            self._handler_notification(message).mapped("notification_type"),
+            ["email"],
+        )
+        self.assertEqual(len(self._mails_to(mails, "it.handlaggare@test.mimer.nu")), 1)
+
+    def _assert_handler_not_mailed(self, message, mails):
+        self.assertEqual(
+            self._handler_notification(message).mapped("notification_type"),
+            ["inbox"],
+        )
+        self.assertFalse(self._mails_to(mails, "it.handlaggare@test.mimer.nu"))
+
+    def test_contact_requester_answer_mails_a_handler_on_inbox(self):
+        self.env["res.partner"].create(
+            {"name": "Anna Andersson", "email": "anna.andersson@mimer.nu"}
+        )
+        ticket = self._ticket_from_mail(SENDER)
+        self._following_inbox_handler(ticket)
+
+        message, mails = self._answered_by_mail(ticket)
+
+        self._assert_handler_mailed_once(message, mails)
+
+    def test_employee_requester_answer_mails_a_handler_on_inbox(self):
+        self._inbox_user("Anställd A", "anstalld.a@test.mimer.nu", EMPLOYEE)
+        sender = "Anställd A <anstalld.a@test.mimer.nu>"
+        ticket = self._ticket_from_mail(sender)
+        self._following_inbox_handler(ticket)
+
+        message, mails = self._answered_by_mail(ticket, sender=sender)
+
+        self._assert_handler_mailed_once(message, mails)
+
+    def test_portal_answer_of_an_employee_mails_a_handler_on_inbox(self):
+        employee = self._inbox_user(
+            "Anställd A", "anstalld.a@test.mimer.nu", EMPLOYEE
+        )
+        ticket = self._ticket_from_mail("Anställd A <anstalld.a@test.mimer.nu>")
+        self._following_inbox_handler(ticket)
+
+        with self.mock_mail_gateway():
+            message = send_message_as(
+                employee, ticket, "Jag har provat det.", suggested_recipients=False
+            )
+        mails = self._mails
+
+        self._assert_handler_mailed_once(message, mails)
+
+    def test_answer_of_a_cc_colleague_mails_a_handler_on_inbox(self):
+        self.env["res.partner"].create(
+            {"name": "Anna Andersson", "email": "anna.andersson@mimer.nu"}
+        )
+        self._inbox_user("Anställd B", "anstalld.b@test.mimer.nu", EMPLOYEE)
+        ticket = self._ticket_from_mail(SENDER, extra="Cc: anstalld.b@test.mimer.nu\n")
+        self._following_inbox_handler(ticket)
+
+        message, mails = self._answered_by_mail(
+            ticket, sender="Anställd B <anstalld.b@test.mimer.nu>"
+        )
+
+        self._assert_handler_mailed_once(message, mails)
+
+    def test_answer_of_a_supplier_mails_a_handler_on_inbox(self):
+        ticket = self._ticket_from_mail(SUPPLIER)
+        self._following_inbox_handler(ticket)
+
+        message, mails = self._answered_by_mail(ticket, sender=SUPPLIER)
+
+        self._assert_handler_mailed_once(message, mails)
+
+    def test_answer_on_a_closed_ticket_stays_in_the_inbox_of_a_handler(self):
+        contact = self.env["res.partner"].create(
+            {"name": "Anna Andersson", "email": "anna.andersson@mimer.nu"}
+        )
+        ticket = self._ticket_from_mail(SENDER)
+        self._following_inbox_handler(ticket)
+        ticket.stage_id = self.env.ref("onecore_helpdesk.stage_closed")
+        template = self.env.ref("onecore_helpdesk.mail_template_closed_reply")
+        subject = template._render_field("subject", ticket.ids)[ticket.id]
+
+        message, mails = self._answered_by_mail(ticket)
+
+        self._assert_handler_not_mailed(message, mails)
+        replies = self._new_mails.filtered(lambda mail: mail.subject == subject)
+        self.assertEqual(
+            [email_normalize(mail.email_to) for mail in replies],
+            [email_normalize(contact.email)],
+        )
+
+    def test_new_tickets_stay_in_the_inbox_of_a_following_handler(self):
+        self.env["res.partner"].create(
+            {"name": "Anna Andersson", "email": "anna.andersson@mimer.nu"}
+        )
+        self.handler.notification_type = "inbox"
+        self.team.message_subscribe(partner_ids=self.handler.partner_id.ids)
+
+        with self.mock_mail_gateway():
+            ticket = self._ticket_from_mail(SENDER)
+            portal_ticket = self.Ticket.create(
+                {
+                    "name": "Skärmen flimrar",
+                    "description": "Den flimrar.",
+                    "team_id": self.team.id,
+                    "partner_id": self.env.ref("base.partner_admin").id,
+                }
+            )
+        mails = self._mails
+
+        self.assertIn(self.handler.partner_id, ticket.message_partner_ids)
+        self.assertIn(self.handler.partner_id, portal_ticket.message_partner_ids)
+        self.assertFalse(self._mails_to(mails, "it.handlaggare@test.mimer.nu"))
+
+    def test_note_mention_of_an_it_colleague_stays_in_the_inbox(self):
+        colleague = self._inbox_user(
+            "IT-kollega", "it.kollega@test.mimer.nu", TEAM_HANDLER
+        )
+        self.team.user_ids = [(4, colleague.id)]
+        ticket = self._ticket_from_mail(SENDER)
+
+        with self.mock_mail_gateway():
+            note = ticket.with_user(self.handler).message_post(
+                body="Kan du titta på den här?",
+                message_type="comment",
+                subtype_xmlid="mail.mt_note",
+                partner_ids=colleague.partner_id.ids,
+            )
+
+        notification = note.notification_ids.filtered(
+            lambda n: n.res_partner_id == colleague.partner_id
+        )
+        self.assertEqual(notification.mapped("notification_type"), ["inbox"])
+        self.assertFalse(self._mails_to(self._mails, "it.kollega@test.mimer.nu"))
+
+    def test_handlers_own_answer_does_not_mail_the_handler(self):
+        self.env["res.partner"].create(
+            {"name": "Anna Andersson", "email": "anna.andersson@mimer.nu"}
+        )
+        ticket = self._ticket_from_mail(SENDER)
+        self._following_inbox_handler(ticket)
+
+        answer, mails = self._answer(ticket)
+
+        self.assertFalse(self._handler_notification(answer))
+        self.assertFalse(self._mails_to(mails, "it.handlaggare@test.mimer.nu"))
+
+    def test_answer_mails_a_handler_on_email_exactly_once(self):
+        self.env["res.partner"].create(
+            {"name": "Anna Andersson", "email": "anna.andersson@mimer.nu"}
+        )
+        ticket = self._ticket_from_mail(SENDER)
+        self.handler.notification_type = "email"
+        ticket.message_subscribe(partner_ids=self.handler.partner_id.ids)
+
+        message, mails = self._answered_by_mail(ticket)
+
+        self._assert_handler_mailed_once(message, mails)
+
+    def test_handler_in_cc_of_the_answer_gets_no_mail_from_odoo(self):
+        self.env["res.partner"].create(
+            {"name": "Anna Andersson", "email": "anna.andersson@mimer.nu"}
+        )
+        ticket = self._ticket_from_mail(SENDER)
+        self._following_inbox_handler(ticket)
+
+        message, mails = self._answered_by_mail(
+            ticket, extra="Cc: it.handlaggare@test.mimer.nu\n"
+        )
+
+        self.assertFalse(self._mails_to(mails, "it.handlaggare@test.mimer.nu"))
+
+    def test_answer_is_not_copied_to_the_requester(self):
+        self.env["res.partner"].create(
+            {"name": "Anna Andersson", "email": "anna.andersson@mimer.nu"}
+        )
+        ticket = self._ticket_from_mail(SENDER)
+        self._following_inbox_handler(ticket)
+
+        _message, mails = self._answered_by_mail(ticket)
+
+        self.assertFalse(self._mails_to(mails, "anna.andersson@mimer.nu"))
+
+    def test_p1_alarm_is_the_only_mail_to_a_following_handler(self):
+        self.env["res.partner"].create(
+            {"name": "Anna Andersson", "email": "anna.andersson@mimer.nu"}
+        )
+        ticket = self._ticket_from_mail(SENDER)
+        self._following_inbox_handler(ticket)
+
+        with self.mock_mail_gateway():
+            ticket.priority = "3"
+        mails = self._mails
+
+        alarms = self._new_mails.filtered(
+            lambda mail: mail.subject.startswith("P1:")
+            and mail.recipient_ids == self.handler.partner_id
+        )
+        self.assertEqual(len(alarms), 1)
+        self.assertFalse(self._mails_to(mails, "it.handlaggare@test.mimer.nu"))
+        self.assertEqual(
+            len(
+                self._new_mails.filtered(
+                    lambda mail: self.handler.partner_id in mail.recipient_ids
+                )
+            ),
+            1,
+        )
+
+    def test_automatic_reply_of_the_requester_stays_in_the_inbox(self):
+        self.env["res.partner"].create(
+            {"name": "Anna Andersson", "email": "anna.andersson@mimer.nu"}
+        )
+        ticket = self._ticket_from_mail(SENDER)
+        self._following_inbox_handler(ticket)
+
+        message, mails = self._answered_by_mail(
+            ticket, extra="Auto-Submitted: auto-replied\n"
+        )
+
+        self._assert_handler_not_mailed(message, mails)
+
+    def test_context_key_does_not_stop_a_portal_answer_mailing_a_handler(self):
+        employee = self._inbox_user(
+            "Anställd A", "anstalld.a@test.mimer.nu", EMPLOYEE
+        )
+        ticket = self._ticket_from_mail("Anställd A <anstalld.a@test.mimer.nu>")
+        self._following_inbox_handler(ticket)
+
+        with self.mock_mail_gateway():
+            message = send_message_as(
+                employee,
+                ticket.with_context(automated_mail=True),
+                "Jag har provat det.",
+                suggested_recipients=False,
+            )
+        mails = self._mails
+
+        self._assert_handler_mailed_once(message, mails)
+
     # an unknown sender gets a contact
 
     def _contacts_with_email(self, address):

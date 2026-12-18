@@ -4,6 +4,8 @@ from odoo import _, api, models
 from odoo.exceptions import AccessError
 from odoo.tools import email_normalize
 
+from .helpdesk_ticket import incoming_mail_automated
+
 # The part before the @ of an address that only a system sends from
 SYSTEM_SENDER = re.compile(
     r"no[-_.]?reply|do[-_.]?not[-_.]?reply|^(mailer-daemon|postmaster)$"
@@ -96,6 +98,7 @@ class MailThread(models.AbstractModel):
         first (``_check_ticket_mail_routes``)."""
         self._check_ticket_mail_routes(routes)
         automated = self._is_automated_mail(message_dict.get("email_from"), message)
-        return super(
-            MailThread, self.with_context(automated_mail=automated)
-        )._message_route_process(message, message_dict, routes)
+        with incoming_mail_automated(automated):
+            return super(
+                MailThread, self.with_context(automated_mail=automated)
+            )._message_route_process(message, message_dict, routes)

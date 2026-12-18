@@ -126,7 +126,7 @@ Odoo 19 addons that Bostads AB Mimer uses for ärenden (maintenance requests). O
 ### Chatter and messages
 
 - On ärenden followers get notes and activities by default (subtype override in `onecore_maintenance_extension`), so `message_post` with a note notifies every follower there. Other models, IT tickets included, use Odoo's default. Notes nobody should be notified about (integration, cron, resubmits) use `_message_log`.
-- On IT tickets, non-internal messages reach users without a Helpdesk group by email, whatever their notification setting. Notes and tracking follow the setting.
+- On IT tickets, non-internal messages reach users without a Helpdesk group by email, whatever their notification setting. Answers from outside IT (not new tickets, not on closed tickets, not automatic replies) also reach the IT handlers who follow the ticket by email, whatever their setting. IT's own messages, notes and tracking follow each user's setting.
 - A mail to IT from an unknown sender creates a contact for them.
 - The tenant composer and pins are ärende-only (`maintenance.request` gates in `onecore_mail_extension`).
 - On `mail.message`, `res_id` means something only together with `model`, and `create` runs for every tracking message: gate extra work on `message_type`.
