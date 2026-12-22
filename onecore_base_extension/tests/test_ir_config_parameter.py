@@ -69,6 +69,10 @@ class TestIrConfigParameterMasking(HttpCase):
             "time_report_api_token",
             "database.secret",
             "mail.web_push_vapid_private_key",
+            "sms_apikey",
+            "sms-api-key",
+            "smtp_pwd",
+            "ssh.private-key",
         ):
             self.assertTrue(is_secret_key(key), key)
         for key in (
@@ -77,6 +81,7 @@ class TestIrConfigParameterMasking(HttpCase):
             "time_report_api_url",
             "mail.web_push_vapid_public_key",
             "auth_signup.reset_password",
+            "password.hashing.rounds",
         ):
             self.assertFalse(is_secret_key(key), key)
 
@@ -103,6 +108,19 @@ class TestIrConfigParameterMasking(HttpCase):
         self._assert_refused("search_read", [], ["key"], order="value")
         self._assert_refused("formatted_read_group", [], ["value"], ["__count"])
         self._assert_refused("get_param", SECRET_KEY)
+
+    def test_caller_cannot_declare_a_secret_harmless(self):
+        """Values sent by the caller must not decide what is masked."""
+        fake = {"is_secret": False}
+        spec = {"display_value": {}}
+        for method, args in (
+            ("web_save", ([self.secret.id], fake, spec)),
+            ("web_save", ([self.secret.id], fake, {"value": {}})),
+            ("onchange", ([self.secret.id], fake, ["is_secret"], spec)),
+            ("onchange", ([self.secret.id], {"key": "harmless"}, ["key"], spec)),
+        ):
+            answer = self._rpc(method, *args)
+            self.assertNotIn(SECRET, json.dumps(answer), f"{method} {args}")
 
     def test_secret_cannot_be_moved_to_a_readable_key(self):
         self._assert_refused("copy", [self.secret.id], {"key": "harmless"})
@@ -132,6 +150,21 @@ class TestIrConfigParameterMasking(HttpCase):
         with self.assertRaises(UserError):
             self.secret.write({"display_value": MASKED + "x"})
 
+    def test_mask_is_never_stored_as_a_secret(self):
+        with self.assertRaises(UserError):
+            self.params.set_param(SECRET_KEY, MASKED)
+        with self.assertRaises(UserError):
+            self.params.create({"key": "new_api_token", "value": MASKED})
+        with self.assertRaises(UserError):
+            self.params.create({"key": "new_api_token", "display_value": MASKED})
+        with self.assertRaises(UserError):
+            self.plain.write({"key": "new_api_token", "value": MASKED})
+        self.assertEqual(self.sudo_params.get_param(SECRET_KEY), SECRET)
+
+    def test_secret_accepts_a_number(self):
+        self.secret.write({"value": 12345678})
+        self.assertEqual(self.secret.sudo().value, "12345678")
+
     def test_secret_can_be_replaced(self):
         with Form(self.secret) as form:
             form.display_value = "NyttHemligtVarde999"
@@ -148,6 +181,24 @@ class TestIrConfigParameterMasking(HttpCase):
             form.key = "ny_nyckel"
             form.display_value = "42"
         self.assertEqual(self.sudo_params.get_param("ny_nyckel"), "42")
+
+    def test_changing_the_key_keeps_the_typed_value(self):
+        with Form(self.params) as form:
+            form.display_value = "42"
+            form.key = "ny_nyckel"
+            self.assertEqual(form.display_value, "42")
+        self.assertEqual(self.sudo_params.get_param("ny_nyckel"), "42")
+        with Form(self.plain) as form:
+            form.display_value = "http://other.example.com"
+            form.key = "other_base_url"
+        self.assertEqual(
+            self.sudo_params.get_param("other_base_url"), "http://other.example.com"
+        )
+
+    def test_parameter_renamed_to_a_secret_key_becomes_masked(self):
+        self.assertEqual(self.plain.display_value, PLAIN)
+        self.plain.web_save({"key": "renamed_api_token"}, {"display_value": {}})
+        self.assertEqual(self.plain.display_value, mask_value(PLAIN))
 
     def test_hooks_in_other_modules_can_read_their_parameter(self):
         """sale and analytic read .value of their own keys inside write()."""

@@ -9,7 +9,7 @@ VISIBLE_CHARS = 3
 MIN_LENGTH_FOR_HINT = 12
 
 SECRET_KEY_PATTERN = re.compile(
-    r"passw|secret|token|credential|private_key|api_key|access_key|server_key|local_key",
+    r"passw|pwd|secret|token|credential|(private|api|access|server|local)[_.-]?key",
     re.IGNORECASE,
 )
 # Keys the pattern catches although their value is no secret
@@ -17,6 +17,7 @@ NOT_SECRET_KEYS = {
     "auth_signup.reset_password",
     "auth_signup.reset_password.validity.hours",
     "auth_password_policy.minlength",
+    "password.hashing.rounds",
     "portal.allow_api_keys",
     "base.enable_programmatic_api_keys",
     "base.programmatic_api_keys_limit",
@@ -41,29 +42,36 @@ def mask_value(value):
     return MASK + value[-VISIBLE_CHARS:]
 
 
+def check_not_masked(value):
+    """Refuse to store (part of) the mask as if it were the secret itself."""
+    if "\u2022" in str(value or ""):
+        raise UserError("Skriv in hela det nya värdet, inte en del av det maskerade.")
+
+
 class IrConfigParameter(models.Model):
     _inherit = "ir.config_parameter"
 
-    is_secret = fields.Boolean(string="Hemlig", compute="_compute_is_secret")
     display_value = fields.Text(
         string="Värde",
         compute="_compute_display_value",
         inverse="_inverse_display_value",
     )
 
-    @api.depends("key")
-    def _compute_is_secret(self):
-        for param in self:
-            # _origin: an unsaved rename in the form must not unmask the value
-            param.is_secret = is_secret_key(param.key) or is_secret_key(
-                param._origin.key
-            )
+    def _is_secret(self):
+        # Not a field: a caller can put any value in a computed field's cache.
+        # _origin: an unsaved rename in the form must not unmask the value.
+        # sudo: reading key prefetches value, whose access check calls this again.
+        self.ensure_one()
+        param = self.sudo()
+        return is_secret_key(param.key) or is_secret_key(param._origin.key)
 
-    @api.depends("value", "is_secret")
+    # Does not depend on key: that would reset a typed value in the form when the
+    # key is edited after it. write() handles a saved change of key.
+    @api.depends("value")
     def _compute_display_value(self):
         for param in self:
             value = param.sudo().value
-            param.display_value = mask_value(value) if param.is_secret else value
+            param.display_value = mask_value(value) if param._is_secret() else value
 
     def _inverse_display_value(self):
         for param in self:
@@ -75,7 +83,7 @@ class IrConfigParameter(models.Model):
         if "display_value" not in vals:
             return vals
         new = vals.pop("display_value")
-        if any(p.is_secret and new == mask_value(p.sudo().value) for p in self):
+        if any(p._is_secret() and new == mask_value(p.sudo().value) for p in self):
             return vals
         vals["value"] = new
         return vals
@@ -86,7 +94,7 @@ class IrConfigParameter(models.Model):
         # .value of their own parameters keep working. Without records (search,
         # group by) there is no key to look at, so that is closed too.
         if field.name == "value" and operation == "read" and not self.env.su:
-            if not self or any(p.is_secret for p in self):
+            if not self or any(p._is_secret() for p in self):
                 return False
         return super()._has_field_access(field, operation)
 
@@ -99,6 +107,8 @@ class IrConfigParameter(models.Model):
     def set_param(self, key, value):
         # Compares with (and returns) the stored value, which needs sudo now
         self.browse().check_access("write")
+        if is_secret_key(key):
+            check_not_masked(value)
         old = super(IrConfigParameter, self.sudo()).set_param(key, value)
         return old if self.env.su or not is_secret_key(key) else mask_value(old)
 
@@ -108,14 +118,20 @@ class IrConfigParameter(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
-        return super().create([self.browse()._unmask_vals(vals) for vals in vals_list])
+        vals_list = [self.browse()._unmask_vals(vals) for vals in vals_list]
+        for vals in vals_list:
+            if is_secret_key(vals.get("key")):
+                check_not_masked(vals.get("value"))
+        return super().create(vals_list)
 
     def write(self, vals):
-        if not self.env.su and any(p.is_secret for p in self):
-            if "key" in vals and any(p.key != vals["key"] for p in self):
+        has_secret = any(p._is_secret() for p in self)
+        if has_secret and not self.env.su and "key" in vals:
+            if any(p.key != vals["key"] for p in self):
                 raise UserError("Nyckeln på en hemlig systemparameter kan inte ändras.")
-            if "\u2022" in (vals.get("value") or ""):
-                raise UserError(
-                    "Skriv in hela det nya värdet, inte en del av det maskerade."
-                )
-        return super().write(vals)
+        if has_secret or is_secret_key(vals.get("key")):
+            check_not_masked(vals.get("value"))
+        result = super().write(vals)
+        if "key" in vals:
+            self.invalidate_recordset(["display_value"])
+        return result
